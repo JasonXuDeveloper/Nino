@@ -35,8 +35,9 @@ code.
 
 1. **Layouts** (`Layouts/`): `LayoutReader` reads the `NinoTypeLayout` attributes, and `WireEncoding` parses each
    member's encoding (`raw(4)`, `seq(string)`, `map(K,V)`, `type(T)`, ...; only `raw`, `type`, `formatter` and `grid`
-   take text rather than encodings as arguments). `ClosedTypeScan` reads the closed generic types the assembly's
-   metadata names ([Closed generic types](#closed-generic-types)).
+   take text rather than encodings as arguments; a member and a raw struct's field may repeat a raw one, `raw(4)*3`).
+   `ClosedTypeScan` reads the closed generic types the assembly's metadata names
+   ([Closed generic types](#closed-generic-types)).
 2. **The IR** (`Model/`): `CodegenModel` turns the layouts into a language-neutral model: each type's kind (raw
    struct, struct, sealed or open class, interface or abstract slot), format (positional, version-tolerant, keyed),
    header, deferral, members with their `ValueModel`s, the subtypes a slot allows (`Slots`), enums, and the generic
@@ -64,12 +65,14 @@ The generated API of each language is on the site; these are the decisions behin
 - **TypeScript** (`TypeScriptTarget`): the module of an assembly, with the embedded runtime bundle (`runtimes/typescript/src/nino.ts`)
   written next to it unless `--runtime` names a module. The bodies of types without members (`readBody$Empty`, `writeBody$Empty` and the version-tolerant ones) name their parameters `_r`, `_w` and
   `_v`, so the code compiles under `noUnusedParameters`. With `--numeric-arrays typed`,
-  `TypeScriptTarget.NumberArrays` chooses the typed array of each fixed-size number. Rectangular arrays of rank
-  2 to 4 have a `NinoGrid<TData>` shape with `lengths` and flat row-major `data`. Numeric grids use typed storage
+  `TypeScriptTarget.NumberArrays` chooses the typed array of each fixed-size number. Rectangular arrays of any
+  rank have a `NinoGrid<TData>` shape with `lengths` and flat row-major `data`. Numeric grids use typed storage
   in either mode, and grids of raw nullable elements use `NullableSlot<T>[]`.
 - **Go** (`GoTarget`): read and write functions in the shape of the hand-written codecs in
   `runtimes/go/internal/sample`: one `Take`/`Extend` per run of fixed-size members, no reflection, and a direct call
-  for each class body and each element of a collection (no function values; `optimize-runtimes`).
+  for each class body and each element of a collection (no function values; `optimize-runtimes`). A polymorphic slot
+  dispatches with a `switch`; struct tags on the same structs look its types up in the runtime's registry, which
+  `NinoRegisterTypes()` fills.
 - **Rust** (`RustTarget`): the codecs written out in full (`impl NinoReadBody`, `NinoWriteBody`, `NinoRead`,
   `NinoWrite` for each type) rather than `#[derive(NinoRead, NinoWrite)]` attributes; what is the same for every type
   is a macro of the crate, as the derive uses it: `nino::raw_read!()` / `raw_write!()` for a raw struct's impls,
@@ -96,6 +99,36 @@ The generated API of each language is on the site; these are the decisions behin
   and Rust; TypeScript leaves it out with NINOGEN002, since a `Date` holds milliseconds as UTC and cannot give back
   the ticks and kind. `Vector64<T>` to `Vector512<T>` (the bare `raw`) and layouts from an older build that hold a
   `System.Numerics.Vector<T>` (`IsHostSizedVector`) are NINOGEN002 too.
+- **Fields that hold more than one value** (the field of an `[InlineArray(N)]` struct, a `fixed T X[N]` buffer; spec
+  §5.2, published as `raw(4)*3`): one kind in the IR whichever of the two declared it, `ValueKind.RawArray`, with an
+  `Element` and a `Count`. It is only ever a member or a raw struct's field, never an element or an argument, so no
+  language has to spell an array of arrays. Go has `[3]int32` and Rust `[i32; 3]`. TypeScript has no array of a fixed
+  length: the field is a typed array for fixed-size numbers (in either `--numeric-arrays` mode, as for a grid), a
+  plain one for everything else, and the writer throws for any other length (`NinoWriter.wrongLength`). An
+  `[InlineArray]` struct stays a struct that holds the array, so the generated type has every name and offset of the
+  layout. NINOGEN002 is left for an element the language has no form for (`DateOnly` in TypeScript).
+  - Many numbers are one block copy, `nino.PrimitivesAt` / `PutPrimitives` in Go (up to four are written out) and
+    `NinoReader.numbersAt` / `NinoWriter.numbersAt` in TypeScript (more than 64 bytes); every other element is read
+    and checked in a loop.
+  - The Rust crate implements `nino::Raw` for `[T; N]`, so a raw struct with one is read like any other. std's
+    `Default` and serde stop at 32 elements: a type with a longer array gets a written `Default`, and the field
+    `#[serde(with = "nino::serde_array")]`.
+
+### Values no layout describes
+
+A layout gives the encoding of each member. A whole payload (`--roots`, `nino-gen inspect --type`), a type argument
+and a union's case have none: .NET writes them with the formatter `NinoFormatterResolver` finds for the type at run
+time. The IR works the encoding out by the same rules in the same order, as the text a layout would publish
+(`CodegenModel.ArgumentEncoding`, `Model/CodegenModel.Formatters.cs`), with the fields of a raw struct from Nino.Core's
+own layout algorithm (`CanonicalLayout.Describe`). A value tuple and a `KeyValuePair` are written item by item there,
+although a member whose items are all raw is one block. What the rules leave open is `Unsupported` with its reason: a
+type with a formatter of its own in another assembly, a class Nino.Core cannot create to read into, a SIMD vector.
+
+A class that is a collection of itself (`class Tree : List<Tree>`) needs no `[NinoType]` and is published as
+`seq(type(Tree))`. The IR gives it a name (`ValueKind.Named`, `CodegenModel.NamedCollections`) and each language declares
+it: TypeScript `type Tree = (Tree | null)[]`, Go `type Tree []Tree`, Rust `struct Tree(pub Vec<Option<Tree>>)`. No class
+body bounds its nesting, so its reader and writer count each level, as .NET does (spec §9.9). One with a type parameter
+of its own is left out.
 
 ### Generic types
 
@@ -110,7 +143,7 @@ element of a sequence (an array, a list, a set, a queue, a stack, a linked list,
 elements of a multi-dimensional array; nested ones too) it is a slot of `T`'s alignment plus `T`'s size, the flag
 first and the value after its padding (`int?` 8 bytes, `long?` 16, `decimal?` 24): `ValueKind.RawNullable`, which
 the layout publishes as `seq(raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)})` or `grid(2,raw(8){...})` and the
-IR gives a sequence inside a type argument too (`CodegenModel.NullableSlot`). As a single value (a member, a
+IR gives a sequence inside a type argument too (`CodegenModel.ElementEncoding`). As a single value (a member, a
 dictionary's key or value, a pair's or a tuple's item) it is a presence byte and the value only when present:
 `ValueKind.Nullable`. `Queue<int?> {5, null}` is `02000000 01000000 05000000 00000000 00000000`;
 `Dictionary<int, long?> {1: null, 2: 7}` is `02000000 01000000 00 02000000 01 0700000000000000`. Every language names
@@ -130,7 +163,7 @@ with `NinoSettings.Untrusted`.
 a `T` each (`2 * size(T)` bytes, the presence's first byte 0 or 1). The generator publishes it as a `T?` in raw memory
 is, a flag at 0 and the value, here at `T`'s size (`raw(16){hasValue:bool@0:raw(1),value:long@8:raw(8)}`), alone, as
 an element of any collection and as a field of a raw struct; inside a type argument, which no layout describes, the
-IR gives it that encoding too (`CodegenModel.RawArgument`). The IR reads it as a nullable value with the flag and the
+IR gives it that encoding too (`CodegenModel.ArgumentEncoding`). The IR reads it as a nullable value with the flag and the
 value at those offsets (`ValueKind.RawNullable`), marked `Clean`: the generated readers reject a presence other than 0
 or 1, a byte set above it and a value that is not zeros where it is absent, as .NET does with `NinoSettings.Untrusted`. Each language names it apart from a `T?`: Go's `nino.NinoNullable[T]`, a value (`HasValue`, `Value`) whose slices
 hold no pointer and are one block for a number (`nino.ReadNinoNullables`); Rust's `nino::NinoNullable<T>`, a wrapper
@@ -193,9 +226,8 @@ name (`System.Int32`); its value is what the formatter Nino.Core finds for the t
 as for a type argument). `UnionCaseModel.Nullable` says the value can read as null, which data must not hold (.NET
 writes the empty union, id 0, for a case given null); `TypeModel.UnionNests` that a case can hold the union again (any
 case but a string or a raw value), so the body counts toward the depth limit after the case's id, as .NET counts it.
-Two things are left out of every language with NINOGEN002: a generic union (`TypeModel.UnionProblem`: its case ids
-depend on its type arguments), and a case that is or holds a generic struct without a layout (a tuple, a
-`KeyValuePair`), which the layout does not say is written as raw memory or item by item.
+A generic union is left out of every language with NINOGEN002 (`TypeModel.UnionProblem`: its case ids depend on its
+type arguments).
 
 A C# 15 union is a struct wrapping one value whose case is that value's runtime type, with no tag of its own. Each
 language writes the sum type it has, under the codec function names of a struct, so members and collections hold a
@@ -211,11 +243,13 @@ union as they hold a struct, and null (nil, `Empty`) is the empty union:
   per value. The generated type's comment lists each direct case with its test. The writer dispatches direct class cases from most derived to base. `null` represents the empty union, so
   a `T?` of a union has no TypeScript form (NINOGEN002).
 - **Go** uses a sealed interface with a type per case. A case whose value is a non-generic generated struct or
-  class uses a pointer to that type, with the union's marker method. Other cases use a struct holding `Value` and
-  exposing `NinoUnionCase()`, the .NET name. Wrappers that need a heap allocation when stored by value in a Go
-  interface use a pointer, for example `&ChoiceInt32{Value: 42}`. Wrappers that fit directly or use static backing
-  storage, such as the string and byte cases, remain values. Each collection allocates typed blocks for its pointer
-  cases. Two cases of one union whose values share a named type are both wrapped.
+  class uses a pointer to that type, with the union's marker method. Other cases use a struct holding `Value`.
+  Wrappers that need a heap allocation when stored by value in a Go interface use a pointer, for example
+  `&ChoiceInt32{Value: 42}`. Wrappers that fit directly or use static backing storage, such as the string and byte
+  cases, remain values. Each collection allocates typed blocks for its pointer cases. Two cases of one union whose
+  values share a named type are both wrapped. The interface's `NinoUnionCase()` returns the .NET name of the case's
+  type. Struct tags know a union by it and refuse it: a union's case keeps its own header behind its id, which the id
+  replaces in a polymorphic slot.
 - **Rust**: an enum, by value, with `Empty` (the default) and a variant per case holding its value
   (`Choice::Int32(42)`; a case named `Empty` is `EmptyCase`).
 
@@ -298,7 +332,7 @@ are read with an environment of its type arguments (`Parameter` values resolve t
 assignable to the declared type (`CodegenModel.AssignableTo`). It makes every check a reader in untrusted mode makes
 (spec §9: bounds, lengths against the bytes left, minimal string headers, strict UTF-8, presence and `bool` bytes, raw
 flags, nullable slot padding and absent values, value ranges, type ids, back references, regions and sections, repeated set elements and map keys, depth 128
-and 512 with the struct bodies `CodegenModel.HoldsItself` counts) and runs on a thread with a 256 MB stack, so deep
+and 512 with the struct bodies `CodegenModel.Counted` names) and runs on a thread with a 256 MB stack, so deep
 data nests the tree as deep as the limits allow. The tree is bounded too: at most 16 values per input byte (a value of
 no bytes, the body of a struct without members, repeated by counts could otherwise grow it with the square of the
 input).
@@ -341,12 +375,14 @@ A `[NinoType]` gets its codec by itself; a payload whose type has no layout of i
 `Dictionary<string, Item>`, `long?`) has nothing to name it. `--roots "Ints=System.Collections.Generic.List<System.Int32>;..."`
 (the item metadata `Roots`) names each such type: `CodegenArguments.Roots` parses the pairs, `CodegenTarget.ResolveRoots`
 resolves each runtime-form name (`CodegenModel.ResolveType`) and its value (`CodegenModel.RootValue`, what Nino.Core's
-formatter for the type writes), and each target shapes it like a member. TypeScript writes `IntsCodec`
+formatter for the type writes: [Values no layout describes](#values-no-layout-describes)), and each target shapes it
+like a member and declares what only a root holds (an enum, a raw struct, a grid). TypeScript writes `IntsCodec`
 (`deserialize(IntsCodec, data)`), Go `ReadInts` and `WriteInts` (`nino.Deserialize(data, ReadInts)`) and a
 `NinoCodecOf` case, Rust `pub type Ints = ...` (`nino::deserialize::<Ints>`) and a `with_nino_type` arm. A name that
 is not an identifier, is used twice or clashes with a generated name, two names of one type, an unknown type, and a
-`[NinoType]` (it has its codec already) fail the run; a type whose formatter nino-gen does not model (a `Stack<T>`, a
-multidimensional array, `Vector4[]`) or that a language cannot express is a warning and is left out of that language.
+`[NinoType]` (it has its codec already) fail the run; a type whose formatter nino-gen does not know (one of another
+assembly's, a `PriorityQueue`, a SIMD vector) or that a language cannot express is left out of that language, a
+NINOGEN002 warning with the reason.
 A root's slots are filled when it is met (`CodegenModel.FillSlot`), after the model is built. The Go and Rust
 benchmarks give one root per case whose type is not a `[NinoType]` (`runtimes/{go,rust,typescript}/bench/generate.sh`) and look
 each case's type up by its .NET name (Go's `NinoCodecOf`, Rust's `with_nino_type`, TypeScript's `ninoCodecOf`); with `--serde`, Rust's `with_nino_serde_type` (a `NinoSerdeVisit`, behind the

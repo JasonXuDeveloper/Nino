@@ -13,6 +13,7 @@ dotnet build runtimes/csharp                                               # the
 dotnet test runtimes/csharp/tests/Nino.UnitTests                           # the unit tests (.github/CONTRIBUTING.md has the matrix)
 QUICK=1 FILTER='*SimpleTest*' runtimes/csharp/benchmarks/run.sh            # benchmarks while developing (`benchmark` skill)
 python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main          # what a change did to the machine code
+runtimes/csharp/benchmarks/asm/rosetta.sh                                  # x64 machine code on a Mac (`optimize`, Reading the listings)
 tools/agents.sh                                                            # refresh the indexes below (--check in CI)
 ```
 
@@ -95,11 +96,15 @@ links to the same files for other agents, and anyone can follow them as checklis
 | [`audit`](.claude/skills/audit/SKILL.md) | Run an audit round of Nino with parallel agents in worktrees | when asked to review the whole codebase, to clean up everything, to find what is left, or to "do another round"; a review of one area is that area's audit skill |
 | [`benchmark-cases`](.claude/skills/benchmark-cases/SKILL.md) | One set of benchmark cases on every platform | when adding or changing a benchmark case, adding or upgrading a competitor (MemoryPack, MessagePack, protobuf-net, Google.Protobuf, System.Text.Json, LuminPack, or a Go, Rust or TypeScript library), when a case is missing on one platform, or when a report's format changes |
 | [`benchmark`](.claude/skills/benchmark/SKILL.md) | How to measure Nino and what may be published | when running or reading a benchmark, deciding whether a change is faster, or touching a number in README, docs or a release |
+| [`debug`](.claude/skills/debug/SKILL.md) | Finding the cause of a Nino failure | when a test or CI job fails, when a value reads back wrong, when the process ends, or when something fails only sometimes or only on one machine |
 | [`feature`](.claude/skills/feature/SKILL.md) | The definition of done for a Nino change | when building, fixing or reviewing any change before it lands; a fresh session working on a new request follows it |
+| [`housekeeping`](.claude/skills/housekeeping/SKILL.md) | Cleaning up after Nino work | when a branch has landed, when an experiment is over, when the disk is full, or when asked to delete or clean up branches, worktrees or files under a temporary directory |
 | [`optimize-runtimes`](.claude/skills/optimize-runtimes/SKILL.md) | Nino's optimization techniques in Go, Rust and TypeScript, measured and kept | when writing or reviewing a hot path in runtimes/ or in nino-gen's templates, when a Go, Rust or TypeScript case got slower, or when a new trick is found there (record it here) |
 | [`optimize`](.claude/skills/optimize/SKILL.md) | Nino's .NET and Unity optimization techniques, measured and kept, and how to read the machine code | when writing or reviewing a .NET hot path, before committing a change to a read or write path, when a .NET or Unity case got slower than main (compare the listings), or when a new trick is found (record it here) |
 | [`platforms`](.claude/skills/platforms/SKILL.md) | Every platform Nino runs on and how to test each locally | when a change adds a platform-specific path, when something fails on one platform only, or before landing a change to a read or write path |
 | [`runtime-internals`](.claude/skills/runtime-internals/SKILL.md) | How Nino reads and builds a runtime's own objects through their fields instead of the public API | when adding or changing such a path, when a collection reads or writes wrong on Mono, IL2CPP or 32-bit, or when a startup check fails |
+| [`storage-layer`](.claude/skills/storage-layer/SKILL.md) | How Nino.Core reads and writes every collection through one layer | when adding or changing a collection or its formatter, when a collection is read or written element by element, when a type is about to get a loop or a path of its own, or when two loops do one job |
+| [`track-work`](.claude/skills/track-work/SKILL.md) | How Nino's follow-ups are kept on GitHub | when creating, extending, labeling, moving or closing an issue or milestone, when something found in passing is not fixed now, or when an issue landed in the wrong milestone |
 | [`verify`](.claude/skills/verify/SKILL.md) | The full Nino gate before anything reaches main or the test branch | before opening a pull request to main or pushing to the test branch, after landing other branches, and before a release |
 | [`wire-format`](.claude/skills/wire-format/SKILL.md) | Everything a change to Nino's bytes must update | when a change alters what Nino writes or accepts for any type, or when a golden-bytes or conformance test fails |
 <!-- skills-index:end -->
@@ -121,6 +126,11 @@ reusing is written down before the task ends, in the same series of commits as t
   numbers, the commit): "Mark every small helper a read path calls `AggressiveInlining` ... `NinoLanes.Paired` stayed a
   call per load: AVX2 writes took twice as long". Extend the bullet that already covers it rather than adding a second;
   a rule that turned out wrong is corrected or removed, not contradicted further down.
+- **When**: as soon as a trap is understood, before going on with the task, without being asked (the owner's rule,
+  2026-12-29: "遇到坑就应该更新skill之类的"). A trap is anything that cost a second try: a wrong result believed, a rule
+  lost in a refactor, a command that failed quietly, a slowdown and its cause. First check whether a skill already had
+  the rule: if it did and did not run, fix its triggers, and if it was read and missed, make the rule plainer. Then say
+  the words that should have brought it up to the prompt hook and see that they do.
 - **Tell the owner** in the report which skill gained what.
 
 ### Keep the skills consistent
@@ -134,9 +144,21 @@ reusing is written down before the task ends, in the same series of commits as t
 - **Descriptions decide when a skill runs**: what it does, `Use when ...`, and `Triggers:` with the paths it owns,
   the symptoms, and the owner's words in English and Chinese. A skill that did not run when it should have gets the
   missing trigger (the prompt hook `.claude/hooks/skill-hint.py` matches an English word or phrase as whole
-  words, so `NINO0xx` never matched `NINO029`: end a prefix with `*`, `NINO0*`).
+  words, so `NINO0xx` never matched `NINO029`: end a prefix with `*`, `NINO0*`). A description holds at most 1,024
+  characters: GitHub Copilot's CLI silently leaves out a skill with a longer one, and `optimize` (1,040) was missing
+  from every task delegated to it until this was found. That CLI runs the hook too, in a trusted folder, with the
+  prompt's skills named at the first command or edit. More trigger words go to `metadata.triggers`, which the
+  hook reads as well; `tools/agents.sh --check` counts. Try new words with
+  `echo '{"hook_event_name":"UserPromptSubmit","prompt":"...","session_id":"<new>"}' | python3 .claude/hooks/skill-hint.py`:
+  without the event's name, or with a session that saw them, it prints nothing.
 - **Split, never shrink.** A skill that has grown past one concern is split by concern (every line moves, the old
-  skill keeps a pointer, `audit` gains the scope, `tools/agents.sh` the index).
+  skill keeps a pointer, `audit` gains the scope, `tools/agents.sh` the index). A SKILL.md is loaded whole each time it
+  runs: aim at under 250 lines, never over 500; what one kind of task needs goes to `references/<topic>.md`, and the
+  SKILL.md keeps its rule in short and says when to read it. A reference past 300 lines starts with a table of
+  contents, and a rule that needs a page of evidence is a rule and a reference, not one bullet.
+- **Test that skills load.** `.claude/hooks/test_skill_hint.py` holds prompts in the owner's own words and real file
+  paths with the skill each must name. A prompt that should have loaded a skill and did not goes in there with the
+  trigger that fixes it, in the same commit.
 - **Decide, then say.** Do what clearly fits the project's rules without asking; ask only what is the owner's to
   decide (a public API removal, a wire-format change nobody asked for, spending CI or license time).
 
@@ -151,9 +173,12 @@ reusing is written down before the task ends, in the same series of commits as t
 3. **The bytes are the contract.** .NET, Go, Rust, TypeScript and the generated code write identical bytes; a change
    to them is a wire-format change with everything `wire-format` lists.
 4. **DRY and decoupled.** One implementation, one way per job, one source of truth per fact; dependencies point one
-   way through public seams; standard practice over a new mechanism. The standard is stated in `audit-code`; for
+   way through public seams; standard practice over a new mechanism. One logic for every platform and type: a second
+   one only where a platform gains a lot from it, measured. Whatever can be done in bulk is done in bulk (copies, checks,
+   tables, trees, node chains). The standard is stated in `audit-code`; for
    collections it is one storage layer and one devirtualized loop per element kind over `<T, TFormatter>`, reads and
-   writes, a composite (a pair, a tuple, a generic struct) composed from its items, never a loop shape of its own (`optimize`).
+   writes, a composite (a pair, a tuple, a generic struct) composed from its items, never a loop shape of its own
+   (`storage-layer`).
    Generated code only composes calls of those kernels: unifying or simplifying it never changes which kernels run or
    in what order, and speed comes from three places only, a cheaper composition, faster kernels, and generated code the
    JIT compiles well (everything inlined, state in registers, no per-element `static readonly`, one length check, cold
@@ -181,7 +206,8 @@ reusing is written down before the task ends, in the same series of commits as t
   owner's (PR #309's commit was authored as the owner by a contributor's agent that followed this line, and lost its
   author's credit). A contributor's work that lands under another author carries `Co-authored-by: <name>
   <id+login@users.noreply.github.com>` for them. No `Co-Authored-By` or other trailer naming an AI, no session links,
-  no model ids (the owner's rule: authorship stays in Git's author field).
+  no model ids (the owner's rule: authorship stays in Git's author field). The same holds for
+  pull requests, issues and comments: no "Generated by ..." footer.
 - **Release notes are trailers.** `.github/scripts/release_notes.py` groups commits by type (leaving out `docs(skills)` and `docs(agents)`, which users never read) and takes highlights
   from trailers in the last paragraph (the trailer block): `Wire-Format:` (bytes that change, for which
   types), `Added:` (API, attribute, behavior), `Performance:` (what, which types, how much, runner numbers),
@@ -194,7 +220,7 @@ reusing is written down before the task ends, in the same series of commits as t
   one, merge `origin/main` into the working branch and pass `verify`. Its title is a Conventional Commits subject as
   a commit's (`type(scope): summary`, `!` before the colon for a wire-format or other breaking change; the merge
   commit's title is that subject plus ` (#N)`); its body says what and why, `Closes #N` for each issue it finishes
-  and `Refs #N` for one it only advances, and ends with the GitHub post footer. The owner approves and merges (an agent merges only
+  and `Refs #N` for one it only advances. The owner approves and merges (an agent merges only
   when the owner asks), after the pull request's CI is green. A contributor's pull request is reviewed against
   `feature`; fix it on their branch where maintainers may push, otherwise merge it into ours with their commits kept,
   so it shows as merged once ours lands. The test branch moves only by merge. No force push, never trigger a release.
@@ -203,9 +229,11 @@ reusing is written down before the task ends, in the same series of commits as t
   Conventional subject whose summary starts with `WIP:`, a body that says what is done, measured and left, and a tree
   that builds. A WIP commit lands on `main` only after the work is finished and its branch passes `verify`.
 - **Shell**: never bare `git stash`, `pkill -f` or `pgrep -f`; heavy commands (builds, tests, benchmarks, cargo) run
-  under `flock -o /tmp/nino-heavy.lock` when agents share the machine; scratch files stay out of the repository.
+  under `flock -o /tmp/nino-heavy.lock` when agents share the machine (macOS has no `flock`: `lockf -k
+  /tmp/nino-heavy.lock <command>`), and none starts while another agent's timing runs, which it would spoil; scratch files stay out of the repository.
   Remove each experiment's worktree and temporary builds once its timing is done (keep uncommitted source changes,
-  live processes and inputs other runs still use), then check the paths are gone. In
+  live processes and inputs other runs still use), then check the paths are gone; branches go when their pull request
+  has merged (`housekeeping`). In
   cloud sessions `env` on the PATH is uv's `~/.local/bin/env` script, which runs nothing and prints nothing: write
   `VAR=0 cmd` or `/usr/bin/env VAR=0 cmd`.
 - **Secrets** go only into GitHub secrets, never into chat, files or logs.
@@ -213,61 +241,8 @@ reusing is written down before the task ends, in the same series of commits as t
   Chinese docs (the site, README.zh.md) are written as a Chinese developer would write them, never translated word
   for word (nino.docs `WRITING.md`, Tone: Chinese; `audit-docs`).
 
-## Tracking work (issues, milestones, labels)
+## Tracking work
 
-Work that outlives the session is tracked on GitHub so a fresh session finds it: open the issue yourself, without
-asking, and give the owner its link.
-
-- **When**: every follow-up not finished now (a measurement still owed, a bug found in passing, a gap between
-  runtimes, a decision for the owner, a user's report), one issue per concern. Search the open issues first and
-  extend a match rather than opening a second (`gh api -X GET search/issues -f q='repo:JasonXuDeveloper/Nino is:issue
-  is:open <words>'`). Several steps toward one goal: a parent issue with sub-issues, or a checklist in one.
-- **Milestone**: leave it to `triage.yml`, which sets it when the issue opens, by the owner's rule from the latest
-  release tag and the `kind:` label (`milestone_title` in `.github/scripts/triage/triage.py`: during an rc, a bug, perf
-  or docs issue goes to that version, a feature or any other kind to the next minor). Set the `kind:` label when
-  creating the issue so the rule has it; set a milestone yourself only to move an issue the owner moved, or when
-  triage gave none (a question, an unknown kind), and then take an open one (`gh api
-  'repos/JasonXuDeveloper/Nino/milestones?state=open'`), never a name typed from memory. An issue has one milestone,
-  so a theme inside a release (.NET 11) is a label, never a second milestone (the owner's choice).
-- **Type** (issue types, not labels): `Bug` (wrong bytes or behavior, a crash, a regression), `Feature` (a new
-  capability), `Task` (a measurement, decision, cleanup or refactor).
-- **Labels**: one or more `area: <part>` (core, generator, analyzer, codegen, benchmarks, docs, go, rust,
-  typescript, unity, or a theme such as `area: dotnet-11`) and one or more `kind: <work>` (bug, feature, perf, docs,
-  question, platform, refactor, simd, test; every kind label has the prefix, GitHub's `enhancement`,
-  `documentation` and `question` are gone). A new label only when none fits, created with a color and a description in the same
-  family (areas: one hue per part, languages in their brand color; kinds: bug red, perf green, simd teal, the rest
-  light). Dependabot's labels (`dependencies`, `.NET`, `github_actions`) stay its own.
-- **Voice**: issues, pull requests and comments are posted under the owner's GitHub account, so write them as the
-  project speaks, never about "the owner" in the third person ("Not planned: ...", not "Not planned, the owner's
-  decision"); a decision is stated as made, with its reason.
-- **Body**: the title is imperative and says what done is ("Measure X on Y", "Fix Z"). The body says what and why
-  with the evidence (commit, run id, per-CPU numbers, stack trace), a checklist of what done means, `Due before
-  rc.N.` when it blocks a release, and ends with the GitHub post footer. A milestone's description says what the
-  release is for, its groups of issues and when it is done; update it when issues move in or out.
-- **Triage**: `triage.yml` runs on every issue opened or reopened (`.github/scripts/triage/triage.py`): it adds
-  the `area: *` labels picked in an issue form, a milestone computed from the latest release tag (only when the issue
-  has none), and asks Claude Haiku once for the kind, areas, a duplicate, a parent and a suggested split. It never
-  overrides a label or milestone a person set, never closes or edits an issue, never creates an issue or a label: a
-  duplicate gets the `duplicate` label and a comment, a split only a comment, and an issue no `area:` label fits a
-  comment naming the area it suggests (a maintainer creates it, as above, with its option in the forms); on a
-  maintainer's own issue that comment goes to the run's summary instead, since a comment emails the issue's author.
-  It reads every `kind:` label for the milestone rule (`KIND_ALIASES`: `simd` counts as perf; platform, refactor and
-  test as other). The forms in `.github/ISSUE_TEMPLATE` carry the kind label and the type; a new `area:` label also
-  gets an option in each form's Area dropdown (the label without its prefix).
-- **Closing**: `Closes #N` in the fixing commit's body, or a comment with the result (runner numbers, the commit)
-  and close with a reason (`completed`, `not_planned`, `duplicate`).
-
-The commands (REST through `gh api`; GraphQL is blocked in cloud sessions; the GitHub MCP `issue_write` takes
-`type`, `milestone` and `labels` too). `R=repos/JasonXuDeveloper/Nino`:
-
-```bash
-gh api $R/issues -f title='...' -f type=Task -f 'labels[]=area: core' -f 'labels[]=kind: perf' -f body="$BODY"  # triage adds the milestone
-gh api -X PATCH $R/issues/<n> -f type=Bug -F milestone=<number>                     # retype, move to a milestone
-gh api $R/issues/<n>/labels -f 'labels[]=area: unity'                               # add labels (keeps the others)
-gh api -X PATCH $R/issues/<n> -f state=closed -f state_reason=completed            # close
-gh api $R/labels -f name='area: x' -f color=1f6feb -f description='...'            # new label
-gh api -X PATCH "$R/labels/$(python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))' 'area: x')" -f color=8250df -f description='...'
-gh api $R/milestones -f title='v4.1.0' -f description="$DESC"                       # new milestone
-gh api -X PATCH $R/milestones/<number> -F description=@desc.md                     # edit (title, state, due_on too)
-gh api -X DELETE $R/milestones/<number>                                            # delete (move its issues first)
-```
+Work that outlives the session is a GitHub issue, so a fresh session finds it: open it yourself, without asking, one per
+concern, after searching the open ones, and give the owner its link. `track-work` has the rules (type, labels,
+milestone, body, closing) and the commands; load it before creating, moving or closing an issue.

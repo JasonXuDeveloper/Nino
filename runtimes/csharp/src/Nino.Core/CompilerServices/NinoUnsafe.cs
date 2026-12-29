@@ -304,6 +304,18 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool ReadBool(ref byte source, int offset) => CheckedBool(Unsafe.Add(ref source, offset));
 
+        /// <summary>
+        /// Generated code: <see cref="ReadBool"/> of every bool of a <c>fixed</c> buffer, a member of type
+        /// <typeparamref name="TBuffer"/> (<see cref="AsBuffer"/>).
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static TBuffer ReadBools<TBuffer>(ref byte source, int offset) where TBuffer : unmanaged
+        {
+            NinoChecks.Bools(ref Unsafe.Add(ref source, offset), Unsafe.SizeOf<TBuffer>());
+            return Read<TBuffer>(ref source, offset);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool CheckedBool(byte value)
         {
@@ -329,6 +341,17 @@ namespace Nino.Core.CompilerServices
         /// <summary><paramref name="source"/> + <paramref name="offset"/> bytes.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref byte Add(ref byte source, int offset) => ref Unsafe.Add(ref source, offset);
+
+        /// <summary>
+        /// Generated code: the whole <c>fixed</c> buffer whose first element is <paramref name="first"/>, as
+        /// <typeparamref name="TBuffer"/>, a struct holding a buffer of the same type and length: the buffer's own type has no
+        /// name in C#.
+        /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref TBuffer AsBuffer<TElement, TBuffer>(in TElement first)
+            where TElement : unmanaged where TBuffer : unmanaged =>
+            ref Unsafe.As<TElement, TBuffer>(ref Unsafe.AsRef(in first));
 
         /// <summary>
         /// Returns a reference to the first element of <paramref name="array"/> without a bounds check.

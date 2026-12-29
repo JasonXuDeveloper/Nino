@@ -214,7 +214,7 @@ namespace Nino.Core.Internal
 
             using var fill = new NinoFill<Table<TKey, TValue>>(table);
             var run = table.Run(count);
-            int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+            int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoItemRuns.FreshEntries>(
                 in run, CollectionFields.MapEntry<TKey, TValue>.KeyOffset,
                 CollectionFields.MapEntry<TKey, TValue>.ValueOffset, ref reader.Peek(), reader.Remaining, default);
             table.Link(count);

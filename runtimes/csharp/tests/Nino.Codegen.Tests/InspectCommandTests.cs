@@ -1,7 +1,9 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -37,9 +39,7 @@ namespace Nino.Codegen.Tests
         {
             var type = model.ResolveType(typeName);
             Assert.IsNotNull(type, typeName);
-            var root = model.RootValue(type);
-            Assert.IsNotNull(root, typeName);
-            return InspectCommand.OnLargeStack(() => Inspector.Read(model, root, type, data, 0));
+            return InspectCommand.OnLargeStack(() => Inspector.Read(model, model.RootValue(type), type, data, 0));
         }
 
         /// <summary>Deep cases nest their values as deep as their data.</summary>
@@ -322,6 +322,8 @@ namespace Nino.Codegen.Tests
         [DataRow("references-shared", DisplayName = "reference tracking")]
         [DataRow("nino-collections", DisplayName = "[NinoType] collections")]
         [DataRow("bcl-raw-values", DisplayName = "BCL values in raw structs")]
+        [DataRow("inline-arrays", DisplayName = "inline arrays: numbers as one value, structs one by one")]
+        [DataRow("fixed-buffers", DisplayName = "fixed-size buffers, in raw structs and in others")]
         [DataRow("ninonullables-values", DisplayName = "NinoNullable<T>: its memory, alone, in collections and in raw structs")]
         [DataRow("nullable-sequences", DisplayName = "raw nullables: slots in sets, grids and nested sequences, single values in maps and pairs")]
         [DataRow("deep-tolerant-chain-129", DisplayName = "a section of deferred bodies")]
@@ -524,6 +526,63 @@ namespace Nino.Codegen.Tests
             Assert.AreEqual("[\"a\",\"\"]", "[" + string.Join(",", result.Root.Children.Select(c => c.Json)) + "]");
         }
 
+        /// <summary>
+        /// Payloads of types no layout describes, whose encoding nino-gen works out as Nino.Core does at run time: the
+        /// bytes Nino.Core writes for each, read to their end as the value written.
+        /// </summary>
+        [TestMethod]
+        public void PayloadsNoLayoutDescribesAreReadAsNinoCoreWritesThem()
+        {
+            using var shapes = CodegenModel.Load(GeneratedFilesTests.Shapes, new List<string>());
+            static string Text(InspectNode node) => node.Json ??
+                "[" + string.Join(",", node.Children.Select(c => (c.Name.StartsWith('[') ? "" : c.Name + ":") + Text(c))) + "]";
+            void Reads<T>(T value, string expected)
+            {
+                string name = NinoTypeId.GetRuntimeName(typeof(T));
+                var data = NinoSerializer.Serialize(value);
+                var result = Inspect(shapes, name, data);
+                Assert.IsNull(result.Error, $"{name}: {result.Error?.Offset}: {result.Error?.Message}");
+                Assert.AreEqual(data.Length, result.End, name);
+                Assert.AreEqual(expected, Text(result.Root), name);
+            }
+
+            var spot = new InspectSamples.Spot { Row = 1, Column = 2, Side = InspectSamples.Side.Left };
+            Reads(new[] { new Vector4(1, 2, 3, 4) }, "[[X:1,Y:2,Z:3,W:4]]");
+            Reads(new Vector4?[] { new Vector4(1, 2, 3, 4), null }, "[[X:1,Y:2,Z:3,W:4],null]");
+            Reads(new int?[,] { { 1, null }, { null, 4 } }, "[1,null,null,4]");
+            Reads(new string[,] { { "a", null } }, "[\"a\",null]");
+            Reads(new int[1, 1, 2, 1, 1] { { { { { 7 } }, { { 8 } } } } }, "[7,8]");
+            Reads(new (string, int)[1, 1, 2] { { { ("a", 1), (null, 2) } } },
+                "[[Item1:\"a\",Item2:1],[Item1:null,Item2:2]]");
+            Reads(new Memory<int?>(new int?[] { 1, null }), "[1,null]");
+            Reads(new ReadOnlySequence<int>(new[] { 1, 2 }), "[1,2]");
+            Reads(default(ArraySegment<int>), "null");
+            Reads(new[] { spot }, "[[Row:1,Column:2,Side:-1]]");
+            Reads(new KeyValuePair<byte, InspectSamples.Spot>(9, spot), "[Key:9,Value:[Row:1,Column:2,Side:-1]]");
+            Reads(new Dictionary<Vector2, InspectSamples.Spot> { [new Vector2(1, 2)] = spot },
+                "[[key:[X:1,Y:2],value:[Row:1,Column:2,Side:-1]]]");
+            Reads(default(InspectSamples.Nothing), "{}");
+            Reads(new InspectSamples.Nothing[2], "[{},{}]");
+            Reads(new Complex(1, 2), "[m_real:1,m_imaginary:2]");
+            Reads(1..^2, "[Start:\"01000000\",End:\"fdffffff\"]");
+            Reads(new[] { ^2 }, "[\"fdffffff\"]");
+            Reads(new[] { (Int128)1 << 64 }, "[\"18446744073709551616\"]");
+            Reads(new nint[] { -1 }, "[-1]");
+            Reads(Tuple.Create(1, "a"), "[Item1:1,Item2:\"a\"]");
+            Reads(new Lazy<int>(5), "5");
+            Reads(new InspectSamples.Folders { ["a"] = new(), ["b"] = null },
+                "[[key:\"a\",value:[]],[key:\"b\",value:null]]");
+            Reads(new InspectSamples.Odd { new() { new() }, null }, "[[[]],null]");
+            Reads(new InspectSamples.Rows { new InspectSamples.Rows[] { new(), null } }, "[[[],null]]");
+            Reads(new InspectSamples.Things { (new() { (null, null) }, new Shapes.ThingStruct { Id = 1 }) },
+                "[[Item1:[[Item1:null,Item2:null]],Item2:[type id:625751900,Id:1,Extra:0]]]");
+            var stacked = new InspectSamples.Stacked();
+            stacked.Push(1);
+            stacked.Push(2);
+            Reads(stacked, "[1,2]");
+            Reads(new InspectSamples.Both { 1, 2 }, "[1,2]");
+        }
+
         [TestMethod]
         public void RefusesWhatItCannotRead()
         {
@@ -535,6 +594,15 @@ namespace Nino.Codegen.Tests
                 GeneratedFilesTests.Conformance, "--type", "Conformance.Point", "--hex"));
             Assert.ThrowsExactly<ArgumentException>(() => Run(new byte[2], "--assembly",
                 GeneratedFilesTests.Conformance, "--type", "Conformance.Point", "--offset", "3"));
+            foreach (var (type, reason) in new[]
+                     {
+                         ("InspectSamples.Varint", "is written by InspectSamples.VarintFormatter, a formatter whose " +
+                                                   "bytes nino-gen does not know"),
+                         ("System.Collections.Generic.PriorityQueue<System.Int32,System.Int32>",
+                             "has no [NinoType] layout, and nino-gen knows no formatter of Nino.Core's for it"),
+                     })
+                Assert.AreEqual($"--type {type}: {type} {reason}.", Assert.ThrowsExactly<ArgumentException>(() =>
+                    Run(new byte[4], "--assembly", GeneratedFilesTests.Shapes, "--type", type)).Message);
         }
 
         [TestMethod]

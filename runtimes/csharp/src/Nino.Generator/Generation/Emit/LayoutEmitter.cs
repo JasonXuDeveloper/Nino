@@ -63,7 +63,7 @@ internal static class LayoutEmitter
             var member = m.Members[i];
             var saved = section.Members[i];
             int formerCount = m.Keyed ? member.FormerKeys.Length : 0;
-            if (saved.Name != member.SourceName || saved.Type != Plain(member.TypeName) ||
+            if (saved.Name != member.SourceName || saved.Type != Plain(member.PublishedType) ||
                 saved.Encoding != member.Encoding || saved.Key != (m.Keyed ? member.Key : (int?)null) ||
                 saved.Former.Count != formerCount)
                 return false;
@@ -122,7 +122,7 @@ internal static class LayoutEmitter
             if (sb.Length != start)
                 sb.Append(';');
             sb.Append(member.SourceName).Append(':');
-            AppendPlain(sb, member.TypeName);
+            AppendPlain(sb, member.PublishedType);
             sb.Append(':').Append(member.Encoding);
             if (m.Keyed)
                 sb.Append(":key=").Append(LayoutBaseline.Hex(member.Key));

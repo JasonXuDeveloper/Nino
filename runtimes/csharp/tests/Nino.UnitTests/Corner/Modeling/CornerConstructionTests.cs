@@ -53,6 +53,22 @@ namespace Nino.UnitTests
         }
     }
 
+    /// <summary>Fields only the constructor sets, one block in the object: a run writes the block, and reads each
+    /// value through the constructor.</summary>
+    [NinoType]
+    public sealed class CtorOfOneBlock
+    {
+        public readonly long Stamp;
+        public readonly int Id;
+
+        [NinoConstructor(nameof(Stamp), nameof(Id))]
+        public CtorOfOneBlock(long a, int b)
+        {
+            Stamp = a;
+            Id = b;
+        }
+    }
+
     [NinoType(format: NinoFormat.VersionTolerant)]
     public record PositionalRecord(int Id, string Name, List<int> Items);
 
@@ -226,6 +242,15 @@ namespace Nino.UnitTests
             Assert.AreEqual(5, target.Id);
             Assert.AreEqual("e", target.Extra);
             CollectionAssert.AreEqual(value.Items, target.Items);
+        }
+
+        [TestMethod]
+        public void RunsOfAClassOnlyItsConstructorSets()
+        {
+            var values = Enumerable.Range(0, 20).Select(static i => i % 7 == 3 ? null : new CtorOfOneBlock(-i, i)).ToArray();
+            foreach (var read in new[] { Rt.RoundTrip(values), Rt.RoundTrip(values.ToList()).ToArray() })
+                CollectionAssert.AreEqual(values.Select(static v => (v?.Stamp, v?.Id)).ToArray(),
+                    read.Select(static v => (v?.Stamp, v?.Id)).ToArray());
         }
 
         [TestMethod]

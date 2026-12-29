@@ -45,7 +45,7 @@ namespace Nino.Codegen.Model
                 int id = known != null && !known.IsGenericDefinition && known.TypeId != 0
                     ? known.TypeId
                     : NinoHash.Compute(TypeNames.Runtime(clr));
-                var value = UnionCaseValue(clr);
+                var value = RootValue(clr);
                 type.Cases.Add(new UnionCaseModel(name, clr, id, value)
                 {
                     Nullable = CanBeNull(value),
@@ -57,34 +57,6 @@ namespace Nino.Codegen.Model
             if (ids != null)
                 type.UnionProblem = "its cases " + string.Join(" and ", ids.Select(c => c.RuntimeName)) +
                                     " have the same type id";
-        }
-
-        /// <summary>
-        /// The value of a case: what the formatter .NET finds for the case's type writes (<see cref="RootValue"/>). A
-        /// tuple, pair or other generic struct without a layout is written as raw memory by the formatter of a member
-        /// and item by item by the formatter of a type argument (<see cref="ArgumentEncoding"/>); the layout does
-        /// not say which a case's is, so such a case is refused.
-        /// </summary>
-        private ValueModel UnionCaseValue(Type clr)
-        {
-            if (RawShapeIn(clr) is { } shape)
-                return Unsupported(clr, "", $"the union case {TypeNames.Runtime(clr)} " +
-                                            (shape == clr ? "is" : $"holds {TypeNames.Runtime(shape)},") +
-                                            " a generic struct without a layout, whose encoding in a union case is not published");
-            return RootValue(clr) ??
-                   Unsupported(clr, "", $"the union case {TypeNames.Runtime(clr)} has no {{lang}} form");
-        }
-
-        /// <summary>A generic struct without a layout (a tuple, a pair...) that <paramref name="type"/> is or holds, or null.</summary>
-        private Type? RawShapeIn(Type type)
-        {
-            if (type.IsArray)
-                return RawShapeIn(type.GetElementType()!);
-            if (!type.IsGenericType)
-                return null;
-            if (type.IsValueType && Generic(type) is not (Nullable or NinoNullable) && Find(type.GetGenericTypeDefinition()) == null)
-                return type;
-            return type.GetGenericArguments().Select(RawShapeIn).FirstOrDefault(t => t != null);
         }
 
         /// <summary>Whether a case's value can read as null.</summary>

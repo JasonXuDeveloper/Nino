@@ -264,3 +264,25 @@ impl<'de, T: Deserialize<'de>, const R: usize> Deserialize<'de> for Grid<T, R> {
         Grid::new(dims, r.items).ok_or_else(|| D::Error::custom("Grid: the items do not fill the lengths"))
     }
 }
+
+/// An array of any length as a sequence, for `#[serde(with = "nino::serde_array")]` on a field: serde's own impls end
+/// at 32 elements, and a `fixed byte X[80]` is a `[u8; 80]`.
+pub mod serde_array {
+    use super::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde::de::Error as _;
+
+    pub fn serialize<T: Serialize, const N: usize, S: Serializer>(
+        values: &[T; N],
+        s: S,
+    ) -> core::result::Result<S::Ok, S::Error> {
+        values.as_slice().serialize(s)
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, const N: usize, D: Deserializer<'de>>(
+        d: D,
+    ) -> core::result::Result<[T; N], D::Error> {
+        let values = Vec::<T>::deserialize(d)?;
+        let length = values.len();
+        values.try_into().map_err(|_| D::Error::custom(format_args!("an array of {length} values, not {N}")))
+    }
+}

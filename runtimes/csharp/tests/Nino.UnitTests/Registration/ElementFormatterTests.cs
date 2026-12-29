@@ -155,12 +155,17 @@ public struct NoteLoopFormatter : INinoFormatter<Note>
 
     public bool HasRunLoop => true;
 
+    public bool HasKeyedRunLoop => true;
+
     // Nino.Core's own loop over the run (each key as the run says, each value through Serialize).
-    public void WriteRun(NinoRun run, ref Writer writer)
+    public void WriteRun(in NinoRun run, ref Writer writer)
     {
         RunLoops++;
-        NinoRun.WriteEach<Note, NotePlainFormatter>(run, ref writer);
+        NinoRun.WriteEach<Note, NotePlainFormatter>(in run, ref writer);
     }
+
+    public void WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+        NinoRun.WriteRow<NoteLoopFormatter>(ref first, count, counted, IntPtr.Size, ref writer);
 }
 
 /// <summary>

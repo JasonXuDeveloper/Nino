@@ -1,0 +1,28 @@
+{
+  "case": "struct-root-fixed-buffers",
+  "description": "A raw struct holding `fixed` buffers: 3 shorts at 2, 2 bools at 8, then 6 bytes of padding.",
+  "type": "Conformance.HoldsBuffers",
+  "features": [
+    "raw-struct",
+    "repeated"
+  ],
+  "size": 24,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.HoldsBuffers": "format=Positional; header=None; trackReferences=false; raw=true; id=0x883D0CC9; deferrable=false; members=raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)}"
+  },
+  "value": {
+    "$type": "Conformance.HoldsBuffers",
+    "Before": 9,
+    "Values": [
+      -32768,
+      2,
+      -3
+    ],
+    "Flags": [
+      false,
+      true
+    ],
+    "After": "-9223372036854775808"
+  }
+}

@@ -226,9 +226,13 @@ internal static class MemberCollector
             : null;
     }
 
-    /// <summary>The type of a field or property; null for other members.</summary>
+    /// <summary>
+    /// The type of a field or property; null for other members. A fixed-size buffer's is that of its elements: its own
+    /// is a struct only the compiler can name (<see cref="IFieldSymbol.FixedSize"/> says how many there are).
+    /// </summary>
     public static ITypeSymbol? MemberType(ISymbol member) => member switch
     {
+        IFieldSymbol { IsFixedSizeBuffer: true, Type: IPointerTypeSymbol buffer } => buffer.PointedAtType,
         IFieldSymbol field => field.Type,
         IPropertySymbol property => property.Type,
         _ => null,
@@ -248,8 +252,7 @@ internal static class MemberCollector
         }
 
         if (customFormatter is { ConstructorArguments: { Length: > 0 } args } &&
-            args[0].Value is INamedTypeSymbol formatter && MemberType(member) is { } memberType &&
-            !known.IsCustomFormatterOf(formatter, memberType))
+            args[0].Value is INamedTypeSymbol formatter && !known.IsCustomFormatterOf(formatter, member))
             findings.Add(new MemberFinding(MemberFindingKind.InvalidCustomFormatter, member, formatter));
 
         // Non-public members are only collected with includeNonPublicMembers: [NinoMember] cannot opt one in.
@@ -368,7 +371,6 @@ internal static class MemberCollector
         return member switch
         {
             // Backing fields: their properties are the members (from metadata, only the name tells them apart).
-            IFieldSymbol { IsFixedSizeBuffer: true } => "it is a fixed-size buffer",
             IFieldSymbol field when field.IsImplicitlyDeclared || field.AssociatedMember() != null =>
                 "it is the backing field of a property or event; mark the property instead",
             // Explicit interface implementations have no name generated code could use on the type: the interface's

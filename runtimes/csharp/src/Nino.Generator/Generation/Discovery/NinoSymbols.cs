@@ -95,15 +95,17 @@ internal sealed class NinoSymbols
     }
 
     /// <summary>
-    /// Whether <paramref name="formatter"/> can be the <c>[NinoMemberFormatter]</c> of a <paramref name="memberType"/>
-    /// member: a struct implementing <c>INinoFormatter&lt;T&gt;</c> where <c>T</c> is exactly the member type, called
-    /// directly like the built-in formatters. The analyzer reports NINO008 for anything else and the generator skips
-    /// the member.
+    /// Whether <paramref name="formatter"/> can be the <c>[NinoMemberFormatter]</c> of <paramref name="member"/>: a
+    /// struct implementing <c>INinoFormatter&lt;T&gt;</c> where <c>T</c> is exactly the member type, called directly
+    /// like the built-in formatters. Nothing is one of a fixed-size buffer, whose type has no name. The analyzer
+    /// reports NINO008 for anything else and the generator skips the member.
     /// </summary>
-    public bool IsCustomFormatterOf(INamedTypeSymbol formatter, ITypeSymbol memberType)
+    public bool IsCustomFormatterOf(INamedTypeSymbol formatter, ISymbol member)
     {
         if (IFormatter == null || !formatter.IsValueType || formatter.IsRefLikeType ||
-            formatter.IsUnboundGenericType || formatter.TypeKind == TypeKind.Error)
+            formatter.IsUnboundGenericType || formatter.TypeKind == TypeKind.Error ||
+            member is IFieldSymbol { IsFixedSizeBuffer: true } ||
+            MemberCollector.MemberType(member) is not { } memberType)
             return false;
         return ImplementsFormatter(formatter, memberType);
     }

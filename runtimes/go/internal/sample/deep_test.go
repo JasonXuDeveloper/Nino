@@ -287,7 +287,7 @@ func TestTypeIDs(t *testing.T) {
 	for key, name := range map[int32]string{
 		keyKeyedV1Health: "Health", keyName: "Name", keyKeyedV1Items: "Items", keyScore: "Score", keyKeyedV2Hp: "Hp",
 		keyKeyedV2Level: "Level", keyKeyedStructA: "A", keyKeyedStructB: "B", keyKeyedChainValue: "Value",
-		keyKeyedChainNext: "Next",
+		keyKeyedChainNext: "Next", keyBuffersValues: "Values",
 	} {
 		if got := nino.TypeID(name); got != key {
 			t.Errorf("key %s: %x, computed %x", name, uint32(key), uint32(got))

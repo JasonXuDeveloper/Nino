@@ -9,7 +9,7 @@ using VerifyCF = Microsoft.CodeAnalysis.CSharp.Testing.CSharpCodeFixVerifier<
 
 namespace Nino.UnitTests;
 
-// Types: make public (NINO001), make partial (NINO002), add [NinoType] (NINO003).
+// Types: make public (NINO001), make partial (NINO002), add [NinoType] (NINO003), remove it (NINO047).
 public partial class CodeFixTests
 {
     [TestMethod]
@@ -510,5 +510,69 @@ public partial class Private
             // Until the rename, the option is not set.
             VerifyCF.Diagnostic("NINO009").WithLocation(3).WithArguments("_c", "Private"))
             .RunAsync();
+    }
+
+    [TestMethod]
+    public async Task NINO047_RemoveNinoTypeFromInlineArrays()
+    {
+        var code = """
+            using System.Runtime.CompilerServices;
+            using Nino.Core;
+
+            [InlineArray(3)]
+            [NinoType(format: NinoFormat.VersionTolerant)]
+            public struct {|#0:Three|}
+            {
+                public int Item;
+            }
+
+            [NinoType, InlineArray(3)]
+            public struct {|#1:Strings|}
+            {
+                public string Item;
+            }
+            """;
+
+        var fixedCode = """
+            using System.Runtime.CompilerServices;
+            using Nino.Core;
+
+            [InlineArray(3)]
+            public struct Three
+            {
+                public int Item;
+            }
+
+            [InlineArray(3)]
+            public struct Strings
+            {
+                public string Item;
+            }
+            """;
+
+        const string firstOnly = "it is an inline array, and only its first element would be written; " +
+                                 "remove [NinoType]: Nino writes an inline array of unmanaged values without it, every element";
+        await SetUpCodeFixTest(code, fixedCode,
+            VerifyCF.Diagnostic("NINO047").WithLocation(0).WithArguments("NinoType 'Three'", firstOnly),
+            VerifyCF.Diagnostic("NINO047").WithLocation(1).WithArguments("NinoType 'Strings'", firstOnly)).RunAsync();
+    }
+
+    [TestMethod]
+    public async Task NINO047_MembersHaveNoFix()
+    {
+        // An array or a formatter of the user's: neither is an edit of the member alone.
+        var code = """
+            using System.Runtime.CompilerServices;
+            using Nino.Core;
+
+            [InlineArray(3)] public struct Strings { private string _item; }
+
+            [NinoType]
+            public class Holder { public Strings {|#0:Items|}; }
+            """;
+
+        await SetUpCodeFixTest(code, code,
+            VerifyCF.Diagnostic("NINO047").WithLocation(0).WithArguments("Member 'Items' of NinoType 'Holder'",
+                "'Strings' is an inline array, and Nino writes only those of unmanaged values; use an array, or declare a formatter for it")).RunAsync();
     }
 }

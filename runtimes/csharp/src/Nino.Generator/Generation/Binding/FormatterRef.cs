@@ -17,7 +17,7 @@ namespace Nino.Generator.Generation;
 /// <param name="Args">Its type arguments, types and formatters, in order.</param>
 /// <param name="Generated">A formatter this generator emits (<c>global::NinoGen.*</c>), which may have twins.</param>
 /// <param name="Open">Whether it names a type parameter anywhere (it can only be named where that parameter is).</param>
-/// <param name="Twin">The twin it names: <see cref="TypeNames.Top"/>, <see cref="TypeNames.Shallow"/> or "".</param>
+/// <param name="Twin">The twin it names: <see cref="TypeNames.Shallow"/> or "".</param>
 internal sealed record FormatterRef(string Name, EquatableArray<FormatterRef> Args, bool Generated, bool Open,
     string Twin = "")
 {
@@ -41,20 +41,17 @@ internal sealed record FormatterRef(string Name, EquatableArray<FormatterRef> Ar
     }
 
     /// <summary>
-    /// This formatter with the generated formatters in <paramref name="tops"/> replaced by their <c>__Top</c> twins
-    /// and those in <paramref name="shallow"/> by their <c>__Shallow</c> twins (by <see cref="Name"/>): the formatter
-    /// itself, or the element formatters it is composed of (the type arguments of built-in collection, nullable and
-    /// tuple formatters). A generic generated formatter has no twins, and its formatter arguments keep theirs.
+    /// This formatter with the generated formatters in <paramref name="shallow"/> (by <see cref="Name"/>) replaced by
+    /// their <c>__Shallow</c> twins: the formatter itself, or the element formatters it is composed of (the type
+    /// arguments of built-in collection, nullable and tuple formatters). A generic generated formatter has no twin, and
+    /// its formatter arguments keep theirs.
     /// </summary>
-    public FormatterRef WithTwins(HashSet<string> tops, HashSet<string> shallow)
+    public FormatterRef WithTwins(HashSet<string> shallow)
     {
-        if (tops.Count == 0 && shallow.Count == 0)
+        if (shallow.Count == 0)
             return this;
         if (Generated && Args.Length == 0)
-        {
-            string twin = tops.Contains(Name) ? TypeNames.Top : shallow.Contains(Name) ? TypeNames.Shallow : "";
-            return twin.Length == 0 || twin == Twin ? this : this with { Twin = twin };
-        }
+            return Twin.Length != 0 || !shallow.Contains(Name) ? this : this with { Twin = TypeNames.Shallow };
 
         if (Generated || Args.Length == 0)
             return this;
@@ -62,7 +59,7 @@ internal sealed record FormatterRef(string Name, EquatableArray<FormatterRef> Ar
         for (int i = 0; i < Args.Length; i++)
         {
             var current = Args[i];
-            var next = current.WithTwins(tops, shallow);
+            var next = current.WithTwins(shallow);
             if (args == null)
             {
                 if (ReferenceEquals(current, next))

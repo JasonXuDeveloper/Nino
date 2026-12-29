@@ -36,7 +36,8 @@ topic you touch before changing code there: several of these looked like wins lo
   TypeScript, and vary the bench data before chasing JSON's leads.
 - **Dispatch and reuse** ([references/dispatch.md](references/dispatch.md)): call the element's code directly in every
   collection loop, never through a func value, interface method or closure (the owner's rule; Go writes its loops,
-  class bodies open in place, Rust sealed forwarders `#[inline]`); keep the reuse branches of read-into paths off the
+  class bodies open in place, Rust sealed forwarders `#[inline]`); set Rust's `MAY_DEFER` exactly, never `true` to be
+  safe; keep the reuse branches of read-into paths off the
   fresh read path: share the body, not the dispatch.
 - **Sets and dictionary keys** ([references/sets-and-keys.md](references/sets-and-keys.md)): check repeats in an
   open-addressing table of the reader's own with a probe bound, never a sort or a Go map first; TypeScript's

@@ -9,12 +9,14 @@
 using System;
 using System.Buffers;
 using System.IO;
+using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
 using MessagePack;
 using Nino.Core;
 using ProtoBuf;
+using P = Nino.Benchmark.Proto;
 
 namespace Nino.Benchmark.AppData;
 
@@ -24,97 +26,130 @@ partial class AppDataTest
     private ArrayBufferWriter<byte> _memoryPackBuffer;
     private ArrayBufferWriter<byte> _messagePackBuffer;
     private MemoryStream _protobufStream;
+    private ArrayBufferWriter<byte> _googleProtobufBuffer;
     private LuminBufferWriter _luminPackBuffer;
 
+    private static readonly P.PlayerList PlayersProto;
     private static readonly byte[] NinoPlayersBytes;
     private static readonly byte[] MemoryPackPlayersBytes;
     private static readonly byte[] MessagePackPlayersBytes;
     private static readonly byte[] ProtobufPlayersBytes;
+    private static readonly byte[] GoogleProtobufPlayersBytes;
     private static readonly byte[] LuminPackPlayersBytes;
+    private static readonly P.ZooList ZoosProto;
     private static readonly byte[] NinoZoosBytes;
     private static readonly byte[] MemoryPackZoosBytes;
     private static readonly byte[] MessagePackZoosBytes;
     private static readonly byte[] ProtobufZoosBytes;
+    private static readonly byte[] GoogleProtobufZoosBytes;
     private static readonly byte[] LuminPackZoosBytes;
+    private static readonly P.OrderBookList OrderBooksProto;
     private static readonly byte[] NinoOrderBooksBytes;
     private static readonly byte[] MemoryPackOrderBooksBytes;
     private static readonly byte[] MessagePackOrderBooksBytes;
     private static readonly byte[] ProtobufOrderBooksBytes;
+    private static readonly byte[] GoogleProtobufOrderBooksBytes;
     private static readonly byte[] LuminPackOrderBooksBytes;
+    private static readonly P.ArticleList ArticlesProto;
     private static readonly byte[] NinoArticlesBytes;
     private static readonly byte[] MemoryPackArticlesBytes;
     private static readonly byte[] MessagePackArticlesBytes;
     private static readonly byte[] ProtobufArticlesBytes;
+    private static readonly byte[] GoogleProtobufArticlesBytes;
     private static readonly byte[] LuminPackArticlesBytes;
+    private static readonly P.MeshList MeshesProto;
     private static readonly byte[] NinoMeshesBytes;
     private static readonly byte[] MemoryPackMeshesBytes;
     private static readonly byte[] MessagePackMeshesBytes;
     private static readonly byte[] ProtobufMeshesBytes;
+    private static readonly byte[] GoogleProtobufMeshesBytes;
     private static readonly byte[] LuminPackMeshesBytes;
+    private static readonly P.SamplesList SampleSetsProto;
     private static readonly byte[] NinoSampleSetsBytes;
     private static readonly byte[] MemoryPackSampleSetsBytes;
     private static readonly byte[] MessagePackSampleSetsBytes;
     private static readonly byte[] ProtobufSampleSetsBytes;
+    private static readonly byte[] GoogleProtobufSampleSetsBytes;
     private static readonly byte[] LuminPackSampleSetsBytes;
+    private static readonly P.LookupList LookupsProto;
     private static readonly byte[] NinoLookupsBytes;
     private static readonly byte[] MemoryPackLookupsBytes;
     private static readonly byte[] MessagePackLookupsBytes;
     private static readonly byte[] ProtobufLookupsBytes;
+    private static readonly byte[] GoogleProtobufLookupsBytes;
     private static readonly byte[] LuminPackLookupsBytes;
+    private static readonly P.EventList EventsProto;
     private static readonly byte[] NinoEventsBytes;
     private static readonly byte[] MemoryPackEventsBytes;
     private static readonly byte[] MessagePackEventsBytes;
     private static readonly byte[] ProtobufEventsBytes;
+    private static readonly byte[] GoogleProtobufEventsBytes;
     private static readonly byte[] LuminPackEventsBytes;
 
     static AppDataTest()
     {
+        PlayersProto = P.PlayerList.Parser.ParseFrom(ProtobufModel.Serialize(Players));
         NinoPlayersBytes = NinoSerializer.Serialize(Players);
         MemoryPackPlayersBytes = MemoryPackSerializer.Serialize(Players);
         MessagePackPlayersBytes = MessagePackSerializer.Serialize(Players);
         ProtobufPlayersBytes = ProtobufModel.Serialize(Players);
+        GoogleProtobufPlayersBytes = PlayersProto.ToByteArray();
         LuminPackPlayersBytes = LuminPackBuffers.Bytes(Players, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        ZoosProto = P.ZooList.Parser.ParseFrom(ProtobufModel.Serialize(Zoos));
         NinoZoosBytes = NinoSerializer.Serialize(Zoos);
         MemoryPackZoosBytes = MemoryPackSerializer.Serialize(Zoos);
         MessagePackZoosBytes = MessagePackSerializer.Serialize(Zoos);
         ProtobufZoosBytes = ProtobufModel.Serialize(Zoos);
+        GoogleProtobufZoosBytes = ZoosProto.ToByteArray();
         LuminPackZoosBytes = LuminPackBuffers.Bytes(Zoos, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        OrderBooksProto = P.OrderBookList.Parser.ParseFrom(ProtobufModel.Serialize(OrderBooks));
         NinoOrderBooksBytes = NinoSerializer.Serialize(OrderBooks);
         MemoryPackOrderBooksBytes = MemoryPackSerializer.Serialize(OrderBooks);
         MessagePackOrderBooksBytes = MessagePackSerializer.Serialize(OrderBooks);
         ProtobufOrderBooksBytes = ProtobufModel.Serialize(OrderBooks);
+        GoogleProtobufOrderBooksBytes = OrderBooksProto.ToByteArray();
         LuminPackOrderBooksBytes = LuminPackBuffers.Bytes(OrderBooks, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        ArticlesProto = P.ArticleList.Parser.ParseFrom(ProtobufModel.Serialize(Articles));
         NinoArticlesBytes = NinoSerializer.Serialize(Articles);
         MemoryPackArticlesBytes = MemoryPackSerializer.Serialize(Articles);
         MessagePackArticlesBytes = MessagePackSerializer.Serialize(Articles);
         ProtobufArticlesBytes = ProtobufModel.Serialize(Articles);
+        GoogleProtobufArticlesBytes = ArticlesProto.ToByteArray();
         LuminPackArticlesBytes = LuminPackBuffers.Bytes(Articles, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        MeshesProto = P.MeshList.Parser.ParseFrom(ProtobufModel.Serialize(Meshes));
         NinoMeshesBytes = NinoSerializer.Serialize(Meshes);
         MemoryPackMeshesBytes = MemoryPackSerializer.Serialize(Meshes);
         MessagePackMeshesBytes = MessagePackSerializer.Serialize(Meshes);
         ProtobufMeshesBytes = ProtobufModel.Serialize(Meshes);
+        GoogleProtobufMeshesBytes = MeshesProto.ToByteArray();
         LuminPackMeshesBytes = LuminPackBuffers.Bytes(Meshes, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        SampleSetsProto = P.SamplesList.Parser.ParseFrom(ProtobufModel.Serialize(SampleSets));
         NinoSampleSetsBytes = NinoSerializer.Serialize(SampleSets);
         MemoryPackSampleSetsBytes = MemoryPackSerializer.Serialize(SampleSets);
         MessagePackSampleSetsBytes = MessagePackSerializer.Serialize(SampleSets);
         ProtobufSampleSetsBytes = ProtobufModel.Serialize(SampleSets);
+        GoogleProtobufSampleSetsBytes = SampleSetsProto.ToByteArray();
         LuminPackSampleSetsBytes = LuminPackBuffers.Bytes(SampleSets, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        LookupsProto = P.LookupList.Parser.ParseFrom(ProtobufModel.Serialize(Lookups));
         NinoLookupsBytes = NinoSerializer.Serialize(Lookups);
         MemoryPackLookupsBytes = MemoryPackSerializer.Serialize(Lookups);
         MessagePackLookupsBytes = MessagePackSerializer.Serialize(Lookups);
         ProtobufLookupsBytes = ProtobufModel.Serialize(Lookups);
+        GoogleProtobufLookupsBytes = LookupsProto.ToByteArray();
         LuminPackLookupsBytes = LuminPackBuffers.Bytes(Lookups, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        EventsProto = P.EventList.Parser.ParseFrom(ProtobufModel.Serialize(Events));
         NinoEventsBytes = NinoSerializer.Serialize(Events);
         MemoryPackEventsBytes = MemoryPackSerializer.Serialize(Events);
         MessagePackEventsBytes = MessagePackSerializer.Serialize(Events);
         ProtobufEventsBytes = ProtobufModel.Serialize(Events);
+        GoogleProtobufEventsBytes = EventsProto.ToByteArray();
         LuminPackEventsBytes = LuminPackBuffers.Bytes(Events, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializePlayers), NinoPlayersBytes);
@@ -153,6 +188,15 @@ partial class AppDataTest
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeLookups), ProtobufLookupsBytes);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeEvents), ProtobufEventsBytes);
 
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializePlayers), GoogleProtobufPlayersBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeZoos), GoogleProtobufZoosBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeOrderBooks), GoogleProtobufOrderBooksBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeArticles), GoogleProtobufArticlesBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeMeshes), GoogleProtobufMeshesBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeSampleSets), GoogleProtobufSampleSetsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeLookups), GoogleProtobufLookupsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeEvents), GoogleProtobufEventsBytes);
+
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializePlayers), LuminPackPlayersBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeZoos), LuminPackZoosBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeOrderBooks), LuminPackOrderBooksBytes);
@@ -171,6 +215,7 @@ partial class AppDataTest
         _memoryPackBuffer = new ArrayBufferWriter<byte>(1 << 20);
         _messagePackBuffer = new ArrayBufferWriter<byte>(1 << 20);
         _protobufStream = new MemoryStream(1 << 20);
+        _googleProtobufBuffer = new ArrayBufferWriter<byte>(1 << 20);
         _luminPackBuffer = LuminPackBuffers.Rent();
     }
 
@@ -210,6 +255,14 @@ partial class AppDataTest
     }
 
     [Benchmark, BenchmarkCategory("PlayersSerialize")]
+    public int GoogleProtobufSerializePlayers()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        PlayersProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("PlayersSerialize")]
     public int LuminPackSerializePlayers()
     {
         _luminPackBuffer.ResetForReuse();
@@ -239,6 +292,12 @@ partial class AppDataTest
     public Player[] ProtobufDeserializePlayers()
     {
         return Serializer.Deserialize<Player[]>(new ReadOnlySpan<byte>(ProtobufPlayersBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("PlayersDeserialize")]
+    public P.PlayerList GoogleProtobufDeserializePlayers()
+    {
+        return P.PlayerList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufPlayersBytes));
     }
 
     [Benchmark, BenchmarkCategory("PlayersDeserialize")]
@@ -282,6 +341,14 @@ partial class AppDataTest
     }
 
     [Benchmark, BenchmarkCategory("ZoosSerialize")]
+    public int GoogleProtobufSerializeZoos()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        ZoosProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ZoosSerialize")]
     public int LuminPackSerializeZoos()
     {
         _luminPackBuffer.ResetForReuse();
@@ -311,6 +378,12 @@ partial class AppDataTest
     public Zoo[] ProtobufDeserializeZoos()
     {
         return Serializer.Deserialize<Zoo[]>(new ReadOnlySpan<byte>(ProtobufZoosBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("ZoosDeserialize")]
+    public P.ZooList GoogleProtobufDeserializeZoos()
+    {
+        return P.ZooList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufZoosBytes));
     }
 
     [Benchmark, BenchmarkCategory("ZoosDeserialize")]
@@ -354,6 +427,14 @@ partial class AppDataTest
     }
 
     [Benchmark, BenchmarkCategory("OrderBooksSerialize")]
+    public int GoogleProtobufSerializeOrderBooks()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        OrderBooksProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("OrderBooksSerialize")]
     public int LuminPackSerializeOrderBooks()
     {
         _luminPackBuffer.ResetForReuse();
@@ -383,6 +464,12 @@ partial class AppDataTest
     public OrderBook[] ProtobufDeserializeOrderBooks()
     {
         return Serializer.Deserialize<OrderBook[]>(new ReadOnlySpan<byte>(ProtobufOrderBooksBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("OrderBooksDeserialize")]
+    public P.OrderBookList GoogleProtobufDeserializeOrderBooks()
+    {
+        return P.OrderBookList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufOrderBooksBytes));
     }
 
     [Benchmark, BenchmarkCategory("OrderBooksDeserialize")]
@@ -426,6 +513,14 @@ partial class AppDataTest
     }
 
     [Benchmark, BenchmarkCategory("ArticlesSerialize")]
+    public int GoogleProtobufSerializeArticles()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        ArticlesProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ArticlesSerialize")]
     public int LuminPackSerializeArticles()
     {
         _luminPackBuffer.ResetForReuse();
@@ -455,6 +550,12 @@ partial class AppDataTest
     public Article[] ProtobufDeserializeArticles()
     {
         return Serializer.Deserialize<Article[]>(new ReadOnlySpan<byte>(ProtobufArticlesBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("ArticlesDeserialize")]
+    public P.ArticleList GoogleProtobufDeserializeArticles()
+    {
+        return P.ArticleList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufArticlesBytes));
     }
 
     [Benchmark, BenchmarkCategory("ArticlesDeserialize")]
@@ -498,6 +599,14 @@ partial class AppDataTest
     }
 
     [Benchmark, BenchmarkCategory("MeshesSerialize")]
+    public int GoogleProtobufSerializeMeshes()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        MeshesProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("MeshesSerialize")]
     public int LuminPackSerializeMeshes()
     {
         _luminPackBuffer.ResetForReuse();
@@ -527,6 +636,12 @@ partial class AppDataTest
     public Mesh[] ProtobufDeserializeMeshes()
     {
         return Serializer.Deserialize<Mesh[]>(new ReadOnlySpan<byte>(ProtobufMeshesBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("MeshesDeserialize")]
+    public P.MeshList GoogleProtobufDeserializeMeshes()
+    {
+        return P.MeshList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufMeshesBytes));
     }
 
     [Benchmark, BenchmarkCategory("MeshesDeserialize")]
@@ -570,6 +685,14 @@ partial class AppDataTest
     }
 
     [Benchmark, BenchmarkCategory("SampleSetsSerialize")]
+    public int GoogleProtobufSerializeSampleSets()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        SampleSetsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("SampleSetsSerialize")]
     public int LuminPackSerializeSampleSets()
     {
         _luminPackBuffer.ResetForReuse();
@@ -599,6 +722,12 @@ partial class AppDataTest
     public Samples[] ProtobufDeserializeSampleSets()
     {
         return Serializer.Deserialize<Samples[]>(new ReadOnlySpan<byte>(ProtobufSampleSetsBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("SampleSetsDeserialize")]
+    public P.SamplesList GoogleProtobufDeserializeSampleSets()
+    {
+        return P.SamplesList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufSampleSetsBytes));
     }
 
     [Benchmark, BenchmarkCategory("SampleSetsDeserialize")]
@@ -642,6 +771,14 @@ partial class AppDataTest
     }
 
     [Benchmark, BenchmarkCategory("LookupsSerialize")]
+    public int GoogleProtobufSerializeLookups()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        LookupsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("LookupsSerialize")]
     public int LuminPackSerializeLookups()
     {
         _luminPackBuffer.ResetForReuse();
@@ -671,6 +808,12 @@ partial class AppDataTest
     public Lookup[] ProtobufDeserializeLookups()
     {
         return Serializer.Deserialize<Lookup[]>(new ReadOnlySpan<byte>(ProtobufLookupsBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("LookupsDeserialize")]
+    public P.LookupList GoogleProtobufDeserializeLookups()
+    {
+        return P.LookupList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufLookupsBytes));
     }
 
     [Benchmark, BenchmarkCategory("LookupsDeserialize")]
@@ -714,6 +857,14 @@ partial class AppDataTest
     }
 
     [Benchmark, BenchmarkCategory("EventsSerialize")]
+    public int GoogleProtobufSerializeEvents()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        EventsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("EventsSerialize")]
     public int LuminPackSerializeEvents()
     {
         _luminPackBuffer.ResetForReuse();
@@ -743,6 +894,12 @@ partial class AppDataTest
     public Event[] ProtobufDeserializeEvents()
     {
         return Serializer.Deserialize<Event[]>(new ReadOnlySpan<byte>(ProtobufEventsBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("EventsDeserialize")]
+    public P.EventList GoogleProtobufDeserializeEvents()
+    {
+        return P.EventList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufEventsBytes));
     }
 
     [Benchmark, BenchmarkCategory("EventsDeserialize")]

@@ -24,7 +24,13 @@ internal static class MemberCode
     // The member of v, named in C#: through a cast to its declaring type when a derived member hides it.
     private static string Direct(MemberModel member, string v) => member.Access == MemberAccess.Cast
         ? $"(({member.DeclaringType}){v}).{Identifier(member.SourceName)}{member.Path}"
+        : member.BufferOf != null ? Buffer(member, $"{v}.{Identifier(member.SourceName)}[0]")
         : $"{v}.{Identifier(member.SourceName)}{member.Path}";
+
+    // A fixed-size buffer from its first element. `in` is written out: without it, C# would pass a copy of an element that
+    // is no variable, and the bytes behind the copy would be taken for the others.
+    private static string Buffer(MemberModel member, string first) =>
+        $"{CoreCompilerServices}NinoUnsafe.AsBuffer<{member.BufferOf}, {member.TypeName}>(in {first})";
 
     /// <summary>
     /// The accessors of a member that generated code cannot name: <c>[UnsafeAccessor]</c> externs or the generic
@@ -51,6 +57,7 @@ internal static class MemberCode
             ? m.IsGeneric
                 ? $"{UnsafeAccessorClass(m)}{m.TypeArgumentList}.{accessor}({Instance(member, v)}{more})"
                 : $"{accessor}({Instance(member, v)}{more})"
+            : member.BufferOf != null ? Buffer(member, $"{Accessor(m)}.{accessor}({Instance(member, v)})")
             : $"{Accessor(m)}.{accessor}({Instance(member, v)}{more})";
 
     /// <summary>Expression reading the member of <paramref name="v"/>.</summary>

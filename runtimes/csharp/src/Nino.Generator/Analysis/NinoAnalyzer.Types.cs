@@ -369,6 +369,10 @@ public sealed partial class NinoAnalyzer
         var member = finding.Member;
         switch (finding.Kind)
         {
+            case MemberFindingKind.InvalidCustomFormatter when member is IFieldSymbol { IsFixedSizeBuffer: true }:
+                sink.Report(NinoDiagnostics.UnwrittenElements, member, NinoDiagnostics.MemberOf(type, member),
+                    $"[NinoMemberFormatter] '{finding.Formatter!.ToDisplayString()}' cannot name the type of a fixed-size buffer; remove it, and Nino writes every element");
+                break;
             case MemberFindingKind.InvalidCustomFormatter:
                 sink.Report(NinoDiagnostics.InvalidCustomFormatter, member, finding.Formatter!.ToDisplayString(),
                     MemberCollector.MemberType(member)!.ToDisplayString(), member.Name, type.Name);

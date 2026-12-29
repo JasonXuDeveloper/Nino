@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Nino.Codegen.Layouts;
 using Nino.Codegen.Model;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -53,6 +54,38 @@ namespace Nino.Codegen.Tests
             Assert.DoesNotContain("Conformance.Animal", allowed);
             Assert.AreEqual(BodyFormat.Positional, Type(model, "Conformance.Puppy").BaseType!.Format);
             Assert.AreEqual("Conformance.Dog", Type(model, "Conformance.Puppy").BaseType!.FullName);
+        }
+
+        /// <summary>
+        /// A count (<c>raw(4)*3</c>, wire-format spec 8.1) belongs to a member or to a field of a raw struct, and to a
+        /// raw value whose size the layout has. Anywhere else it is an error, never dropped.
+        /// </summary>
+        [TestMethod]
+        public void CountsAreReadWhereTheGrammarHasThem()
+        {
+            static WireEncoding Field(string text)
+            {
+                int pos = 0;
+                var encoding = WireEncoding.ParseField(text, ref pos);
+                Assert.AreEqual(text, encoding.Source);
+                return encoding;
+            }
+
+            static (string, int, int, string) Parts(WireEncoding e) =>
+                (e.Kind, e.Count, e.Size, string.Join(",", e.Arguments.Select(a => a.Source)));
+
+            Assert.AreEqual(("repeat", 3, 12, "raw(4)"), Parts(Field("raw(4)*3")));
+            Assert.AreEqual(("raw", 0, 4, ""), Parts(Field("raw(4)")));
+            Assert.AreEqual(("repeat", 5, 35, "raw(7){A:int@0:raw(4)}"), Parts(WireEncoding.Parse(
+                "raw(40){Item:Conformance.Seven@0:raw(7){A:int@0:raw(4)}*5}").Fields.Single().Encoding));
+            foreach (var text in new[] { "raw(4)*3", "seq(raw(4)*3)", "map(raw(4)*3,raw(4))", "nullable(raw(4)*3)" })
+                Assert.ThrowsExactly<FormatException>(() => WireEncoding.Parse(text), text);
+            foreach (var text in new[]
+                     {
+                         "raw*3", "string*3", "seq(raw(4))*3", "raw(4)*", "raw(4)*0", "raw(4)*-1", "raw(4)*536870912",
+                         "raw(8){A:int@0:raw(4)*0}",
+                     })
+                Assert.ThrowsExactly<FormatException>(() => Field(text), text);
         }
 
         [TestMethod]
@@ -225,7 +258,7 @@ namespace Nino.Codegen.Tests
             foreach (var value in values)
             {
                 Assert.AreNotEqual(ValueKind.Unsupported, value.Kind, value.ToString());
-                bool ninoNullable = value.ClrName.StartsWith("Nino.Core.NinoNullable`1[", StringComparison.Ordinal) &&
+                bool ninoNullable = value.ClrName.StartsWith("Nino.Core.NinoNullable<", StringComparison.Ordinal) &&
                                     !value.ClrName.EndsWith("[]", StringComparison.Ordinal);
                 Assert.AreEqual(ninoNullable, value.Clean, value.ToString());
                 if (!ninoNullable)
@@ -253,6 +286,101 @@ namespace Nino.Codegen.Tests
                 Assert.AreEqual(Shape(e.Value), Shape(a.Value), a.Name);
         }
 
+        /// <summary>
+        /// What nino-gen works out for a type no layout describes (a whole payload, a type argument, a union case) is
+        /// what the generator publishes for a member of that type, down to the fields and offsets of its raw structs.
+        /// </summary>
+        [TestMethod]
+        public void EncodingsWorkedOutAreThoseTheGeneratorPublishes()
+        {
+            var compared = new HashSet<string>();
+            var different = new List<string>();
+            foreach (string path in new[] { GeneratedFilesTests.Shapes, GeneratedFilesTests.Conformance })
+            {
+                using var model = Load(path);
+                foreach (var type in model.Types)
+                foreach (var value in type.Members.Select(m => m.Value).Append(type.RawValue))
+                {
+                    // How a member is written may be the member's own choice ([NinoUtf8], [NinoMemberFormatter]), and a
+                    // fixed-size buffer is a member's alone, no type another value can have.
+                    if (value == null || value.Encoding.Contains("utf8") || value.Encoding.Contains("formatter") ||
+                        value.Kind == ValueKind.RawArray ||
+                        value.Walk().Any(v => v.Kind == ValueKind.Unsupported))
+                        continue;
+                    // A tuple of raw items is one block as a member and written item by item anywhere else.
+                    bool raw = value == type.RawValue || value.Kind == ValueKind.RawTuple;
+                    if (!raw && HoldsRawTuples(value))
+                        continue;
+                    string expected = Untyped(model, value.Encoding);
+                    string actual = Untyped(model, raw
+                        ? CanonicalLayout.Describe(value.Clr)
+                        : model.ArgumentEncoding(value.Clr));
+                    compared.Add(value.TypeKey);
+                    if (actual != expected)
+                        different.Add($"{type.FullName}, {value.ClrName}: {actual} for {expected}");
+                }
+            }
+
+            Assert.AreEqual("", string.Join("\n", different));
+            Assert.IsGreaterThan(250, compared.Count);
+        }
+
+        /// <summary>
+        /// The values of an inline array or a fixed-size buffer are one value with a count, never the struct the compiler
+        /// makes: in a raw struct, in one written member by member, behind a key, and of a struct or a <c>T?</c>.
+        /// </summary>
+        [TestMethod]
+        [DataRow("Conformance.InlineArrays", "Ints.Item", ValueKind.Primitive, 3, 4)]
+        [DataRow("Conformance.InlineArrays", "One.Item", ValueKind.Primitive, 1, 8)]
+        [DataRow("Conformance.InlineArrays", "Padded.Item", ValueKind.RawStruct, 2, 16)]
+        [DataRow("Conformance.InlineArrays", "Maybe.Item", ValueKind.RawNullable, 3, 8)]
+        [DataRow("Conformance.InlineArrays", "Kinds.Item", ValueKind.Enum, 2, 1)]
+        [DataRow("Conformance.InlineArrays", "Holds.Values.Item", ValueKind.Primitive, 3, 4)]
+        [DataRow("Conformance.FixedBuffers", "Raw.Flags", ValueKind.Primitive, 2, 1)]
+        [DataRow("Conformance.FixedBuffers", "Long.Hash", ValueKind.Primitive, 80, 1)]
+        [DataRow("Conformance.BufferedLabel", "Values", ValueKind.Primitive, 3, 2)]
+        [DataRow("Conformance.KeyedBuffers", "Values", ValueKind.Primitive, 3, 4)]
+        public void RepeatedFieldsAreOneValueWithACount(string type, string path, ValueKind element, int count, int size)
+        {
+            using var model = Load(GeneratedFilesTests.Conformance);
+            var names = path.Split('.');
+            var value = Type(model, type).Members.Single(m => m.Name == names[0]).Value;
+            foreach (string name in names.Skip(1))
+                value = value.Struct!.Fields.Single(f => f.Name == name).Value;
+            Assert.AreEqual((ValueKind.RawArray, element, count, count * size, size),
+                (value.Kind, value.Element!.Kind, value.Count, value.Size, value.Element.Size));
+            Assert.AreEqual(value.Element.ClrName + "[]", value.ClrName);
+        }
+
+        private static bool HoldsRawTuples(ValueModel value) => value.Kind == ValueKind.RawTuple ||
+            value.Kind != ValueKind.RawStruct && value.Children().Any(HoldsRawTuples);
+
+        /// <summary>
+        /// An encoding without the names of its .NET types, which a layout writes in C# and nino-gen as the runtime does:
+        /// a raw <c>[NinoType]</c>, which nino-gen names, is its memory, as a layout writes it.
+        /// </summary>
+        private static string Untyped(CodegenModel model, string text)
+        {
+            var encoding = WireEncoding.Parse(text);
+            string Inner(WireEncoding inner) => inner.Kind == "repeat"
+                ? $"{Inner(inner.Arguments[0])}*{inner.Count}"
+                : Untyped(model, inner.Source);
+            switch (encoding.Kind)
+            {
+                case "raw":
+                    return $"raw({encoding.Size}){{{string.Join(",", encoding.Fields.Select(f => $"{f.Name}@{f.Offset}:{Inner(f.Encoding)}"))}}}";
+                case "type":
+                    return model.Types.FirstOrDefault(t => t.Raw && t.RuntimeName == encoding.Text) is { } raw
+                        ? Untyped(model, raw.RawValue.Encoding)
+                        : "type";
+                case "grid":
+                    int comma = encoding.Text.IndexOf(',');
+                    return $"grid({encoding.Text[..comma]},{Untyped(model, encoding.Text[(comma + 1)..])})";
+                default:
+                    return $"{encoding.Kind}({string.Join(",", encoding.Arguments.Select(Inner))})";
+            }
+        }
+
         /// <summary>What a value is on the wire, without the .NET types it was declared with.</summary>
         private static string Shape(ValueModel v)
         {
@@ -260,7 +388,7 @@ namespace Nino.Codegen.Tests
                           $"flag@{v.FlagOffset} value@{v.ValueOffset} packed={v.Packed} pair={v.IsPair} " +
                           $"enum={v.Enum?.Underlying} type={v.Type?.FullName} struct={v.Struct?.Size}" +
                           $"@[{string.Join(",", v.Struct?.Fields.Select(f => f.Offset) ?? Enumerable.Empty<int>())}] " +
-                          $"offsets=[{string.Join(",", v.Offsets)}]";
+                          $"offsets=[{string.Join(",", v.Offsets)}] count={v.Count}";
             return $"{text} {{{string.Join("; ", v.Children().Select(Shape))}}}";
         }
 
@@ -345,6 +473,47 @@ namespace Nino.Codegen.Tests
         internal const string NinoNullableRawWideHex =
             "0101000000000000000100000000000000000000000000000000000100000000000f000000000000000100" +
             "000002000000000000000000000000000000000000000000000000000000000000000000000000000000";
+
+        /// <summary>
+        /// Forty structs and dates and eighty bools, each value after the other: the bytes the runtimes' tests of the
+        /// generated shapes build too (shapes.test.ts, shapes_test.go, generated.rs).
+        /// </summary>
+        [TestMethod]
+        public unsafe void LongFieldsAreTheirValuesOneAfterTheOther()
+        {
+            var value = new Shapes.LongFields { Checklists = new Shapes.Checklist[2] };
+            var expected = new List<byte> { 1 };
+            for (int i = 0; i < 40; i++)
+            {
+                value.Gaps[i] = new Shapes.Gappy { Small = (byte)i, Large = -i };
+                expected.AddRange(new byte[] { (byte)i, 0, 0, 0 });
+                expected.AddRange(BitConverter.GetBytes(-i));
+            }
+
+            for (int i = 0; i < 40; i++)
+            {
+                value.Dates[i] = new DateTime(2024, 1, 1, 0, 0, i, DateTimeKind.Utc);
+                expected.AddRange(BitConverter.GetBytes(638396640000000000 + i * 10000000L | 1L << 62));
+            }
+
+            for (int i = 0; i < 80; i++)
+            {
+                value.Checklist.Done[i] = i % 3 == 0;
+                expected.Add((byte)(i % 3 == 0 ? 1 : 0));
+            }
+
+            expected.AddRange(BitConverter.GetBytes(2));
+            for (int i = 0; i < 160; i++)
+            {
+                value.Checklists[i / 80].Done[i % 80] = i % 7 == 0;
+                expected.Add((byte)(i % 7 == 0 ? 1 : 0));
+            }
+
+            var bytes = NinoSerializer.Serialize(value);
+            Assert.AreEqual(Convert.ToHexString(expected.ToArray()), Convert.ToHexString(bytes));
+            Assert.AreEqual(Convert.ToHexString(bytes),
+                Convert.ToHexString(NinoSerializer.Serialize(NinoDeserializer.Deserialize<Shapes.LongFields>(bytes))));
+        }
 
         /// <summary>
         /// What .NET writes for <see cref="NinoNullableArgsValue"/>, which runtimes/typescript/test/shapes.test.ts,
@@ -569,18 +738,25 @@ namespace Nino.Codegen.Tests
             Assert.AreSequenceEqual(new[] { true, true, false, false, false, true }, choice.Cases.Select(c => c.Leaf).ToList());
             Assert.IsTrue(choice.UnionNests);
             Assert.IsTrue(Type(model, "Conformance.UnionTree").UnionNests);
-            Assert.IsTrue(model.HoldsItself(Type(model, "Conformance.UnionTree")));
+            Assert.IsTrue(model.Counted(Type(model, "Conformance.UnionTree")));
             Assert.IsNull(choice.UnionProblem);
         }
 
+        /// <summary>
+        /// A generic union has no form, as its case ids depend on its type arguments. A case is written as its type is
+        /// anywhere no layout describes it: a tuple item by item, 9 bytes for <c>(byte, long)</c>, whose memory is 16.
+        /// </summary>
         [TestMethod]
-        public void GenericUnionsAndTupleCasesHaveNoForm()
+        public void UnionCasesAreWrittenAsTheirTypesFormatterDoes()
         {
             using var model = Load(GeneratedFilesTests.Shapes);
             StringAssert.Contains(Type(model, "Shapes.Either`1").UnionProblem, "a generic C# union is not supported");
-            var tuple = Type(model, "Shapes.TupleCase").Cases[0];
-            Assert.AreEqual(ValueKind.Unsupported, tuple.Value.Kind);
-            StringAssert.Contains(tuple.Value.Problem, "whose encoding in a union case is not published");
+            var assorted = Type(model, "Shapes.Assorted");
+            Assert.IsNull(assorted.UnionProblem);
+            Assert.AreSequenceEqual(new[] { ValueKind.Tuple, ValueKind.RawStruct, ValueKind.Grid, ValueKind.Tuple, ValueKind.String },
+                assorted.Cases.Select(c => c.Value.Kind).ToList());
+            Assert.AreEqual(9, assorted.Cases[0].Value.Size);
+            Assert.AreEqual(AssortedHex, Convert.ToHexString(NinoSerializer.Serialize(AssortedValue())).ToLowerInvariant());
             var pick = Type(model, "Shapes.Pick");
             // .NET counts the depth of any union with a case other than a string or a raw value, a class without
             // members included.
@@ -589,5 +765,28 @@ namespace Nino.Codegen.Tests
             Assert.AreEqual(ValueKind.Type, pick.Cases[1].Value.Kind);
             Assert.IsTrue(pick.Cases[1].Leaf);
         }
+
+        /// <summary>One value of each case of Shapes.Assorted, and a union of none.</summary>
+        internal static Shapes.AssortedHolder AssortedValue()
+        {
+            var marks = new Shapes.Right.Mark[1, 1, 1, 1, 1];
+            marks[0, 0, 0, 0, 0] = new Shapes.Right.Mark { Suit = Shapes.Right.Suit.Hearts, At = 4 };
+            return new Shapes.AssortedHolder
+            {
+                Items = new Shapes.Assorted[]
+                {
+                    ((byte)1, 2L), new Shapes.Left.Mark { Row = 3, Suit = Shapes.Left.Suit.Clubs }, marks,
+                    new KeyValuePair<byte, Shapes.Right.Suit>(5, Shapes.Right.Suit.Hearts), "a", default,
+                },
+            };
+        }
+
+        /// <summary>
+        /// What .NET writes for <see cref="AssortedValue"/>, which runtimes/typescript/test/shapes.test.ts,
+        /// runtimes/go/internal/generated/shapes/shapes_test.go and runtimes/rust/tests/generated.rs hold too.
+        /// </summary>
+        internal const string AssortedHex =
+            "010600000040dfc3c2010200000000000000df6e10db03017a5eaed10100000001000000010000000100000001000000ffff0000000000000400" +
+            "0000000000009cbef46305ffffcbe911fc036100000000";
     }
 }

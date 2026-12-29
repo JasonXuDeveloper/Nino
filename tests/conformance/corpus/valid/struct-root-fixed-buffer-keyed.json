@@ -1,0 +1,24 @@
+{
+  "case": "struct-root-fixed-buffer-keyed",
+  "description": "A keyed struct holding a `fixed` buffer: its elements are the member's bytes, 12.",
+  "type": "Conformance.KeyedBuffers",
+  "features": [
+    "keyed",
+    "struct",
+    "repeated"
+  ],
+  "size": 38,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.KeyedBuffers": "format=Keyed; header=None; trackReferences=false; raw=false; id=0x1DC7A67B; deferrable=false; members=Values:int:raw(4)*3:key=0xBDA62C95;Name:string:string:key=0x3085B3E2"
+  },
+  "value": {
+    "$type": "Conformance.KeyedBuffers",
+    "Values": [
+      -2147483648,
+      0,
+      2147483647
+    ],
+    "Name": "keyed"
+  }
+}

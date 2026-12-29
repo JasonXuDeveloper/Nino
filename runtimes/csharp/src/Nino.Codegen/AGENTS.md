@@ -26,7 +26,8 @@ build/Nino.Codegen.targets   runs nino-gen after the compile for each <NinoCodeg
                              passing each metadata as its option; NinoCodegenEnabled, NinoCodegenTargetFramework, the
                              old NinoTypeScript* properties (NINOGEN003)
 Layouts/
-  LayoutReader.cs            reads the [NinoTypeLayout]s without loading the assembly (TypeLayout, MemberLayout)
+  LayoutReader.cs            reads the [NinoTypeLayout]s and the registered [NinoFormatter]s without loading the
+                             assembly (TypeLayout, MemberLayout, RegisteredFormatter)
   WireEncoding.cs            one member encoding of a layout (seq, raw, type, ...), RawField
   ClosedTypeScan.cs          the closed generic types an assembly's metadata names (each a type id of its own)
 Inspect/                     nino-gen inspect's reader: an interpreter of the IR, with the reader checks of spec §9
@@ -42,26 +43,31 @@ Inspect/                     nino-gen inspect's reader: an interpreter of the IR
   WireReader.cs              the bounds-checked reader (regions as limits), counts, string headers; InspectException
 Model/                       the IR: language-neutral, built once, read by every target
   CodegenModel.cs            the assembly's [NinoType]s (and those of its references), encodings resolved to ValueModels;
-                             types by runtime-form name and their top-level value (ResolveType, RootValue), structs
-                             that hold themselves (HoldsItself); building the types from their layouts
+                             types by runtime-form name (ResolveType); what a type holds before a class body opens:
+                             whether it is counted in the depth, opens a body or nests (Counted, OpensBodies, Nests);
+                             building the types from their layouts
   CodegenModel.Generics.cs   generic types behind type ids: slot parameters, closed types, substitution, unification
-  CodegenModel.Values.cs     a layout's encoding as a ValueModel (generic, raw, raw struct, enum; unsupported ones)
-  CodegenModel.Clr.cs        CLR helpers: primitive kinds and sizes, generic definitions, interfaces, fields
+  CodegenModel.Values.cs     a layout's encoding as a ValueModel (generic, raw, raw struct, enum, a collection that
+                             holds itself; unsupported ones with their reason)
+  CodegenModel.Formatters.cs   the encoding of a value no layout describes (a root, a union's case, a type argument),
+                             by the rules Nino.Core finds a formatter with (RootValue, ArgumentEncoding)
+  CodegenModel.Clr.cs        CLR helpers: primitive kinds and sizes, generic definitions, interfaces
   CodegenModel.Unions.cs     C# unions: the cases (constructors), their type ids and values, which can be null, which
-                             count depth; generic unions and tuple cases refused
+                             count depth; generic unions refused
   TypeModel.cs               TypeModel, MemberModel, ClosedTypeModel, UnionCaseModel; BodyFormat, HeaderKind
   ValueModel.cs              ValueModel (what a value is on the wire), SlotModel, RawStructModel, EnumModel
-  CanonicalLayout.cs         the canonical alignment a layout does not publish, by Nino.Core's NinoLayoutCore (linked)
+  CanonicalLayout.cs         raw memory by Nino.Core's NinoLayoutCore (linked): the alignment a layout does not
+                             publish, the text of a raw type without one, its fields, and what has no form (Unknown)
   TypeNames.cs               .NET type and member names (and the forms every target names a type with), the
                              FNV-1a hash of ids and keys
 Targets/                     what each language can express and how (NINOGEN002 for what it cannot)
-  CodegenTarget.cs           the base of the three: which types are written (the rest left out with a warning),
-                             the closed generic types, the warnings, the names of the generated types; ResolveTypes,
-                             how every Render starts
+  CodegenTarget.cs           the base of the three: which types and roots are written (the rest left out with a
+                             warning), the closed generic types, the collections that hold themselves
+                             (NamedCollection), the names of the generated types; ResolveTypes, how every Render starts
   TypeScript/                classes, `as const` enums and a NinoCodec per type
     TypeScriptTarget.cs        which types, names, helpers, Render (and the runtime copy with nino-gen's version)
     TypeScriptTarget.Shapes.cs   the TsShape of a value
-    TypeScriptTarget.Nesting.cs  which values may open a class body (structs holding themselves included)
+    TypeScriptTarget.Nesting.cs  which types may hold a deferred body, base classes and the types behind a type id
     TypeScriptTarget.Unions.cs   a C# union's direct and tagged cases, selected by their runtime tests
     TypeScriptOptions.cs       the options of the generated TypeScript
     TsShape.cs                 how a value is written in TypeScript

@@ -115,6 +115,9 @@ public sealed partial class NinoAnalyzer
                 type.ToDisplayString(), NinoDiagnostics.HoldsVector(type, vector)));
     }
 
+    private static TypeFacts Facts(OperationAnalysisContext context, IOperation operation) =>
+        TypeFacts.For(context.Compilation, operation.Syntax.SyntaxTree.Options);
+
     private static RawRules Raw(OperationAnalysisContext context, IOperation operation) =>
-        TypeFacts.For(context.Compilation, operation.Syntax.SyntaxTree.Options).Raw;
+        Facts(context, operation).Raw;
 }

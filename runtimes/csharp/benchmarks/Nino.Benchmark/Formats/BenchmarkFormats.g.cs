@@ -44,6 +44,95 @@ namespace Nino.Benchmark
     [JsonSerializable(typeof(Vector4[]), TypeInfoPropertyName = "Vector4Array")]
     public partial class CaseJson : JsonSerializerContext;
 
+    internal static class ProtoContracts
+    {
+        public static Type[] All() =>
+        [
+            ProtoFile.TopLevel<(byte, int)[]>("ByteIntPairList"),
+            ProtoFile.TopLevel<(double, long, double, float, byte)[]>("FiveTupleList"),
+            ProtoFile.TopLevel<(int, long)[]>("IntLongPairList"),
+            ProtoFile.TopLevel<Box<long>[]>("GenericBoxList"),
+            ProtoFile.TopLevel<ConcurrentDictionary<int, int>>("IntMap"),
+            ProtoFile.TopLevel<Dictionary<int, int>>("IntMap"),
+            ProtoFile.TopLevel<Dictionary<string, string>>("StringMap"),
+            ProtoFile.TopLevel<FixedClass[]>("FixedClassList"),
+            ProtoFile.TopLevel<HashSet<int>>("IntList"),
+            ProtoFile.TopLevel<HashSet<string>>("StringList"),
+            ProtoFile.TopLevel<InventoryItem[]>("InventoryItemList"),
+            ProtoFile.TopLevel<KeyValuePair<int, int>[]>("IntPairList"),
+            ProtoFile.TopLevel<LinkedList<int>>("IntList"),
+            ProtoFile.TopLevel<List<(int, long)>>("IntLongPairList"),
+            ProtoFile.TopLevel<List<string>>("StringList"),
+            ProtoFile.TopLevel<LongBox[]>("LongBoxList"),
+            ProtoFile.TopLevel<ManagedStruct[]>("ManagedStructList"),
+            ProtoFile.TopLevel<NullableFields[]>("NullableFieldsList"),
+            ProtoFile.TopLevel<PaddedRaw[]>("PaddedRawList"),
+            ProtoFile.TopLevel<PolymorphicClassBase[]>("PolymorphicClassList"),
+            ProtoFile.TopLevel<PolymorphicFooBase[]>("PolymorphicFooList"),
+            ProtoFile.TopLevel<Queue<int>>("IntList"),
+            ProtoFile.TopLevel<RawNullable[]>("RawNullableList"),
+            ProtoFile.TopLevel<SimpleClass[]>("SimpleClassList"),
+            ProtoFile.TopLevel<SimpleStruct[]>("SimpleStructList"),
+            ProtoFile.TopLevel<SortedDictionary<int, int>>("IntMap"),
+            ProtoFile.TopLevel<SortedList<int, int>>("IntMap"),
+            ProtoFile.TopLevel<SortedSet<int>>("IntList"),
+            ProtoFile.TopLevel<TolerantClass[]>("TolerantClassList"),
+            ProtoFile.TopLevel<Vector4[]>("VectorList"),
+            ProtoFile.TopLevel<Waypoint[]>("WaypointList"),
+            ProtoFile.TopLevel<double[]>("DoubleList"),
+            ProtoFile.TopLevel<int[]>("IntList"),
+            ProtoFile.TopLevel<string>("Text"),
+            ProtoFile.TopLevel<string[]>("StringList"),
+            typeof(FixedClass),
+            typeof(FixedStruct),
+            typeof(ManagedStruct),
+            typeof(NullableDecimalList),
+            typeof(NullableFields),
+            typeof(NullableIntList),
+            typeof(NullableLongList),
+            typeof(NullableObjectList),
+            typeof(NullableStringList),
+            typeof(OptionalManagedStruct),
+            typeof(OptionalManagedStructList),
+            typeof(OptionalSimpleClass),
+            typeof(OptionalSimpleStruct),
+            typeof(OptionalSimpleStructList),
+            typeof(OptionalVec3List),
+            typeof(PolymorphicClassBase),
+            typeof(RawNullable),
+            typeof(SimpleClassBase),
+            typeof(SimpleStruct),
+            typeof(TolerantClass),
+            typeof(Utf8Strings),
+            typeof(Utf8Text),
+#if !NINO_BENCH_LEGACY
+            ProtoFile.TopLevel<ProbeBase[]>("NonGenericBaseList"),
+            ProtoFile.TopLevel<ProbeBox<(ProbeOpenItem, int)>[]>("GenericOpenClassTupleBaseList"),
+            ProtoFile.TopLevel<ProbeBox<(ProbeSealedItem, int)>[]>("GenericSealedClassTupleBaseList"),
+            ProtoFile.TopLevel<ProbeBox<(int, long)>[]>("GenericUnmanagedTupleBaseList"),
+            ProtoFile.TopLevel<ProbeBox<(int, string)>[]>("GenericManagedTupleBaseList"),
+            ProtoFile.TopLevel<ProbeBox<int>[]>("GenericIntBaseList"),
+#endif
+        ];
+    }
+}
+
+namespace Nino.Benchmark.AppData
+{
+    internal static class ProtoContracts
+    {
+        public static Type[] All() =>
+        [
+            ProtoFile.TopLevel<Article[]>("ArticleList"),
+            ProtoFile.TopLevel<Event[]>("EventList"),
+            ProtoFile.TopLevel<Lookup[]>("LookupList"),
+            ProtoFile.TopLevel<Mesh[]>("MeshList"),
+            ProtoFile.TopLevel<OrderBook[]>("OrderBookList"),
+            ProtoFile.TopLevel<Player[]>("PlayerList"),
+            ProtoFile.TopLevel<Samples[]>("SamplesList"),
+            ProtoFile.TopLevel<Zoo[]>("ZooList"),
+        ];
+    }
 }
 
 namespace Nino.Benchmark.Workloads
@@ -68,42 +157,9 @@ namespace Nino.Benchmark.Workloads
     [JsonSerializable(typeof(WorldRegion), TypeInfoPropertyName = "WorldRegion")]
     public partial class WorkloadReferenceJson : JsonSerializerContext;
 
-}
-
-namespace Nino.Benchmark
-{
-    public sealed partial class ProtoFile
+    internal static class ProtoContracts
     {
-        private static Type[] CaseContracts() =>
-        [
-            typeof(ManagedStruct),
-            typeof(ManagedStructList),
-            typeof(NullableDecimalList),
-            typeof(NullableFields),
-            typeof(NullableFieldsList),
-            typeof(NullableIntList),
-            typeof(NullableLongList),
-            typeof(NullableObjectList),
-            typeof(NullableStringList),
-            typeof(OptionalManagedStruct),
-            typeof(OptionalManagedStructList),
-            typeof(OptionalSimpleClass),
-            typeof(OptionalSimpleStruct),
-            typeof(OptionalSimpleStructList),
-            typeof(OptionalVec3List),
-            typeof(PolymorphicClassBase),
-            typeof(PolymorphicClassList),
-            typeof(PolymorphicFooList),
-            typeof(RawNullable),
-            typeof(RawNullableList),
-            typeof(SimpleClassBase),
-            typeof(SimpleClassList),
-            typeof(SimpleStruct),
-            typeof(SimpleStructList),
-            typeof(VectorList),
-        ];
-
-        private static Type[] WorkloadContracts() =>
+        public static Type[] All() =>
         [
             typeof(AoiUpdate),
             typeof(CardBattleLog),

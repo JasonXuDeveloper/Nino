@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -9,10 +10,26 @@ using Nino.Core;
 
 namespace Nino.UnitTests;
 
+[NinoType]
+public sealed class InputNote
+{
+    public int Id;
+    public string Text;
+}
+
+// Unmanaged, not raw: an array of it has a read of its own from a span.
+[NinoType]
+public struct InputSpot
+{
+    public (int, short) At;
+    public bool On;
+}
+
 /// <summary>
-/// Sealed classes that nest nothing get a <c>__Top</c> twin of their formatter, which the interceptors of top-level
-/// calls use: no depth check, and a small positional body is inlined into the caller. The fixtures compare the
-/// bytes and reads through <c>__Top</c> with the regular formatter's, including flat version-tolerant and keyed bodies.
+/// The formatter of a sealed class that nests nothing writes and reads a whole payload itself (INinoTopFormatter), which
+/// the top-level calls and their interceptors use: no depth check, and a small positional body is inlined into the
+/// caller. The fixtures compare its bytes and reads with those of the calls that are given a writer or a reader,
+/// including flat version-tolerant and keyed bodies, and a collection's with those of its elements alone.
 /// </summary>
 [TestClass]
 public class TopLevelInlineTests
@@ -29,6 +46,7 @@ namespace Top
     [NinoType] public sealed class Text { public string A; [NinoUtf8] public string B; }
     [NinoType] public sealed class Dates { public List<DateTime> A; }
     [NinoType] public sealed class Map { public Dictionary<int, string> A; }
+    [NinoType] public sealed class Raw { public int Id; public bool On; public long Stamp; public Guid Key; }
     [NinoType] public struct Pair { public int Id; public string Name; }
     [NinoType] public sealed class Big { public string A, B, C; }
     [NinoType] public struct Wide { public string A, B, C; }
@@ -78,38 +96,76 @@ namespace Top
     {
         static string Hex(byte[] b) => Convert.ToHexString(b);
 
-        static string Check<T, TTop, TFormatter>(T value)
-            where TTop : struct, INinoFormatter<T> where TFormatter : struct, INinoFormatter<T>
+        // With a writer of the caller's: the formatter's Serialize, which tests the depth.
+        static byte[] Written<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
         {
-            var regular = NinoDirect.Serialize<T, TFormatter>(value);
-            var top = NinoDirect.Serialize<T, TTop>(value);
             var buffer = new NinoArrayBufferWriter(16);
-            NinoDirect.Serialize<T, TTop>(value, buffer);
-            var again = NinoDirect.Serialize<T, TFormatter>(NinoDirect.Deserialize<T, TTop>(top));
-            T reused = NinoDirect.Deserialize<T, TFormatter>(regular);
-            NinoDirect.Deserialize<T, TTop>(top, ref reused);
-            var reread = NinoDirect.Serialize<T, TFormatter>(reused);
-            return Hex(regular) == Hex(top) && Hex(top) == Hex(buffer.WrittenSpan.ToArray()) && Hex(again) == Hex(top) &&
-                   Hex(reread) == Hex(top)
-                ? ""ok""
-                : typeof(T).Name + "": "" + Hex(regular) + "" / "" + Hex(top) + "" / "" + Hex(again) + "" / "" + Hex(reread);
+            var writer = new Writer(buffer);
+            NinoDirect.Serialize<T, TFormatter>(value, ref writer);
+            writer.Flush();
+            return buffer.WrittenSpan.ToArray();
         }
 
-        // The twin's own top-level Write and Read (what NinoSerializer and NinoDeserializer reach), a null value
-        // included: the presence byte alone, written and read without a writer or reader of its own.
-        static string CheckTop<T, TTop, TFormatter>(T value)
-            where TTop : struct, INinoTopFormatter<T> where TFormatter : struct, INinoFormatter<T>
+        // The formatter's whole-payload calls (what NinoSerializer, NinoDeserializer and the interceptors reach), a null
+        // value included: the presence byte alone, written and read without a writer or reader of its own.
+        static string Check<T, TFormatter>(T value)
+            where T : class where TFormatter : struct, INinoTopFormatter<T>, INinoBodyFormatter<T>
         {
-            var expected = NinoDirect.Serialize<T, TFormatter>(value);
+            var expected = Written<T, TFormatter>(value);
+            var top = NinoDirect.SerializeTop<T, TFormatter>(value);
             var buffer = new NinoArrayBufferWriter(1);
             buffer.GetSpan(1)[0] = 0xEE; // a byte before the payload, so a null is written after it
             buffer.Advance(1);
-            default(TTop).Write(value, buffer);
-            var written = buffer.WrittenSpan.Slice(1).ToArray();
-            var read = default(TTop).Read(written);
-            return Hex(written) == Hex(expected) && Hex(NinoDirect.Serialize<T, TFormatter>(read)) == Hex(expected)
+            NinoDirect.SerializeTop<T, TFormatter>(value, buffer);
+            var appended = buffer.WrittenSpan.Slice(1).ToArray();
+            var again = Written<T, TFormatter>(NinoDirect.DeserializeTop<T, TFormatter>(expected));
+            var reader = new Reader(expected);
+            T held = NinoDirect.Deserialize<T, TFormatter>(ref reader), reused = held;
+            NinoDirect.DeserializeTop<T, TFormatter>(expected, ref reused);
+            var reread = Written<T, TFormatter>(reused);
+            return Hex(top) == Hex(expected) && Hex(appended) == Hex(expected) && Hex(again) == Hex(expected) &&
+                   Hex(reread) == Hex(expected) && ReferenceEquals(reused, held)
                 ? ""ok""
-                : typeof(T).Name + "" top: "" + Hex(expected) + "" / "" + Hex(written);
+                : typeof(T).Name + "": "" + Hex(expected) + "" / "" + Hex(top) + "" / "" + Hex(appended) + "" / "" +
+                  Hex(again) + "" / "" + Hex(reread);
+        }
+
+        // A collection of such values as an intercepted call writes it: the count, then the bytes of each alone; read
+        // into a new collection and into one that holds them.
+        static string CheckMany<TMany, TManyFormatter, T, TFormatter>(TMany values)
+            where TMany : class, ICollection<T> where TManyFormatter : struct, INinoFormatter<TMany>
+            where T : class where TFormatter : struct, INinoTopFormatter<T>
+        {
+            var expected = values == null
+                ? new byte[] { 255, 255, 255, 255 }
+                : BitConverter.GetBytes(values.Count)
+                    .Concat(values.SelectMany(value => NinoDirect.SerializeTop<T, TFormatter>(value))).ToArray();
+            var bytes = NinoDirect.Serialize<TMany, TManyFormatter>(values);
+            var again = NinoDirect.Serialize<TMany, TManyFormatter>(NinoDirect.Deserialize<TMany, TManyFormatter>(bytes));
+            var reused = NinoDirect.Deserialize<TMany, TManyFormatter>(bytes);
+            NinoDirect.Deserialize<TMany, TManyFormatter>(bytes, ref reused);
+            var reread = NinoDirect.Serialize<TMany, TManyFormatter>(reused);
+            return Hex(bytes) == Hex(expected) && Hex(again) == Hex(expected) && Hex(reread) == Hex(expected)
+                ? ""ok""
+                : typeof(TMany).Name + "": "" + Hex(expected) + "" / "" + Hex(bytes) + "" / "" + Hex(again) + "" / "" + Hex(reread);
+        }
+
+        static string CheckArray<T, TFormatter>(T[] values)
+            where T : class where TFormatter : struct, INinoTopFormatter<T> =>
+            CheckMany<T[], ArrayFormatter<T, TFormatter>, T, TFormatter>(values);
+
+        static string CheckList<T, TFormatter>(List<T> values)
+            where T : class where TFormatter : struct, INinoTopFormatter<T> =>
+            CheckMany<List<T>, ListFormatter<List<T>, T, TFormatter>, T, TFormatter>(values);
+
+        static string CheckDictionary()
+        {
+            var values = new Dictionary<int, Map> { [1] = new Map { A = new Dictionary<int, string> { [3] = ""c"" } }, [2] = null };
+            var bytes = NinoSerializer.Serialize(values);
+            var expected = BitConverter.GetBytes(values.Count).Concat(values.SelectMany(pair =>
+                BitConverter.GetBytes(pair.Key).Concat(NinoSerializer.Serialize(pair.Value)))).ToArray();
+            var read = NinoDeserializer.Deserialize<Dictionary<int, Map>>(bytes);
+            return Hex(bytes) == Hex(expected) && Hex(NinoSerializer.Serialize(read)) == Hex(expected) ? ""ok"" : ""map: "" + Hex(bytes);
         }
 
         static string Throws(Func<object> read)
@@ -201,29 +257,25 @@ namespace Top
         {
             var results = new[]
             {
-                Check<Ints, NinoGen.Top_IntsFormatter.__Top, NinoGen.Top_IntsFormatter>(new Ints { Id = 7, A = new[] { 1, 2, 3 } }),
-                Check<Ints, NinoGen.Top_IntsFormatter.__Top, NinoGen.Top_IntsFormatter>(new Ints { A = new int[0] }),
-                Check<Ints, NinoGen.Top_IntsFormatter.__Top, NinoGen.Top_IntsFormatter>(new Ints()),
-                Check<Ints, NinoGen.Top_IntsFormatter.__Top, NinoGen.Top_IntsFormatter>(null),
-                Check<Text, NinoGen.Top_TextFormatter.__Top, NinoGen.Top_TextFormatter>(new Text { A = ""héllo"", B = ""wörld 你好"" }),
-                Check<Text, NinoGen.Top_TextFormatter.__Top, NinoGen.Top_TextFormatter>(new Text { A = """", B = null }),
-                Check<Text, NinoGen.Top_TextFormatter.__Top, NinoGen.Top_TextFormatter>(new Text { B = new string('é', 3000) }),
-                Check<Dates, NinoGen.Top_DatesFormatter.__Top, NinoGen.Top_DatesFormatter>(new Dates { A = new List<DateTime> { new DateTime(2020, 1, 2) } }),
-                Check<Map, NinoGen.Top_MapFormatter.__Top, NinoGen.Top_MapFormatter>(new Map { A = new Dictionary<int, string> { [1] = ""a"", [2] = null } }),
-                Check<Big, NinoGen.Top_BigFormatter.__Top, NinoGen.Top_BigFormatter>(new Big { A = ""a"", C = ""ç"" }),
-                Check<Big, NinoGen.Top_BigFormatter.__Top, NinoGen.Top_BigFormatter>(null),
-                Check<Nullables, NinoGen.Top_NullablesFormatter.__Top, NinoGen.Top_NullablesFormatter>(
+                Check<Ints, NinoGen.Top_IntsFormatter>(new Ints { Id = 7, A = new[] { 1, 2, 3 } }),
+                Check<Ints, NinoGen.Top_IntsFormatter>(new Ints { A = new int[0] }),
+                Check<Ints, NinoGen.Top_IntsFormatter>(new Ints()),
+                Check<Ints, NinoGen.Top_IntsFormatter>(null),
+                Check<Text, NinoGen.Top_TextFormatter>(new Text { A = ""héllo"", B = ""wörld 你好"" }),
+                Check<Text, NinoGen.Top_TextFormatter>(new Text { A = """", B = null }),
+                Check<Text, NinoGen.Top_TextFormatter>(new Text { B = new string('é', 3000) }),
+                Check<Dates, NinoGen.Top_DatesFormatter>(new Dates { A = new List<DateTime> { new DateTime(2020, 1, 2) } }),
+                Check<Map, NinoGen.Top_MapFormatter>(new Map { A = new Dictionary<int, string> { [1] = ""a"", [2] = null } }),
+                Check<Big, NinoGen.Top_BigFormatter>(new Big { A = ""a"", C = ""ç"" }),
+                Check<Big, NinoGen.Top_BigFormatter>(null),
+                Check<Nullables, NinoGen.Top_NullablesFormatter>(
                     new Nullables { A = 1, C = Guid.Empty, D = 2.5m, E = ""e"" }),
-                Check<Nullables, NinoGen.Top_NullablesFormatter.__Top, NinoGen.Top_NullablesFormatter>(new Nullables()),
-                Check<Nullables, NinoGen.Top_NullablesFormatter.__Top, NinoGen.Top_NullablesFormatter>(null),
-                CheckTop<Nullables, NinoGen.Top_NullablesFormatter.__Top, NinoGen.Top_NullablesFormatter>(
-                    new Nullables { B = -3, D = 1m, E = ""é"" }),
-                CheckTop<Nullables, NinoGen.Top_NullablesFormatter.__Top, NinoGen.Top_NullablesFormatter>(null),
-                CheckTop<Text, NinoGen.Top_TextFormatter.__Top, NinoGen.Top_TextFormatter>(null),
-                CheckTop<Tolerant, NinoGen.Top_TolerantFormatter.__Top, NinoGen.Top_TolerantFormatter>(
-                    new Tolerant { Id = 3, Text = ""héllo"" }),
-                CheckTop<Keyed, NinoGen.Top_KeyedFormatter.__Top, NinoGen.Top_KeyedFormatter>(
-                    new Keyed { Id = 4, Text = ""wörld"" }),
+                Check<Nullables, NinoGen.Top_NullablesFormatter>(new Nullables()),
+                Check<Nullables, NinoGen.Top_NullablesFormatter>(null),
+                Check<Nullables, NinoGen.Top_NullablesFormatter>(new Nullables { B = -3, D = 1m, E = ""é"" }),
+                Check<Text, NinoGen.Top_TextFormatter>(null),
+                Check<Tolerant, NinoGen.Top_TolerantFormatter>(new Tolerant { Id = 3, Text = ""héllo"" }),
+                Check<Keyed, NinoGen.Top_KeyedFormatter>(new Keyed { Id = 4, Text = ""wörld"" }),
                 Hex(NinoDirect.Serialize<Tolerant, NinoGen.Top_TolerantFormatter>(new Tolerant { Id = 3, Text = ""héllo"" })) ==
                     Hex(NinoDirect.Serialize<TolerantTwin, NinoGen.Top_TolerantTwinFormatter>(
                         new TolerantTwin { Id = 3, Text = ""héllo"" })) ? ""ok"" : ""tolerant bytes"",
@@ -234,22 +286,28 @@ namespace Top
                     new Exact<int> { Text = ""exact"" })) ==
                     Hex(NinoDirect.Serialize<Shared<int>, NinoGen.Top_Shared_1Formatter<int, UnmanagedFormatter<int>>>(
                         new Shared<int> { Text = ""exact"" })) ? ""ok"" : ""generic bytes"",
-                Throws(() => default(NinoGen.Top_NullablesFormatter.__Top).Read(new byte[] { 2 })),
-                Throws(() => default(NinoGen.Top_NullablesFormatter.__Top).Read(Array.Empty<byte>())),
+                Throws(() => default(NinoGen.Top_NullablesFormatter).Read(new byte[] { 2 })),
+                Throws(() => default(NinoGen.Top_NullablesFormatter).Read(Array.Empty<byte>())),
                 CheckStruct<Pair, NinoGen.Top_PairFormatter>(new Pair { Id = 7, Name = ""é"" }, new Pair { Id = -1 }),
                 CheckStruct<Wide, NinoGen.Top_WideFormatter>(new Wide { A = ""a"", C = new string('ç', 300) }, default),
                 CheckStruct<Holder, NinoGen.Top_HolderFormatter>(new Holder { Id = 3, T = new Text { A = ""a"" } }, new Holder { Id = 4 }),
                 CheckManagedHolder(),
                 CheckRecursive(),
-                // Top-level collections: the interceptors use the __Top twins of their elements' formatters.
-                Check<Text[], ArrayFormatter<Text, NinoGen.Top_TextFormatter.__Top>, ArrayFormatter<Text, NinoGen.Top_TextFormatter>>(
-                    new[] { new Text { A = ""a"", B = ""é"" }, null, new Text() }),
-                Check<Text[], ArrayFormatter<Text, NinoGen.Top_TextFormatter.__Top>, ArrayFormatter<Text, NinoGen.Top_TextFormatter>>(null),
-                Check<List<Ints>, ListFormatter<List<Ints>, Ints, NinoGen.Top_IntsFormatter.__Top>, ListFormatter<List<Ints>, Ints, NinoGen.Top_IntsFormatter>>(
+                Check<Raw, NinoGen.Top_RawFormatter>(new Raw { Id = 1, On = true, Stamp = -2, Key = new Guid(3, 4, 5, new byte[8]) }),
+                Check<Raw, NinoGen.Top_RawFormatter>(null),
+                Check<ManagedHolder, NinoGen.Top_ManagedHolderFormatter>(
+                    new ManagedHolder { Value = new Managed { Id = 7, Name = ""é"" }, Label = ""label"" }),
+                CheckArray<Text, NinoGen.Top_TextFormatter>(new[] { new Text { A = ""a"", B = ""é"" }, null, new Text() }),
+                CheckArray<Text, NinoGen.Top_TextFormatter>(null),
+                CheckArray<Raw, NinoGen.Top_RawFormatter>(
+                    new[] { new Raw { Id = 1, On = true, Stamp = -2, Key = new Guid(3, 4, 5, new byte[8]) }, new Raw { Stamp = 9 } }),
+                CheckArray<Raw, NinoGen.Top_RawFormatter>(new[] { null, new Raw { Id = 1, On = true }, null, new Raw { Stamp = 9 } }),
+                CheckArray<Raw, NinoGen.Top_RawFormatter>(new Raw[0]),
+                CheckArray<Raw, NinoGen.Top_RawFormatter>(null),
+                CheckList<Raw, NinoGen.Top_RawFormatter>(new List<Raw> { new Raw { Id = 5 }, null, new Raw { On = true } }),
+                CheckList<Ints, NinoGen.Top_IntsFormatter>(
                     Enumerable.Range(0, 50).Select(i => i % 7 == 0 ? null : new Ints { Id = i, A = new[] { i } }).ToList()),
-                Check<Dictionary<int, Map>, DictionaryFormatter<int, Map, UnmanagedFormatter<int>, NinoGen.Top_MapFormatter.__Top>,
-                    DictionaryFormatter<int, Map, UnmanagedFormatter<int>, NinoGen.Top_MapFormatter>>(
-                    new Dictionary<int, Map> { [1] = new Map { A = new Dictionary<int, string> { [3] = ""c"" } }, [2] = null }),
+                CheckDictionary(),
             };
             return string.Join(""; "", results.Where(r => r != ""ok""));
         }
@@ -261,19 +319,23 @@ namespace Top
         var compilation = TestCompilation.Create("Top", new[] { Source });
         var run = TestCompilation.Generate(compilation);
         var sources = run.GeneratedTrees.ToDictionary(t => Path.GetFileName(t.FilePath), t => t.ToString());
-        // Sealed classes only. Small bodies are inlined into the twin; Big has three formatter members, so its twin
-        // calls the regular body (skipping only the depth check).
-        StringAssert.Contains(sources["NinoGen.Top_IntsFormatter.g.cs"], "struct __Top");
-        StringAssert.Contains(sources["NinoGen.Top_IntsFormatter.g.cs"], "=> __WriteBodyInline(value, ref writer);");
+        // Sealed classes only. A small body is inlined into the whole-payload calls (here through WriteHeaded, its
+        // window holding the presence byte too; no __WriteBody is called); a flat one with three formatter members
+        // (Big) is written out of line, where its writer is created.
+        string ints = sources["NinoGen.Top_IntsFormatter.g.cs"];
+        StringAssert.Contains(ints, "INinoTopFormatter<__T>");
+        StringAssert.Contains(ints, "INinoHeadedBody<__T>");
+        StringAssert.Contains(ints, "=> WriteHeaded(value, 0, ref writer);");
+        Assert.IsFalse(ints.Contains(" __WriteBody("), ints);
+        StringAssert.Contains(ints, "=> __CS.NinoDirect.WriteTop<__T, Top_IntsFormatter>(value, buffer);");
 #if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
         StringAssert.Contains(sources["NinoGen.Top_DatesFormatter.g.cs"], "UnmanagedListFormatter<global::System.DateTime>");
 #endif
-        Assert.IsFalse(sources["NinoGen.Top_IntsFormatter.g.cs"].Contains("reader.GiveCursor("),
+        Assert.IsFalse(ints.Contains("reader.GiveCursor("),
             "A single raw group before a collection read does not need a separate cursor.");
-        StringAssert.Contains(sources["NinoGen.Top_BigFormatter.g.cs"], "struct __Top");
-        StringAssert.Contains(sources["NinoGen.Top_BigFormatter.g.cs"],
-            "=> default(Top_BigFormatter).WriteBody(value, ref writer);");
         string big = sources["NinoGen.Top_BigFormatter.g.cs"];
+        StringAssert.Contains(big, "INinoTopFormatter<__T>");
+        StringAssert.Contains(big, "=> __Flat.WriteTop(value, buffer);");
         StringAssert.Contains(big, "reader.ReadString(");
         Assert.IsFalse(big.Contains("reader.TakeCursor()"), "A positional string body reads on the caller's reader.");
         int spanStart = big.IndexOf("private static void __ReadBodyInline(", StringComparison.Ordinal);
@@ -281,8 +343,8 @@ namespace Top
         string spanBody = big.Substring(spanStart);
         StringAssert.Contains(spanBody, "reader.ReadString(");
         Assert.IsFalse(spanBody.Contains("reader.GiveCursor("), spanBody);
-        Assert.IsFalse(sources["NinoGen.Top_PairFormatter.g.cs"].Contains("__Top"));
-        // A struct has no twin, but a body that opens no class body is a class's: inlined where it is small (Pair, into
+        Assert.IsFalse(sources["NinoGen.Top_PairFormatter.g.cs"].Contains("INinoTopFormatter"));
+        // A struct has none, but a body that opens no class body is a class's: inlined where it is small (Pair, into
         // the loop over its array or its nullable's), else out of line on a local copy of the reader and the writer
         // (Wide), which copies only their cursors (CopyCursorTo). One holding a class (Holder) passes the reader and
         // writer on, and stays as it was.
@@ -298,32 +360,34 @@ namespace Top
         StringAssert.Contains(holder, "public int BodyTraits => 1;");
         Assert.IsFalse(holder.Contains("CopyTo") || holder.Contains("Inline("), holder);
         string managedHolder = sources["NinoGen.Top_ManagedHolderFormatter.g.cs"];
-        StringAssert.Contains(managedHolder, "struct __Top");
-        StringAssert.Contains(managedHolder, "writer.CopyCursorTo(ref __w);");
+        StringAssert.Contains(managedHolder, "INinoTopFormatter<__T>");
+        // Nino.Core's calls hold a class's body that is written out of line, a value's and a whole payload's.
+        StringAssert.Contains(managedHolder, "INinoOutlinedBody");
+        StringAssert.Contains(managedHolder, "=> __CS.NinoOutlined.Serialize<__T, Top_ManagedHolderFormatter>(value, ref writer);");
+        StringAssert.Contains(managedHolder, "=> __CS.NinoOutlined.WriteTop<Top_ManagedHolderFormatter>(value, buffer);");
+        Assert.AreEqual(1, managedHolder.Split("public void WriteOutlined(object instance, ").Length - 1, managedHolder);
+        // A null value is handled in the inlined Read, the rest out of line.
+        StringAssert.Contains(managedHolder, "=> __CS.NinoDirect.ReadsNull(data) ? null : __ReadTop(data);");
+        StringAssert.Contains(managedHolder, "private static __T __ReadTop(global::System.ReadOnlySpan<byte> data)");
         // The reads take a local reader too: on the caller's, every member loads the cursor from memory and stores it
         // back, and x64 reads it slower than main did (#587).
         StringAssert.Contains(managedHolder, "reader.CopyCursorTo(ref __r);");
         StringAssert.Contains(managedHolder, "__r.CopyPositionTo(ref reader);");
-        // A run keeps its reader's position in registers over the bodies that use nothing else of the reader, which
-        // the formatter and its twin say with INinoCursorBody: not one with kernels of its own (Text), one that hands
-        // the reader on (ManagedHolder, Nested) or one of a region (Tolerant).
+        // A run keeps its reader's or writer's position in registers over the bodies that use nothing else of it, which
+        // the formatter says with INinoCursorBody: not one with kernels of its own (Text), one that hands the reader on
+        // (ManagedHolder, Nested) or one of a region (Tolerant).
         foreach (var type in new[] { "Ints", "Dates", "Map" })
-            Assert.AreEqual(2, sources[$"NinoGen.Top_{type}Formatter.g.cs"].Split("INinoCursorBody").Length - 1, type);
+            StringAssert.Contains(sources[$"NinoGen.Top_{type}Formatter.g.cs"], "INinoCursorBody", type);
         foreach (var type in new[] { "Text", "Big", "Nullables", "ManagedHolder", "Nested", "Tolerant", "Keyed", "Pair" })
             Assert.IsFalse(sources[$"NinoGen.Top_{type}Formatter.g.cs"].Contains("INinoCursorBody"), type);
         string wideHolder = sources["NinoGen.Top_WideHolderFormatter.g.cs"];
-        StringAssert.Contains(wideHolder, "struct __Top");
+        StringAssert.Contains(wideHolder, "INinoTopFormatter<__T>");
         Assert.IsFalse(wideHolder.Contains("CopyCursorTo") || wideHolder.Contains("BodyInline"), wideHolder);
         string recursive = sources["NinoGen.Top_RecursiveFormatter.g.cs"];
         StringAssert.Contains(recursive, "writer.EnterStruct(");
         StringAssert.Contains(recursive, "reader.EnterStruct(");
-        // Nullable raw members write through the writer inline (Flat): the body runs on a local copy of the writer.
-        // A null value is handled in the twin's inlined Write and Read, the rest out of line.
-        string nullables = sources["NinoGen.Top_NullablesFormatter.g.cs"];
-        StringAssert.Contains(nullables, "writer.CopyCursorTo(ref __w);");
-        StringAssert.Contains(nullables, "{ if (value == null) __CS.NinoDirect.WriteNull(buffer); else __WriteTop(value, buffer); }");
-        StringAssert.Contains(nullables, "=> __CS.NinoDirect.ReadsNull(data) ? null : __ReadTop(data);");
-        StringAssert.Contains(nullables, "private static __T __ReadTop(global::System.ReadOnlySpan<byte> data)");
+        // Nullable raw members are written by the flat chain, at a cursor of its own.
+        StringAssert.Contains(sources["NinoGen.Top_NullablesFormatter.g.cs"], "=> __Flat.WriteTop(value, buffer);");
 
         foreach (var type in new[] { "Tolerant", "Keyed", "TolerantBase", "Exact_1" })
         {
@@ -334,29 +398,25 @@ namespace Top
 
         string tolerantBase = sources["NinoGen.Top_TolerantBaseFormatter.g.cs"];
         StringAssert.Contains(tolerantBase, "static void WriteMembers(");
-        StringAssert.Contains(tolerantBase, "=> __Flat.ReadMembersInline(ref reader, value);");
         Assert.IsFalse(tolerantBase.Contains("=> __Flat.WriteInline(value, ref writer);"));
         StringAssert.Contains(sources["NinoGen.Top_TolerantDerivedFormatter.g.cs"],
             "Top_TolerantBaseFormatter.WriteMembers(value, ref writer);");
 
-        string tolerant = sources["NinoGen.Top_TolerantFormatter.g.cs"];
-        StringAssert.Contains(tolerant, "=> __Flat.ReadInline(ref reader, ref value);");
-        Assert.IsFalse(tolerant.Contains(".Eof"));
-        Assert.IsFalse(tolerant.Contains("__ReadBodyFresh"));
-
+        // One framed body is read by generated code, each member's read written once: data in another order comes back
+        // into the reads in order.
         string keyed = sources["NinoGen.Top_KeyedFormatter.g.cs"];
-        StringAssert.Contains(keyed, "__Flat.ReadKeyedInline<");
-        StringAssert.Contains(keyed, ".ReadMember(ref source, available, ref item, false);");
-        Assert.IsFalse(keyed.Contains("while ("));
-        Assert.IsFalse(keyed.Contains("TryReadKeyed"));
+        StringAssert.Contains(keyed, "var __reader = reader.ReadRegion();");
+        StringAssert.Contains(keyed, "goto __keyed;");
+        StringAssert.Contains(keyed, "goto __read1;");
+        StringAssert.Contains(keyed, "NinoKeyedEntry.ReadLength(ref ");
+        Assert.AreEqual(1, keyed.Split("__read1:").Length - 1, keyed);
 
-        foreach (var type in new[] { "TolerantTwin", "TolerantNested", "TolerantConstructor", "CustomGetter" })
+        foreach (var type in new[] { "Tolerant", "TolerantTwin", "TolerantNested", "TolerantConstructor", "CustomGetter" })
         {
             string formatter = sources[$"NinoGen.Top_{type}Formatter.g.cs"];
             StringAssert.Contains(formatter, "reader.OpenCursorRegion()");
             StringAssert.Contains(formatter, "if (__avail <= 0) goto __commitCursor;");
             StringAssert.Contains(formatter, "reader.CloseCursorRegion(__region,");
-            Assert.IsFalse(formatter.Contains("=> __Flat.ReadInline("), type);
         }
 
         foreach (var type in new[] { "Shared_1", "Nested", "CustomGetter" })
@@ -414,5 +474,28 @@ namespace Top
         }
 
         Assert.IsTrue(calls > 100, $"{calls} intercepted calls");
+    }
+
+    [TestMethod]
+    public void ASpanAndASequenceHaveTheirOwnInterceptors()
+    {
+        // Reads that differ in their input only: an interceptor that calls what the other's input needs does not compile.
+        byte[] bytes = NinoSerializer.Serialize(new InputNote { Id = 7, Text = "héllo" });
+        var sequence = new ReadOnlySequence<byte>(bytes);
+        InputNote held = new(), reused = held;
+        NinoDeserializer.Deserialize(bytes, ref reused);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(reused));
+        reused.Text = null;
+        NinoDeserializer.Deserialize(sequence, ref reused);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(reused));
+        Assert.AreSame(held, reused);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<InputNote>(bytes)));
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<InputNote>(sequence)));
+
+        var spots = new[] { new InputSpot { At = (1, 2), On = true }, new InputSpot { At = (-3, 4) } };
+        bytes = NinoSerializer.Serialize(spots);
+        sequence = new ReadOnlySequence<byte>(bytes);
+        CollectionAssert.AreEqual(spots, NinoDeserializer.Deserialize<InputSpot[]>(bytes));
+        CollectionAssert.AreEqual(spots, NinoDeserializer.Deserialize<InputSpot[]>(sequence));
     }
 }

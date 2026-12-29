@@ -43,7 +43,7 @@ namespace Nino.Codegen.Targets
                 return SlotShape(value);
             var shape = new TsShape("generic")
             {
-                Type = definition, Items = value.Arguments.Select(Shape).ToList(), Opens = true,
+                Type = definition, Items = value.Arguments.Select(Shape).ToList(),
                 Header = definition.Header == HeaderKind.None ? "none" : "null",
                 Slots = value.SlotArguments.Select(Shape).ToList(),
             };
@@ -83,7 +83,7 @@ namespace Nino.Codegen.Targets
         {
             var shape = new TsShape("generic")
             {
-                Type = value.Type, Items = value.Arguments.Select(Shape).ToList(), Opens = true, Header = "typeid",
+                Type = value.Type, Items = value.Arguments.Select(Shape).ToList(), Header = "typeid",
             };
             if (value.Slot is { } model)
             {
@@ -142,26 +142,24 @@ namespace Nino.Codegen.Targets
                 case ValueKind.RawStruct:
                 case ValueKind.RawNullable:
                 case ValueKind.RawTuple:
+                case ValueKind.RawArray:
                     return RawShape(value);
                 case ValueKind.String:
                     return new TsShape("string");
                 case ValueKind.Utf8:
                     return new TsShape("utf8");
                 case ValueKind.Object:
-                    return new TsShape("object") { Opens = true, Reaches = BodyStructs(_ => true) };
+                    return new TsShape("object");
                 case ValueKind.Type:
                     return TypeShape(value.Type!);
                 case ValueKind.Parameter:
                     if (_context == null)
                         throw new UnsupportedException($"{value.ParameterName} is a type parameter outside its type");
-                    return new TsShape("param")
-                    {
-                        Parameter = value.ParameterName, Field = "c.p" + value.Parameter, Opens = true,
-                    };
+                    return new TsShape("param") { Parameter = value.ParameterName, Field = "c.p" + value.Parameter };
                 case ValueKind.Generic:
                     return Generic(value);
                 case ValueKind.Named:
-                    throw new UnsupportedException($"{value.ClrName} is not written to TypeScript");
+                    return new TsShape("named") { Named = Named(value) };
                 case ValueKind.Nullable:
                 {
                     var inner = Shape(value.Element!);
@@ -186,31 +184,19 @@ namespace Nino.Codegen.Targets
                         return new TsShape("bytes");
                     // With --numeric-arrays typed, other fixed-size numbers are a typed array, read and written one by
                     // one while it fits V8's heap (64 bytes), else copied in one block.
-                    return InContext(value, Holding(new TsShape("seq")
+                    return InContext(value, new TsShape("seq")
                     {
                         Element = element, Set = set, ArrayType = array,
                         InlineLength = array == null ? 0 : 64 / element.Size,
-                    }, element));
+                    });
                 }
                 case ValueKind.Map:
-                {
-                    var (key, mapValue) = (Shape(value.Key!), Shape(value.Value!));
-                    return InContext(value, Holding(new TsShape("map") { Key = key, Value = mapValue }, key, mapValue));
-                }
+                    return InContext(value, new TsShape("map") { Key = Shape(value.Key!), Value = Shape(value.Value!) });
                 case ValueKind.Grid:
                 {
-                    if (value.Rank is < 2 or > 4)
-                        throw new UnsupportedException($"{value.ClrName} has unsupported array rank {value.Rank}");
                     var element = Shape(value.Element!);
                     element.SlotElement = element is { Kind: "rawnullable", Clean: false };
-                    string? array = null;
-                    if (element.Kind == "prim")
-                        NumberArrays.TryGetValue(element.Primitive!, out array);
-                    return InContext(value, Holding(new TsShape("grid")
-                    {
-                        Element = element, Rank = value.Rank, ArrayType = array,
-                        InlineLength = array == null ? 0 : 64 / element.Size,
-                    }, element));
+                    return InContext(value, Typed(new TsShape("grid") { Element = element, Rank = value.Rank }));
                 }
                 case ValueKind.Tuple:
                 {
@@ -224,8 +210,8 @@ namespace Nino.Codegen.Targets
                         size += item.Size;
                     }
 
-                    return InContext(value, Holding(Tuple(items, offsets, items.All(i => i.Fixed) ? size : -1,
-                        items.Any(i => i.Zeroed)), items.ToArray()));
+                    return InContext(value, Tuple(items, offsets, items.All(i => i.Fixed) ? size : -1,
+                        items.Any(i => i.Zeroed)));
                 }
                 case ValueKind.Unsupported:
                     throw new UnsupportedException(Problem(value));
@@ -244,16 +230,7 @@ namespace Nino.Codegen.Targets
         private static string Problem(ValueModel value) => value.Problem!.Replace("{lang}", "TypeScript");
 
         /// <summary>A presence byte, then the value if present (<c>T?</c>, <c>Tuple</c>, a sealed class).</summary>
-        private static TsShape Nullable(TsShape inner) =>
-            new("nullable") { Inner = inner, Opens = inner.Opens, Reaches = inner.Reaches };
-
-        /// <summary>What a value made of <paramref name="parts"/> holds.</summary>
-        private static TsShape Holding(TsShape shape, params TsShape[] parts)
-        {
-            shape.Opens = parts.Any(p => p.Opens);
-            shape.Reaches = parts.SelectMany(p => p.Reaches).Distinct().ToList();
-            return shape;
-        }
+        private static TsShape Nullable(TsShape inner) => new("nullable") { Inner = inner };
 
         /// <summary>
         /// A tuple or pair as a TypeScript tuple: its items at <paramref name="offsets"/> when they are all of fixed
@@ -272,28 +249,17 @@ namespace Nino.Codegen.Targets
                 throw new UnsupportedException($"{type.FullName} is not written to TypeScript");
             if (type.Raw)
                 return Shape(type.RawValue!);
-            bool body = type.IsClassBody;
-            var reaches = body ? new List<TypeModel>() : new List<TypeModel> { type };
             // A union: its cases' values, or null for the empty union (TypeScriptTarget.UnionCases).
             if (type.IsUnion)
-                return new TsShape("type") { Type = type, Header = "union", Reaches = reaches };
+                return new TsShape("type") { Type = type, Header = "union" };
             return type.Header switch
             {
-                HeaderKind.None => new TsShape("type") { Type = type, Header = "none", Opens = body, Reaches = reaches },
+                HeaderKind.None => new TsShape("type") { Type = type, Header = "none" },
                 // A tracked sealed class: its reference header instead of the presence byte.
-                HeaderKind.Presence when type.TrackReferences => new TsShape("type")
-                {
-                    Type = type, Header = "ref", Opens = body, Reaches = reaches,
-                },
-                HeaderKind.Presence => Nullable(new TsShape("type")
-                {
-                    Type = type, Header = "null", Opens = body, Reaches = reaches,
-                }),
+                HeaderKind.Presence when type.TrackReferences => new TsShape("type") { Type = type, Header = "ref" },
+                HeaderKind.Presence => Nullable(new TsShape("type") { Type = type, Header = "null" }),
                 // Any type assignable to it, by the type id in front of its body.
-                _ => new TsShape("type")
-                {
-                    Type = type, Header = "typeid", Opens = true, Reaches = BodyStructs(type.IsAssignableFrom),
-                },
+                _ => new TsShape("type") { Type = type, Header = "typeid" },
             };
         }
 
@@ -340,6 +306,15 @@ namespace Nino.Codegen.Targets
                     var items = value.Items.Select(RawShape).ToList();
                     return Tuple(items, value.Offsets.ToList(), value.Size, !value.Packed || items.Any(i => i.Zeroed));
                 }
+                case ValueKind.RawArray:
+                {
+                    var element = RawShape(value.Element!);
+                    element.SlotElement = element is { Kind: "rawnullable", Clean: false };
+                    return Typed(new TsShape("rawarray")
+                    {
+                        Element = element, Count = value.Count, Size = value.Size, Zeroed = element.Zeroed,
+                    });
+                }
                 case ValueKind.RawStruct:
                 {
                     var model = value.Struct!;
@@ -377,6 +352,21 @@ namespace Nino.Codegen.Targets
             ["i32"] = "Int32Array", ["u32"] = "Uint32Array", ["i64"] = "BigInt64Array", ["u64"] = "BigUint64Array",
             ["f32"] = "Float32Array", ["f64"] = "Float64Array",
         };
+
+        /// <summary>
+        /// Numbers in the typed array of their type, with <c>--numeric-arrays plain</c> too: what holds them
+        /// (a grid, a field of so many values) is a form of its own, not an array of the project's choice.
+        /// </summary>
+        private static TsShape Typed(TsShape shape)
+        {
+            if (shape.Element is { Kind: "prim" } element && NumberArrays.TryGetValue(element.Primitive!, out var array))
+            {
+                shape.ArrayType = array;
+                shape.InlineLength = 64 / element.Size;
+            }
+
+            return shape;
+        }
 
         /// <summary>The primitives TypeScript reads and writes alone, and at an offset of a view.</summary>
         private static TsShape? Primitive(PrimitiveKind kind)

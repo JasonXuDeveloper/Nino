@@ -8,7 +8,7 @@ namespace Nino.Generator.Generation;
 /// What a <c>[NinoType]</c> is, as every rule about it reads it: its kind, format, tracking, raw layout, collection
 /// formatter and whether its body may open a class body. Computed once per type and compilation from its symbol
 /// (<see cref="TypeFacts.Shape"/>), so the model of the type (<see cref="ModelBuilder"/>), the types that hold it
-/// (<see cref="TypeFacts.ShallowTwin"/>, <see cref="TypeFacts.IsFixedSize"/>, <see cref="TypeFacts.TypeBound"/>)
+/// (<see cref="TypeFacts.HasShallow"/>, <see cref="TypeFacts.IsFixedSize"/>, <see cref="TypeFacts.TypeBound"/>)
 /// and its subtypes (<c>ModelBuilder.DispatchRoot</c>) decide from the same facts, through the rules of
 /// <see cref="TypeRules"/>. Holds symbols: lives as long as its <see cref="TypeFacts"/>, never in a model.
 /// </summary>
@@ -159,7 +159,7 @@ internal static class TypeRules
     public static bool IsDispatchTarget(FormatterKind kind, bool trackReferences) =>
         !trackReferences && kind is FormatterKind.Class or FormatterKind.SealedClass;
 
-    /// <summary>Whether the formatter has a <c>__Top</c> twin (<see cref="TypeModel.HasTop"/>).</summary>
+    /// <summary>Whether the formatter has the whole-payload calls (<see cref="TypeModel.HasTop"/>).</summary>
     public static bool HasTop(FormatterKind kind, bool generic, bool trackReferences, bool rawStruct, bool nests) =>
         !generic && !trackReferences && !rawStruct && !nests && kind == FormatterKind.SealedClass;
 

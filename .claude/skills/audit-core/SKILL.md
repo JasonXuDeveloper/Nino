@@ -3,6 +3,7 @@ name: audit-core
 description: "Audit Nino's runtime libraries (runtimes/csharp/src/Nino.Core, Nino.Immutable, Nino.AspNetCore, Nino.UnityTypes) for correctness and design - redundant mechanisms, duplicated logic, coupling, API shapes that differ for one act, lifecycle bugs (pooling, reuse, recycling, unloading), thread safety of registries and caches, unbounded memory, platform fallbacks - and fix what is proven. Use for a core review round, before a release, or when a bug shows up in serialization, deserialization into existing instances, pooling or registration. Triggers: core, runtimes/csharp/src/Nino.Core, Nino.Immutable, Nino.AspNetCore, Nino.UnityTypes, NinoSerializer, NinoDeserializer, NinoSettings, registry, NinoPool, NinoPooled, pooling, thread safety, race, leak, unload, 核心, 竞态, 线程安全, 正确性, 复用."
 metadata:
   internal: true
+  triggers: "InlineArray, 固定缓冲区, 自定义集合, 用户自己的集合, 集合类型, formatter"
 ---
 
 # Core audit
@@ -16,8 +17,8 @@ AGENTS.md's principles apply; speed is `optimize`, hostile input `audit-security
   further. A `ref` keeps an address inside its object right when the garbage collector moves it; one that points into the
   next object is moved with that object, and a comparison with it then never holds. The end of an array's data still
   counts as the array (its object ends 8 bytes later); the end of a run that starts inside an entry (a pair's value, a
-  set's value: `NinoRun.Items`) does not. The string kernels compared with such an end: a collection in the middle of a
-  write of pairs made the loop run on into other objects, an access violation or bytes from there
+  set's value: `NinoRun.Items`) does not. The loop over string runs compared with such an end: a collection in the
+  middle of a write of pairs made the loop run on into other objects, an access violation or bytes from there
   (`CollectionSerializationTests.APairRunEndsAtItsLastEntryWhileTheHeapMoves`; only on feat/storage-layer, never
   released). It showed as one test that failed once in many runs: treat such a failure as a real one.
 - **Redundancy**: two mechanisms for one job (two registries, two ways to resolve a formatter, two buffer

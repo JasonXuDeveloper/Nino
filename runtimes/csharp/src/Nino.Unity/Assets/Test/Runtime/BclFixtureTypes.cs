@@ -160,6 +160,13 @@ public struct PackedEnum1 { public byte A; public LongEnum B; public byte C; }
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
 public unsafe struct PackedFixed1 { public byte A; public fixed int B[3]; public long C; }
 
+/// <summary>Fixed buffers at their elements' alignment, with padding around them.</summary>
+public unsafe struct FixedNatural { public byte A; public fixed short B[3]; public fixed bool C[2]; public long D; }
+
+/// <summary>Fixed buffers as members of a [NinoType] struct that is not raw, which writes them one by one.</summary>
+[NinoType]
+public unsafe struct FixedMembers { public string Name; public fixed short B[3]; public fixed bool C[2]; public FixedNatural Raw; }
+
 /// <summary>A generic struct with Pack = 1.</summary>
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, Pack = 1)]
 public struct PackedPair1<T> { public byte A; public T B; }
@@ -178,7 +185,7 @@ public struct AnsiCharInt { public char A; public bool B; public int C; }
 
 /// <summary>
 /// Every shape above as a member of a [NinoType]: the generator's raw members, or their formatters. Not sealed: a sealed
-/// class's __Top twin indexes a ReadOnlySpan, which stock Mono's class library (the net472 build) cannot compile (CS0570).
+/// class's top-level read indexed a ReadOnlySpan, which stock Mono's class library (the net472 build) cannot compile (CS0570).
 /// </summary>
 [NinoType]
 public class LayoutHolder
@@ -286,6 +293,8 @@ public static class LayoutShapes
             new PackedFloats2 { A = 0xFE, B = float.MinValue, C = 0x80, D = double.Epsilon });
         Each(v, "PackedEnum1", new PackedEnum1 { A = 1, B = LongEnum.Big, C = 2 }, new PackedEnum1 { A = 3, B = (LongEnum)(-4), C = 5 });
         Each(v, "PackedFixed1", Fixed(1), Fixed(-7));
+        Each(v, "FixedNatural", Natural(1), Natural(-7));
+        v.Case("FixedMembers[]", new[] { Members(1), Members(-7) });
         Each(v, "PackedPair1<long>", new PackedPair1<long> { A = 1, B = 0x0102030405060708 }, new PackedPair1<long> { A = 2, B = -3 });
         Each(v, "PackedPair1<DateTime>", new PackedPair1<DateTime> { A = 1, B = At1 }, new PackedPair1<DateTime> { A = 2, B = At2 });
         Each(v, "PackedMix4", Mix(1), Mix(-2));
@@ -360,6 +369,22 @@ public static class LayoutShapes
     {
         var f = new PackedFixed1 { A = (byte)n, C = n * 0x0101010101L };
         f.B[0] = n; f.B[1] = n * 2; f.B[2] = int.MinValue + n;
+        return f;
+    }
+
+    private static unsafe FixedNatural Natural(int n)
+    {
+        var f = new FixedNatural { A = (byte)n, D = n * 0x0101010101L };
+        f.B[0] = (short)n; f.B[1] = (short)(n * 2); f.B[2] = (short)(short.MinValue + n);
+        f.C[0] = n > 0; f.C[1] = n < 0;
+        return f;
+    }
+
+    private static unsafe FixedMembers Members(int n)
+    {
+        var f = new FixedMembers { Name = "n" + n, Raw = Natural(n + 1) };
+        f.B[0] = (short)n; f.B[1] = (short)(n * 3); f.B[2] = (short)(short.MaxValue - 9 + n);
+        f.C[0] = n < 0; f.C[1] = n > 0;
         return f;
     }
 

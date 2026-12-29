@@ -66,10 +66,10 @@ type layoutMember struct {
 
 // encoding is a parsed member encoding (spec §8.1).
 type encoding struct {
-	kind   string      // raw, string, utf8, object, type, nullable, seq, map, pair, tuple, ...
-	size   int         // raw(n): n; -1 without a size
+	kind   string      // raw, string, utf8, object, type, nullable, seq, map, pair, tuple, ..., repeat: raw(n)*c
+	size   int         // raw(n): n; -1 without a size; repeat: c
 	fields []rawField  // raw(n){...}
-	args   []*encoding // nullable, seq, map, pair, tuple, grid (its second argument)
+	args   []*encoding // nullable, seq, map, pair, tuple, grid (its second argument), repeat (the raw encoding)
 	text   string      // type(T), formatter(F): T or F; the whole encoding otherwise
 }
 
@@ -190,7 +190,7 @@ func (d *layoutDecl) parseMembers(s string) error {
 			return layoutErr("member %q: expected name:type:encoding", m)
 		}
 		lm := layoutMember{name: parts[0], typ: parts[1]}
-		e, err := parseEncoding(parts[2])
+		e, err := parseRepeated(parts[2])
 		if err != nil {
 			return err
 		}
@@ -219,6 +219,27 @@ func (d *layoutDecl) parseMembers(s string) error {
 		d.members = append(d.members, lm)
 	}
 	return nil
+}
+
+// parseRepeated parses the encoding of a member or of a raw field: one encoding, or a raw one and how many values of
+// it follow one another (raw(4)*3: an inline array's elements, a fixed-size buffer).
+func parseRepeated(s string) (*encoding, error) {
+	at := strings.LastIndexByte(s, '*')
+	if at < 0 || strings.Trim(s[at+1:], "0123456789") != "" {
+		return parseEncoding(s)
+	}
+	count, err := strconv.Atoi(s[at+1:])
+	if err != nil || count < 1 {
+		return nil, layoutErr("bad count in %q", s)
+	}
+	e, err := parseEncoding(s[:at])
+	if err != nil {
+		return nil, err
+	}
+	if e.kind != "raw" || e.size < 1 {
+		return nil, layoutErr("%q repeats an encoding without a fixed size", s)
+	}
+	return &encoding{kind: "repeat", size: count, args: []*encoding{e}, text: s}, nil
 }
 
 // parseEncoding parses one encoding.
@@ -267,7 +288,7 @@ func parseEncoding(s string) (*encoding, error) {
 				if err != nil || off < 0 {
 					return nil, layoutErr("raw field %q: bad offset", f)
 				}
-				fe, err := parseEncoding(parts[2])
+				fe, err := parseRepeated(parts[2])
 				if err != nil {
 					return nil, err
 				}

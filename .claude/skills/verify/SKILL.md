@@ -3,6 +3,7 @@ name: verify
 description: "The full Nino gate before anything reaches main or the test branch - build, the unit test matrix, runtime internals, AOT, fuzz, conformance, Go/Rust/TypeScript checks, codegen, actionlint, agent instructions, the docs site - then landing through a pull request and how the owner cuts a release. Use before opening a pull request to main or pushing to the test branch, after landing other branches, and before a release. Triggers: push, pull request, PR, landing, land on main, merge to main, fast-forward, cherry-pick, release, \"is it ready\", all checks, 合入, 合进, 提 PR, 合并 PR, 合到 main, 分支能不能合, 推送, 推到, 发版, 发布, 全部检查."
 metadata:
   internal: true
+  triggers: "合并, 能合并, 能合, merge the PR, PR 合, 合好"
 ---
 
 # Verify
@@ -14,6 +15,11 @@ lock, an exit line per step in a log, a done file at the end) and wait on the do
 at its time limit while it still waits for the lock (round 103 lost a fuzz series and a test run that way).
 
 ## .NET
+
+- A gate passed only when its own last line says so ("Passed! ... Total", "0 failures", "no findings") and its exit code
+  is 0: write both into the log. A wrong option or path ends at once and looks like a quick pass or a failed check: a
+  20-minute fuzz run was over in seconds on an unknown `--workers` (exit 2), and a corpus check failed on a mistyped
+  project path (#587).
 
 ```bash
 dotnet build -c Release                                    # 0 warnings
@@ -28,10 +34,18 @@ for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests
 
 - Runtime internals on every runtime a change to `CollectionViews`, mirrors or retyping reaches (`runtime-internals`,
   `platforms`: .NET, Mono, Arm64 and Arm32 under qemu); trimmed and Native AOT publish of `runtimes/csharp/tests/Nino.AotTests`.
+- A path that a nested value runs through (a collection's, an item's, a base's or a body's read or write): also
+  `dotnet test runtimes/csharp/tests/Nino.UnitTests -c Debug --filter "FullyQualifiedName~DeepNesting"`. CI tests Debug,
+  where every inlined helper is a frame for each level of a tree; the Release suites passed on this Mac while six CI jobs
+  failed with "nested more than 512 objects deep, or deeper than the stack has room for" (#631). x64 on an Apple Mac, whose
+  frames differ: `DOTNET_ROOT_X64=<x64 runtime> dotnet vstest <net11.0 test dll> /Platform:x64 /TestCaseFilter:...`.
+- A change to a read or write path Unity runs (nearly all: it loads the netstandard2.1 build): `Nino.RuntimeTests` on Mono,
+  in Docker on a Mac (`platforms`, the table). The netstandard2.1 suite on .NET passed where Mono crashed (#631).
 - Check every requested class in a filtered gate, using `--list-tests --filter` when choosing the names. A combined
   OR filter can pass while one branch matches nothing: `RefTrack` does not match `ReferenceTrackingTests`.
   Use the exact `ReferenceTrackingTests` and `DeepNestingTests` names for reference and deferred-body coverage.
 - Read or security change: `dotnet run -c Release -f net10.0 --project runtimes/csharp/tests/Nino.Fuzz -- selftest`, then a timed `fuzz`
+  (`-- fuzz --seconds 900 --seed <n> --findings <dir>`; the workers are its own)
   with and without `DOTNET_EnableHWIntrinsic=0` (`audit-security`).
 - Read or write path: `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main`, every listed method explained (`optimize`).
 - Bytes: `dotnet run --project runtimes/csharp/tests/Nino.Conformance -c Release -- --verify tests/conformance/corpus` (`wire-format`).

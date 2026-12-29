@@ -14,10 +14,10 @@ run.sh                       the published runtime benchmark: v3 3.3.13 then the
                              FILTER=...); writes runtimes/csharp/benchmarks/results/ (ignored)
 bench-inputs.sh               the shared data, codegen and protos commands for the Go, Rust, TypeScript and Unity benchmark input scripts
 Nino.Benchmark/              the BenchmarkDotNet suite: Cases/Collections, Cases/Graphs and Cases/Scenarios compare Nino
-                             against MemoryPack, MessagePack and protobuf-net per class (SimpleTest, PolymorphicTest,
-                             NullableTest and CollectionsTest's nullable collections against Google.Protobuf, through
-                             Fixtures/cases.proto, and System.Text.Json too; LuminPack in every class that declares
-                             its cases)
+                             against MemoryPack, MessagePack and protobuf-net per class (LuminPack in every class
+                             that declares its cases, Google.Protobuf in each such case that names a message of
+                             Fixtures/cases.proto; System.Text.Json in SimpleTest, PolymorphicTest, NullableTest and
+                             CollectionsTest's nullable collections)
                              (SimpleTest, PolymorphicTest, NullableTest, GenericPolymorphicTest, PooledTest,
                              PooledGraphTest, ReferenceTest, VersionTolerantTest, FixedSizeTest, CommonTypesTest,
                              CollectionsTest, NonGenericCollectionsTest (a class of its own: an A/B against a commit
@@ -33,7 +33,8 @@ Nino.Benchmark/              the BenchmarkDotNet suite: Cases/Collections, Cases
                              Harness/Verify.cs (--verify: every case reads back right), Harness/LuminPackBuffers.cs
                              (LuminPack's writers, grown up front, and its cases' bytes), Harness/NinoCoreBuild.cs (stops a process that
                              loaded another Nino.Core build than its framework's), NinoJobAttribute (job and reporting
-                             config), PayloadColumn; Formats/ (v4 only): CaseFormats.cs (protobuf wrappers),
+                             config), PayloadColumn; Formats/ (v4 only): CaseFormats.cs (the protobuf-net contracts
+                             of values that are no message by themselves),
                              ProtobufModel.cs (protobuf-net's model, .proto generation and read-back), BenchmarkFormats.g.cs
                              (JSON contexts and protobuf contract lists written by BenchGen);
                              Fixtures/DotNet/ holds the .NET-only reference and coverage models.
@@ -76,6 +77,7 @@ asm/                         the machine code of the cases
   loop.sh                    where a case spends its time: two commits, single methods looped in one process per side on
                              this Linux machine, alternating times and each side's methods by perf samples
   loop/                      loop.sh's host: calls one method of a built Nino.Benchmark.dll without BenchmarkDotNet
+  rosetta.sh                 the x64 .NET runtime for Rosetta on an Apple silicon Mac: the real x64 JIT's code there
   cross-jit.sh               installs the JIT for the other 64-bit architecture, so DOTNET_JitDisasm prints x64 and
                              Arm64 code on one machine
 members/                     member-by-member v3 against v4 (run.sh: v3, v4, v3 in process; DISASM=1 for listings):
@@ -142,7 +144,7 @@ reports/                     what a release publishes: the results of runners as
   v4-only benchmark methods under one `#if !NINO_BENCH_V3` region per class. Explain when v3 omits a case or needs
   a different API. Use `[BenchCase]` and BenchGen for generated classes. Keep their `.Cases.g.cs` files committed.
 - Declare JSON and protobuf cases through the case properties. BenchGen writes `Formats/BenchmarkFormats.g.cs`,
-  including one complete declaration per JSON context and the protobuf schema roots. Verify discovers timed methods
+  including one complete declaration per JSON context and the protobuf contracts. Verify discovers timed methods
   by reflection. It unwraps nullable forms through `ToNullable()` and protobuf contracts through `IProtoWrapper`.
 - Use `[NinoJob]` for the suite job and report config. Both pooled classes omit Payload and Min/Max. UntrustedTest
   omits Payload. Probes own their separate configs.

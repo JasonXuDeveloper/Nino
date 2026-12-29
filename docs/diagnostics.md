@@ -55,6 +55,7 @@ Severities can be changed per project in `.editorconfig`, e.g. `dotnet_diagnosti
 | [NINO044](#nino044) | Error | A serialization callback on a struct copied as raw memory |
 | [NINO045](#nino045) | Error | Union case cannot be serialized |
 | [NINO046](#nino046) | Warning | A dictionary value view cannot be deserialized |
+| [NINO047](#nino047) | Error | An inline array or fixed-size buffer that cannot be written whole 🔧 |
 
 Besides these, `NinoSuppressor` hides the compiler's "field is never used / never assigned" (CS0169, CS0414,
 CS0649) and the IDE's "remove unused private member" / "make field readonly" (IDE0051, IDE0052, IDE0044) for
@@ -73,7 +74,8 @@ Generated formatters live outside the type, so the type and every type containin
 
 Where generated code cannot reach a non-public member through `[UnsafeAccessor]`, it reaches it through an accessor
 generated inside the type: before .NET 8 (Unity, `netstandard`), for generic types before .NET 9
-(the compilation defines no `NET9_0_OR_GREATER`), and on .NET 9+ for a member a generic type inherits from a generic
+(the compilation defines no `NET9_0_OR_GREATER`), for a fixed-size buffer (`fixed int X[3]`, whose type has no name in
+C#) on every version, and on .NET 9+ for a member a generic type inherits from a generic
 base whose type arguments are not the type's own first type parameters in order (`class D<T> : Base<List<T>>`,
 `class D<T> : Base<int>`; `class D<T, U> : Base<T>` is fine), since the runtime matches the accessor against the
 member's declaration. `[NinoPooled]` classes get generated members as well. Either way the type and every type
@@ -129,7 +131,7 @@ the factory and fill them in place. 🔧 Remove `[NinoFactory]` (what reading do
 Nino has no formatter for the member type (delegates, `Task`, pointers...). The member is skipped. Mark it
 `[NinoIgnore]` or give it a custom formatter. 🔧 Add `[NinoIgnore]`. A member of a base type is reported once, by the
 type that declares it, not again by each subtype; a subtype reports it only when the declaring type is not built in
-this compilation (a closed generic base, a base in another assembly). NINO029 follows the same rule.
+this compilation (a closed generic base, a base in another assembly). NINO029 and NINO047 follow the same rule.
 
 User collections end up here when Nino cannot create or fill them: an abstract collection, one without a public
 constructor callable without arguments (and no public static `[NinoFactory]` factory), one whose C# 11
@@ -215,7 +217,7 @@ written as its raw memory (1 byte) and is not reported.
 ### NINO028
 
 `[NinoMember]` on a member Nino never serializes, whatever the type's options: a static field or property, a
-constant, an indexer, a fixed-size buffer, a property without a getter or implemented explicitly for an interface (for a `[NinoType]` interface, its member is
+constant, an indexer, a property without a getter or implemented explicitly for an interface (for a `[NinoType]` interface, its member is
 written in its place, with the interface member's attributes: put `[NinoMember]` there),
 a property without a setter that no constructor takes (`int Sum => A + B;`, or `int Id { get; }` without a
 constructor parameter `id`), or a backing field (`[field: NinoMember]`; mark the property). Nothing is written for
@@ -524,6 +526,24 @@ Nino writes a dictionary's `ValueCollection` as a sequence of values. Deserializ
 or serialize the dictionary itself to round-trip both keys and values. This also applies when a serialized
 collection or generic type holds the view.
 
+### NINO047
+
+.NET has two ways to repeat a field inside a struct: a struct marked `[InlineArray(N)]`, whose one field stands for `N`,
+and a fixed-size buffer (`fixed int X[N]`). Nino writes every element of both, with no count, wherever a struct of
+unmanaged fields can stand ([wire format §5.2](spec/wire-format.md#52-the-canonical-layout)). These are the forms of
+which it could write only a part, or nothing:
+
+- **An inline array marked `[NinoType]`** that is not copied as raw memory: its format is not positional, its field is
+  a tuple, an `nint`, a type parameter or another type a raw `[NinoType]` struct cannot hold, or its field is not
+  serialized. Such a type is written member by member, and it has one member. 🔧 Remove `[NinoType]`: an inline array
+  of any unmanaged type is written whole without it.
+- **An inline array of a type that is not unmanaged** (`[InlineArray(3)] struct Names { string _item; }`, or of a type
+  parameter that can be one), as the type of a member, of an element or type argument in it, or of the value of a
+  `NinoSerializer`/`NinoDeserializer` call. No formatter writes one; the runtime throws `NotSupportedException` where
+  the analyzer does not see the type (generic code). Use an array, or declare a formatter for the type.
+- **A fixed-size buffer over 1 MiB**, the size .NET itself allows an inline array. Use an array.
+- **`[NinoMemberFormatter]` on a fixed-size buffer.** No formatter can name the buffer's type. Remove the attribute.
+
 ## Code generation for other languages
 
 `nino-gen` (the Nino.Codegen.Tool command, and the Nino.Codegen build package, which runs it after each compile) reports
@@ -533,7 +553,7 @@ in MSBuild's message format, outside the analyzer:
   not take) or the assembly cannot be read; the tool exits with code 1 and the build fails.
 - `NINOGEN002`: warning. A type is left out because the target language cannot express it (in Go and Rust, a generic
   type that holds itself with other type arguments; in TypeScript, a `DateTimeOffset` member; in every language, a
-  generic C# union or a union case that is a tuple or `KeyValuePair`; ...), with the reason;
+  generic C# union; ...), with the reason;
   see [What Is Not Generated](https://nino.xgamedev.net/en/docs/v4/advanced/codegen#not-generated).
 - `NINOGEN003`: warning, from the build. The project sets Nino.TypeScript's `NinoTypeScript*` properties: without a
   `<NinoCodegen>` item they stand for `<NinoCodegen Include="typescript" ... />`, next to one they are ignored. Declare

@@ -123,7 +123,7 @@ namespace Nino.Core
         internal static int ReadCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
         {
             var run = CollectionFields.Run(HashTables.Entries(dictionary), length);
-            return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+            return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoItemRuns.FreshEntries>(
                 in run, KeyOffset, ValueOffset, ref data, end, default);
         }
 

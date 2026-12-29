@@ -313,6 +313,40 @@ type RawOptionals struct {
 	Maybe *RawOptional  `nino:"3" json:"maybe" yaml:"maybe"`
 }
 
+// ThreeInts is an [InlineArray(3)] struct in .NET: its one field stands for three values, an array here, and so does a
+// fixed-size buffer below (spec §5.2). The values lie one after another, without a length.
+type ThreeInts struct {
+	Item [3]int32 `nino:"0" json:"item" yaml:"item"`
+}
+
+// Quad is an [InlineArray(4)] struct, 16 bytes.
+type Quad struct {
+	Item [4]float32 `nino:"0" json:"item" yaml:"item"`
+}
+
+// HoldsInline is a raw struct holding an inline array: Before at 0, Values at 4, After at 16, 20 bytes.
+type HoldsInline struct {
+	Before uint8     `nino:"0" json:"before" yaml:"before"`
+	Values ThreeInts `nino:"1" json:"values" yaml:"values"`
+	After  int32     `nino:"2" json:"after" yaml:"after"`
+}
+
+// HoldsBuffers is a raw struct with fixed-size buffers: Before at 0, Values at 2, Flags at 8, After at 16, 24 bytes.
+type HoldsBuffers struct {
+	Before uint8    `nino:"0" json:"before" yaml:"before"`
+	Values [3]int16 `nino:"1" json:"values" yaml:"values"`
+	Flags  [2]bool  `nino:"2" json:"flags" yaml:"flags"`
+	After  int64    `nino:"3" json:"after" yaml:"after"`
+}
+
+// BufferedLabel is a struct that is not raw: its buffers are written where the other members are, without padding.
+type BufferedLabel struct {
+	Id     uint8    `nino:"0" json:"id" yaml:"id"`
+	Values [3]int16 `nino:"1" json:"values" yaml:"values"`
+	Name   *string  `nino:"2" json:"name" yaml:"name"`
+	Flags  [2]bool  `nino:"3" json:"flags" yaml:"flags"`
+}
+
 // NinoNullableRuns is runs of NinoNullable<T> of a T as large as its alignment: the bytes of the T? runs.
 type NinoNullableRuns struct {
 	LongArray []nino.NinoNullable[int64] `nino:"0" json:"longArray" yaml:"longArray"`
@@ -377,6 +411,11 @@ type KeyedV2 struct {
 type KeyedStruct struct {
 	A int32   `nino:"A" json:"a" yaml:"a"`
 	B float64 `nino:"B" json:"b" yaml:"b"`
+}
+
+type KeyedBuffers struct {
+	Values [3]int32 `nino:"Values" json:"values" yaml:"values"`
+	Name   *string  `nino:"Name" json:"name" yaml:"name"`
 }
 
 type KeyedHolder struct {

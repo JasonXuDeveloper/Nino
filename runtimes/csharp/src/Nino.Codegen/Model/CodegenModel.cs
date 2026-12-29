@@ -206,38 +206,56 @@ namespace Nino.Codegen.Model
             return type;
         }
 
-        /// <summary>
-        /// A value of <paramref name="type"/> as a whole payload, which Nino.Core reads with the formatter it finds for
-        /// the type (<see cref="ArgumentEncoding"/>); null when that formatter is not known here.
-        /// </summary>
-        internal ValueModel? RootValue(Type type) =>
-            ArgumentEncoding(type) is { } encoding ? Value(WireEncoding.Parse(encoding), type) : null;
+        // ---------------------------------------------------------------- what is held before a class body opens
 
         /// <summary>
-        /// Whether a struct can hold itself through no class body (a collection, a nullable, an interface or
-        /// <c>object</c>): .NET counts the nesting of its bodies toward the depth limit (<c>Reader.EnterStruct</c>,
-        /// wire-format spec §9.9), as nothing else bounds it.
+        /// Every value <paramref name="values"/> hold before a class body opens: those inside them, inside the structs
+        /// (those <paramref name="supports"/> takes) and inside the collections of themselves they lead to. It stops at
+        /// a class body, whose nesting its own depth bounds.
         /// </summary>
-        internal bool HoldsItself(TypeModel type, Func<TypeModel, bool>? supports = null)
+        private IEnumerable<ValueModel> Reached(IEnumerable<ValueModel> values, Func<TypeModel, bool>? supports)
         {
-            var seen = new HashSet<TypeModel>();
-            var pending = new Stack<TypeModel>();
-            pending.Push(type);
+            var entered = new HashSet<object>();
+            var pending = new Stack<ValueModel>(values);
             while (pending.Count != 0)
             {
-                foreach (var reached in OwnValues(pending.Pop()).SelectMany(v => v.Walk()).SelectMany(StructsIn))
+                foreach (var value in pending.Pop().Walk())
                 {
-                    if (supports != null && !supports(reached))
-                        continue;
-                    if (reached == type)
-                        return true;
-                    if (seen.Add(reached))
-                        pending.Push(reached);
+                    yield return value;
+                    if (value.Kind == ValueKind.Named && entered.Add(value.ClrName))
+                        pending.Push(NamedCollections[value.ClrName]);
+                    foreach (var type in StructsIn(value).Where(t => supports?.Invoke(t) != false && entered.Add(t)))
+                    foreach (var own in OwnValues(type))
+                        pending.Push(own);
                 }
             }
-
-            return false;
         }
+
+        /// <summary>
+        /// Whether .NET counts the bodies of a struct toward the depth limit (<c>Reader.EnterStruct</c>, wire-format
+        /// spec §9.9), as nothing else bounds their nesting: it can hold itself through no class body (a collection, a
+        /// nullable, an interface or <c>object</c>), or it is generic, whose formatter counts every one.
+        /// </summary>
+        internal bool Counted(TypeModel type, Func<TypeModel, bool>? supports = null) =>
+            type.IsValueType && !type.Raw && (type.IsGenericDefinition ||
+                Reached(OwnValues(type), supports).SelectMany(StructsIn).Contains(type));
+
+        /// <summary>
+        /// Whether reading <paramref name="value"/> may open a class body, which is deferred past 128 open ones, whatever
+        /// its type parameters stand for.
+        /// </summary>
+        internal bool OpensBodies(ValueModel value, Func<TypeModel, bool>? supports = null) =>
+            Reached(new[] { value }, supports).Any(OpensBody);
+
+        private static bool OpensBody(ValueModel value) => value.Kind == ValueKind.Object || value.Type?.IsClassBody == true;
+
+        /// <summary>
+        /// Whether the body of <paramref name="type"/> may hold one that checks the depth (<c>NinoBodyTraits.Nests</c>):
+        /// a class body, a struct or union that is counted, a collection of itself, or what a type parameter stands for.
+        /// </summary>
+        internal bool Nests(TypeModel type, Func<TypeModel, bool>? supports = null) =>
+            Reached(OwnValues(type), supports).Any(v => OpensBody(v) || v.Kind is ValueKind.Parameter or ValueKind.Named ||
+                v.Type is { } held && (held.UnionNests || Counted(held, supports)));
 
         /// <summary>The non-raw struct bodies a value can open directly (behind a type id, any of those assignable).</summary>
         private IEnumerable<TypeModel> StructsIn(ValueModel value)

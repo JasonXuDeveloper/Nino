@@ -10,7 +10,7 @@ using static Nino.Core.Internal.NinoSimd;
 
 namespace Nino.Core.Internal
 {
-    // Latin-1 chars narrowed, widened, appended and compared; the vector kernels are NinoSimd.Text.
+    // Latin-1 chars narrowed, widened, appended and compared; the vector kernels are NinoSimd.Latin1.
     internal static partial class NinoStrings
     {
         /// <summary>The bits a char has only above U+00FF: text without them is written a byte a char.</summary>
@@ -24,58 +24,122 @@ namespace Nino.Core.Internal
         private static ulong Four(ushort mask) => mask * 0x0001_0001_0001_0001UL;
 
         /// <summary>
-        /// Narrows the <paramref name="n"/> chars at <paramref name="source"/> (64 or more; 8 or more without vectors)
-        /// to bytes at <paramref name="destination"/>; false (with part of them written) when one is above U+00FF.
+        /// Narrows the <paramref name="n"/> chars at <paramref name="source"/> (more than <see cref="ShortLength"/>) to
+        /// bytes at <paramref name="destination"/>; false (with part of them written) when one is above U+00FF.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool Narrow(ref char source, ref byte destination, nuint n)
+        internal static bool Narrow(ref char source, ref byte destination, nuint n)
         {
 #if NET8_0_OR_GREATER
             // Text that is not Latin-1 mostly shows it in its first char: no call.
-            if (Vector128.IsHardwareAccelerated)
+            if (Vector128.IsHardwareAccelerated && n > MediumLength)
                 return source <= 0xFF &&
                     NarrowLong(ref Unsafe.As<char, ushort>(ref source), ref destination, n, NotLatin1) == (int)n;
 #endif
-            return NarrowWords(ref source, ref destination, n, NotLatin1); // without vectors
+            return NarrowMedium(ref source, ref destination, n, NotLatin1);
         }
 
-        /// <summary>As <see cref="Narrow"/>, for fewer than 8 chars and either mask: inline.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool NarrowSmall(ref char source, ref byte destination, nuint n, ushort wide)
+        /// <summary>The longest text written inline (most names, ids and keys): two vectors of chars, or two words
+        /// where there are none.</summary>
+        public static int ShortLength
         {
-            if (n - 4 < 4)
-            {
-                // 4 to 7 chars: the first four and the last four.
-                ulong head = NinoUnsafe.Read<ulong>(ref Unsafe.As<char, byte>(ref source));
-                ulong tail = NinoUnsafe.Read<ulong>(ref Unsafe.As<char, byte>(ref Unsafe.Add(ref source, (nint)(n - 4))));
-                if (((head | tail) & Four(wide)) != 0)
-                    return false;
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #if NET8_0_OR_GREATER
-                // x64: both halves packed by one vector narrowing instead of two shift-and-mask sequences, 240 bytes
-                // less code where a class writes four strings, and 5 to 7 chars in 0.8 of the time (AVX2, local).
-                if (System.Runtime.Intrinsics.X86.Sse2.IsSupported)
-                {
-                    var words = Vector128.Create(head, tail).AsInt16();
-                    var bytes = System.Runtime.Intrinsics.X86.Sse2.PackUnsignedSaturate(words, words).AsUInt32();
-                    NinoUnsafe.Write(ref destination, bytes.ToScalar());
-                    NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)(n - 4)), bytes.GetElement(1));
-                    return true;
-                }
-                if (AdvSimd.Arm64.IsSupported)
-                {
-                    var chars = Vector128.Create(head, tail).AsByte();
-                    var bytes = AdvSimd.Arm64.UnzipEven(chars, chars).AsUInt32();
-                    NinoUnsafe.Write(ref destination, bytes.ToScalar());
-                    NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)(n - 4)), bytes.GetElement(1));
-                    return true;
-                }
+            get => Vector128.IsHardwareAccelerated ? 16 : 7;
+#else
+            get => 7;
 #endif
-                NinoUnsafe.Write(ref destination, Pack4(head));
-                NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)(n - 4)), Pack4(tail));
+        }
+
+        /// <summary>
+        /// Narrows the <paramref name="n"/> chars at <paramref name="source"/>, a string's or an array's (up to
+        /// <see cref="ShortLength"/>), to bytes at <paramref name="destination"/>, which has room for four at least
+        /// (for Latin-1 <see cref="MaxSize(int)"/>); false, with nothing written, when one has a bit of
+        /// <paramref name="wide"/>.
+        /// </summary>
+        // Inline, all chars in one test: no loop, whose end no history predicts. The arms are written out here, since
+        // the JIT turns a test of a bool from one method inlined into another into a branch only one level deep.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool NarrowShort(ref char source, ref byte destination, nuint n, ushort wide)
+        {
+#if NET10_0_OR_GREATER
+            // One path for every length (a masked load of exactly the chars, a 16-byte store into ShortSlack, which
+            // only the default encoding reserves): a class writing four short strings took 1,471 bytes of code, not
+            // 2,619.
+            if (wide == NotLatin1 && System.Runtime.Intrinsics.X86.Avx512BW.VL.IsSupported)
+            {
+                var text = LoadMasked16(ref source, n);
+                if ((text & Vector256.Create(wide)) != Vector256<ushort>.Zero)
+                    return false;
+                StoreNarrow16(ref destination, text);
                 return true;
             }
+#endif
+#if NET8_0_OR_GREATER
+            if (Vector128.IsHardwareAccelerated && n >= 8)
+            {
+                // The first eight and the last eight.
+                ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
+                var head = Vector128.LoadUnsafe(ref chars);
+                var tail = Vector128.LoadUnsafe(ref Unsafe.Subtract(ref Unsafe.Add(ref chars, n), 8));
+                if (AnyWide(head | tail, wide))
+                    return false;
+                var bytes = PackNarrow16(head, tail);
+                NinoUnsafe.Write(ref destination, bytes.AsDouble().ToScalar());
+                NinoUnsafe.Write(ref Unsafe.Subtract(ref Unsafe.Add(ref destination, n), 8),
+                    bytes.AsUInt64().GetElement(1));
+                return true;
+            }
+#endif
+            // Four chars that end with the text: of fewer the load begins before it, in the length the string holds
+            // there.
+            ref char last = ref Unsafe.Subtract(ref Unsafe.Add(ref source, n), 4);
+            if (n < 4)
+            {
+                // Two shifts drop what is not text, as for no char it is all 64 bits.
+                ulong text = NinoUnsafe.Read<ulong>(ref Unsafe.As<char, byte>(ref last)) >> 16 >> (((int)n ^ 3) << 4);
+                if ((text & Four(wide)) != 0)
+                    return false;
+#if NET8_0_OR_GREATER
+                if (Vector128.IsHardwareAccelerated)
+                    NinoUnsafe.Write(ref destination, NarrowFour(text).AsSingle().ToScalar());
+                else
+#endif
+                    NinoUnsafe.Write(ref destination, Pack4(text));
+                return true;
+            }
+#if NET8_0_OR_GREATER
+            if (Vector128.IsHardwareAccelerated)
+            {
+                var ends = LoadFours(ref source, ref last);
+                if (AnyWide(ends, wide))
+                    return false;
+                var bytes = PackNarrow16(ends, ends);
+                NinoUnsafe.Write(ref destination, bytes.AsSingle().ToScalar());
+                NinoUnsafe.Write(ref Unsafe.Subtract(ref Unsafe.Add(ref destination, n), 4),
+                    bytes.AsUInt32().GetElement(1));
+                return true;
+            }
+#endif
+            ulong start = NinoUnsafe.Read<ulong>(ref Unsafe.As<char, byte>(ref source));
+            ulong rest = NinoUnsafe.Read<ulong>(ref Unsafe.As<char, byte>(ref last));
+            if (((start | rest) & Four(wide)) != 0)
+                return false;
+            NinoUnsafe.Write(ref destination, Pack4(start));
+            NinoUnsafe.Write(ref Unsafe.Subtract(ref Unsafe.Add(ref destination, n), 4), Pack4(rest));
+            return true;
+        }
 
-            return NarrowTail(ref source, ref destination, 0, n, wide);
+        /// <summary>As <see cref="NarrowShort"/>, for more than <see cref="ShortLength"/> chars, with vectors up to
+        /// <see cref="MediumLength"/>; part of them may be written when it returns false.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool NarrowMedium(ref char source, ref byte destination, nuint n, ushort wide)
+        {
+#if NET8_0_OR_GREATER
+            if (Vector128.IsHardwareAccelerated)
+                return NinoSimd.NarrowMedium(ref Unsafe.As<char, ushort>(ref source), ref destination, n, wide);
+#endif
+            return NarrowWords(ref source, ref destination, n, wide);
         }
 
         // n >= 8 without vectors: four chars at a time, then the rest. Inlined into its callers.
@@ -107,12 +171,6 @@ namespace Nino.Core.Internal
                 NinoUnsafe.Write(ref Unsafe.Add(ref destination, (nint)i), Pack4(four));
             }
 
-            return NarrowTail(ref source, ref destination, i, n, wide);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool NarrowTail(ref char source, ref byte destination, nuint i, nuint n, ushort wide)
-        {
             for (; i < n; i++)
             {
                 char c = Unsafe.Add(ref source, (nint)i);
@@ -125,35 +183,10 @@ namespace Nino.Core.Internal
         }
 
 #if NET8_0_OR_GREATER
-        /// <summary>Longest text <see cref="NarrowShortAscii"/> takes: both counts of its UTF-8 fit in a byte.</summary>
-        public const int ShortUtf8Chars = 63;
-
-        /// <summary>
-        /// Writes the <paramref name="n"/> chars at <paramref name="source"/> (1 to <see cref="ShortUtf8Chars"/>) as
-        /// bytes at <paramref name="destination"/> when every one is ASCII. Returns the chars written:
-        /// <paramref name="n"/>, or fewer, all of them before the first other char. UTF-8 strings take it instead of
-        /// the runtime's transcoder (Writer.EncodeUtf8): its precompiled code pays a vector state transition after
-        /// Nino's own 256-bit code where tiering has not replaced it (#436).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int NarrowShortAscii(ref char source, ref byte destination, nuint n)
-        {
-            if (n < 8)
-                return NarrowSmall(ref source, ref destination, n, NotAscii) ? (int)n : 0;
-            if (Vector128.IsHardwareAccelerated)
-            {
-                ref ushort chars = ref Unsafe.As<char, ushort>(ref source);
-                if (n > 16)
-                    return NarrowMedium(ref chars, ref destination, n, NotAscii);
-                return Narrow8To16(ref chars, ref destination, n, NotAscii) ? (int)n : 0;
-            }
-            return NarrowWords(ref source, ref destination, n, NotAscii) ? (int)n : 0;
-        }
-
         /// <summary>
         /// A new string of the <paramref name="length"/> chars (&gt; 0) of the UTF-8 text at <paramref name="source"/>, a
         /// byte per char: ASCII if it is UTF-8 at all, so read as Latin-1 in one pass that finds any other byte, which is
-        /// invalid. Not by the runtime's transcoder, for a short string as <see cref="NarrowShortAscii"/> says.
+        /// invalid. Not by the runtime's transcoder, as <see cref="Writer.WriteUtf8(string)"/> says.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static string NewAscii(ref byte source, int length)
@@ -303,7 +336,7 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>The low bytes of four UTF-16 chars, packed into four bytes.</summary>
+        /// <summary>The low bytes of four UTF-16 chars, packed into four bytes (without vectors).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static uint Pack4(ulong chars)
         {
@@ -343,8 +376,9 @@ namespace Nino.Core.Internal
             {
                 if (n < 16)
                     return NinoSimd.Widen8To15(ref source, ref destination, n, ascii);
+                // Inline: NewAscii, its one caller, is out of line already, and a second call cost 32 chars a tenth.
                 if (ascii)
-                    return WidenAsciiVector(ref source, ref destination, n);
+                    return WidenText(ref source, ref destination, n, ascii: true);
                 WidenVector(ref source, ref destination, n);
                 return true;
             }

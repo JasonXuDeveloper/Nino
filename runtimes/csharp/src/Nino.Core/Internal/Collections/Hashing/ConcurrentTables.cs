@@ -479,7 +479,9 @@ namespace Nino.Core.Internal
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public ref byte Key(ref byte value, nint offset) =>
-                ref Unsafe.Add(ref value, WordOffsets<TKey, TValue>.Key - WordOffsets<TKey, TValue>.Value);
+                // Negative: an nint, since Mono drops the sign of an int here.
+                ref Unsafe.AddByteOffset(ref value,
+                    (nint)WordOffsets<TKey, TValue>.Key - WordOffsets<TKey, TValue>.Value);
         }
 
         /// <summary>Writes the pairs of a dictionary whose chains can be read (<see cref="Plan{TKey,TValue}.Chained"/>).

@@ -258,7 +258,7 @@ namespace PackProbe
             Assert.AreEqual(canonical, measured.Map == null, typeof(T).Name);
         }
 
-        private static void AssertSameLayout<T>() where T : struct
+        internal static void AssertSameLayout<T>() where T : struct
         {
             var model = NinoLayout.Compute(typeof(T), Unsafe.SizeOf<T>(), Model(8, 8));
             var measured = NinoLayout.Compute(typeof(T), Unsafe.SizeOf<T>(), Model(8, 8), true);

@@ -93,18 +93,24 @@ Rules in short:
   `NinoRun` for set and dictionary entries that need an explicit stride, key or in-use test. StackOverflowPage's
   row write exhausted its inlining budget and called the run's accessors. Warm the recursive case separately:
   #355's row and kind experiments improved Tree in Quick runs but slowed warmed SelfTree and were withdrawn.
-- Share the short scalar loop through `WriteSpan` for up to two strings or non-nested flat objects on
-  AVX-512BW+VL. With the same loop enabled on Arm64, against 13992c10, `WriteSpan<Image>` grew from 256 to
-  2044 bytes and `WriteSpan<string>` from 236 to 912, and the MediaContent Quick write went from 26.90 to
-  28.82 ns. Keep the run driver for nested flat bodies, whose scalar entry imports their dispatch and body.
+- Share the short scalar loop through `WriteSpan` for up to two strings on AVX-512BW+VL
+  (`NinoRuns.ShortRunLimit`; flat objects took it too until their rows had one loop at every count). With the same
+  loop enabled on Arm64, against 13992c10, `WriteSpan<Image>` grew from 256 to 2044 bytes and `WriteSpan<string>` from
+  236 to 912, and the MediaContent Quick write went from 26.90 to 28.82 ns.
 - Keep the outlined nested write for null items until an inline null bypass shows a gain. Against 03384a01
   on Arm64, a null header emitted ahead of the nested call left StackOverflowPage on par in two Quick runs:
   Nino/MemoryPack averaged 0.5849 on both builds (Nino 8.57–8.70 µs before, 8.53–8.70 µs with the bypass).
-- Keep `NinoObject.WriteDeep` inline in its callers. Outlining the deep-class path in #355 did not improve the
-  StackOverflowPage write in either alternating local Arm64 round and gave mixed results for Zoos. The exported
+- Write a class's body once, behind a check of the depth that takes its values by value (`NinoObject.WriteBody`,
+  [jit.md](jit.md), "Registers"), not in an arm of its own for the deep case. Outlining that arm in #355 did not improve
+  the StackOverflowPage write in either alternating local Arm64 round and gave mixed results for Zoos. The exported
   bytes matched.
   Outlining the oversized flat dispatch body with the cursor passed by value also gave no repeatable improvement
   for StackOverflowPage or Zoos, and PolymorphicClassArray slowed slightly in both Arm64 rounds.
+  Branch on each form's own test (`NinoObject.ReadBody`), never on a flag that both set and one `if` reads: the JIT does
+  not thread the jump past what lies between (the zeroed local of a formatter whose instance method is called), so every
+  element built the flag and tested it. StateSnapshot read, 64 objects that nest: 7 instructions and 3 stack accesses more
+  an element, 1.05 of the cycles over ten placements (1.10 in one process), back at the base with two `if` statements
+  (Apple M4, .NET 11).
 - Advance the cursor with `Reserve` before an unchecked scalar store. The store can then use the returned reference
   without forcing position and capacity reloads after it. In the local Arm64 comparison with LuminPack, this took
   StackOverflowPage from 0.89 to 0.92–0.94 while the other object cases were near parity with their baselines. Both
@@ -158,6 +164,56 @@ Rules in short:
   read's short fallback out of line, shared with the depth fallback. Route sparse flat entries directly to the
   sparse writer: letting the cold branch reach dense dispatch duplicated the Arm64 epilogue in
   `NinoRuns.Write<Image>` (22 stack accesses with it, 14 after).
+
+- Write every run of cursor items through one loop (`NinoItemRuns.WriteItems`), the element and where it lies as type
+  arguments, and make that loop the compiled method (`NoInlining`), one for each pair of the two. Why: behind a method
+  that only called it, the JIT's time budget ended before a base's cases (a chain of 32 types, 16 on .NET 8, stayed a
+  call an element), and one compiled loop for several shapes shares a profile: with the keys told apart inside it, 850
+  values of eight subtypes took 5,500 or 12,100 cycles, depending on which dictionary was written first (M4). A shape
+  that has no free entries has no test for them either: 10 cycles an entry of two short strings against 12.
+- Let a read return the next item's address, never the bytes left that the caller subtracts from the ones before. Why:
+  the next address then waits for the length, the length for the stores of the last item, and x64 kept three of these
+  on the stack. Evidence: `GenericSealedClassTupleBase` read 34,330 to 32,041 ns on Haswell, its item reader 695 to 599
+  bytes.
+- Let an element's write be total: it asks for its room once, by a constant, and grows where it stands, by value. The
+  loops before it sized an element, tested the room and wrote it, or wrote until the buffer was full and wrote the
+  element again: two copies of each body in the method, and a string read twice, which another thread may change
+  between the two. One copy halves the locals a body brings (the JIT stops inlining at 512).
+- Write a row of bodies that are no items (a record: its constructor makes it, so it has no chain) in one outlined loop
+  on a writer of its own (`NinoRuns.WriteEach`, `INinoCursorBody`), put back once behind the loop. Why: through the
+  caller's writer each element loads and stores the position and the free bytes three times, every load waiting for the
+  store before it. Evidence: `RecordArray1000` 8,832 -> 5,442 cycles, 32 of them 331 -> 189 (local M4). Give that loop
+  the row's shape as a type (`Packed<nint>`: no stride, no test for free entries), which is worth 10 % (6,043 against
+  5,443), and never a shape over the element's class: a type argument that holds `__Canon` turns the shape's members
+  into run-time lookups (6,721).
+- Write text of up to 16 one-byte chars where the element is written, and give the rest leaves: `WriteShortUtf16` for
+  short text with a char above U+00FF, `WriteMediumText` up to 63 chars. A leaf takes the destination and the string and
+  returns its bytes. Why: the general writer saves ten registers on entry, more than such a text takes to write, and an
+  argument more (the free bytes) or a span as the result keeps two registers more across the call. Evidence:
+  `NestedStringLists` 5,833 -> 5,206 cycles with the size as the result; one more forwarding method in the inlined path
+  took `TaggedUnionArray` from 4,096 to 5,062 (local M4).
+- Write a run's count where the loop holds its cursor (`WriteRow(ref first, count, counted, ref writer)`, `counted` a
+  constant at each call), never through the writer in front of it. Why: the loop first loads the position that the
+  count's write has just stored, and waits for that store; a body of short runs does so for each of them. Evidence:
+  `LockstepFrames` write (80 runs of one or two values) 1,863 -> 1,726 cycles, `StateSnapshot` 1,891 -> 1,818 (local
+  M4). The first form gained nothing: one shared caller (`NinoCollections.WriteSpan`) still wrote the count itself.
+- Let the raw parts of an element move a constant offset and the position itself only what the data decides
+  (`NinoReadCursor._at`): one check sets their bytes aside (`Hold`), every load has a displacement, the position moves
+  once an element. Why: with a step per part each load waited for the step before it, and the next element for all of
+  them. Evidence: held objects of four parts (`ObservableClassRefill`) 4,088 -> 2,623 cycles (local M4). The JIT carries
+  no constant through a join or around a loop, so the offset becomes a step where a part's paths took different sizes
+  (`Settle`) and at the next element (`Begin`).
+- Keep one cursor for all elements of a read loop, and what an element left must give back as a `long`. An `int` the
+  JIT merged with the cursor's own field and moved twice an element, and each step of the bytes left waited for the
+  moves: `ObservableClassRefill` 3,077 -> 2,457 cycles, with one conversion more an element.
+- Check a presence byte (or a type id) together with the raw parts behind it (`NinoFlat.ReadObject`,
+  `Typed.UnsafeRead`). With the one cursor above: `SimpleClasses` read 56,147 -> 54,593 cycles, `NullableStrings`
+  15,789 -> 14,418, `LockstepFrames` 7,057 -> 6,773 (local M4).
+- Pass a struct without fields (a formatter or an item, there for its type) behind the other arguments of an outlined
+  method. Why: CoreCLR on Linux x64 passes one on the stack, in front of whatever comes after it; Windows x64 and Arm64
+  give each a register of the few the real arguments need.
+- Compare a run's depth once (`NinoObject.IsDeep(ref Writer, int)`): the smaller of the two limits, folded to one
+  constant, decides that both hold. Two instructions a run instead of six, before a loop of one or two values.
 
 ## Empty collections and shared helpers
 
@@ -237,23 +293,71 @@ Rules in short:
   ([jit.md](jit.md), "Copy only the cursor"), which costs short lists nothing: local Arm64 reads of 1, 3, 32 and 1,000
   leaves in place (each with up to 24 ints) went from 0.99, 0.89, 0.81 and 0.79 of main's speed to 1.06, 1.04, 1.13
   and 1.05, and from 107 instructions a leaf to 71 (main 85).
-- Read the new objects of a flat class in a loop of their own with the body inline (`NinoFlatRuns.ReadRun`: `Held` for
-  slots that hold an object, `Made` for empty ones; the loop that meets the other kind of slot hands over to the
-  other). Why: one loop had the body inline only for held slots, so every new object was a call that saved eight
-  registers and spilled around its strings, and a new list has only empty slots. Evidence (`OrderBooks`, #587): a
+- Read the new objects of a flat class in a loop of their own with the body inline (`NinoItemRuns.ReadRun` runs the one
+  loop, `ReadItems`, over `Held` for slots that hold an object and over `Made` for empty ones; the loop that meets
+  the other kind of slot hands over to the other). Why: one loop had the body inline only for held slots, so every new
+  object was a call that saved eight registers and spilled around its strings, and a new list has only empty slots.
+  Evidence (`OrderBooks`, #587): a
   Haswell read it in 299 us against main's 267; Linux x64 Tier1 per order now 166 instructions, 54 memory operands, 22
   stores and 6 calls (main 157, 58, 25 and 6), where the one loop called a method of 324 instructions and 53 stack
   accesses per order; local Arm64 cycles, 1,000 orders new from 0.95 to 0.98 of main's speed, 1,000 items in place
   from 1.45 to 1.89. Slots filled and empty at random read 6 to 12 % slower than through the one loop, at main's speed
   or above.
   Tried and dropped: both bodies in one loop (87 stack accesses, 1.6 times the time on scattered items), a third body
-  for a run's leading empty slots only, one length check for the body's fixed-size parts (8 instructions for a new
-  public member); a test of the body's size before the store for a body that never leaves, and a branch per run,
-  neither faster.
+  for a run's leading empty slots only; a test of the body's size before the store for a body that never leaves, and a
+  branch per run, neither faster.
   Inside the body (`NinoItemChain`), take a string member's slot after its decoder returned (`ReadMember`): named
   before, the address lives across the string's allocation, a store and a load per string on x64 and the last
-  callee-saved register on Arm64. Groups of three and four move the position in place; a group of two keeps the sums,
-  as a moving position is one value more across its second part (local Arm64 1 to 5 % slower).
+  callee-saved register on Arm64.
+- Move one position through a run's bodies (`NinoReadCursor`: the byte and the bytes left, moved in place by every
+  part, a nested body and a frame included), and check the bytes of an element's raw parts once
+  (`INinoReadItem.FixedBytes`: set aside before the first part, so a string sees the bytes left without them). Why: a
+  sum of the parts' sizes is one value more to keep across each string's call and a test of its sign after it, and every
+  raw part had a length check of its own. A cursor per frame inside another passed the 20 levels the JIT inlines, so
+  its address went to calls and the position lay in memory. Evidence: `OrderBooks` per order, Linux x64 Tier1, 166 ->
+  123 instructions and 54 -> 39 memory operands, 22 -> 15 of them stores (main 157, 58 and 25); 100 keyed structs of
+  `{int, string}` read in 1.31 times the time with a cursor per frame and in 0.93 with one (0.82 of main's; local M4).
+  Two traps: only the read that sets the raw bytes aside may enter a chain (`NinoReadCursor.Hold`; an unchecked part
+  called by the loop read past the end), and the loop returns where an element that left it began, never where its
+  read stopped.
+- Check a run's room once per element: the constant space of all its parts, a string's at its longest short form, then
+  write them at an offset from one position (`NinoItemRuns.WriteItems`, `INinoWriteItem.WriteSpace`); a long string asks
+  for its own and moves the position. Why: a size per element before its write walks every string twice, and a check per
+  string is a compare, a branch and a position to store. Evidence: 100 `{int, string}` classes with strings of 8 to 16
+  characters, x64 AVX2, 46 instructions and 2 stack accesses an element (main 66 and 7); classes of 4 to 12 strings
+  0.78-0.89 of main's time, keyed and version-tolerant ones with strings 0.46-0.76, `OrderBooks` 0.86 (1.03 with a check
+  per string; local M4).
+  Keep the encoder of long text behind a call of its own: one encoder with a compare more made short strings 4-5 %
+  slower.
+- Count the elements of a run that starts inside its entries (a pair's member, a set's value); never compare with the
+  address one entry after its last. Why: an array owns only 8 bytes after its last entry (4 on 32-bit), so from an
+  offset of 8 on that address is the next object's, and a collection in the middle of the run (a growing buffer, a
+  getter, another thread) moves the two by different distances: the loop stops early or runs past the array.
+  Evidence: writes of pairs with a string and of sets under load, a wrong run or a crash in 173 to 1,602 runs, none
+  once they counted; the write loop takes as many instructions either way. A row, which starts at its first element, may
+  compare with its end. Test it with an object pinned behind the entries and a compacting collection from a getter
+  (`FlatTests.ASetsRunEndsAtItsLastEntryWhileTheHeapMoves`).
+- Write an array of a class whose body has one size into an array of the exact size: count the elements that are not
+  null, allocate, store (`ArrayFormatter`; an element lost during the write is rejected). Why: the scratch
+  buffer's bytes are copied once more into the result, and every element checks the room. Evidence: `FixedClasses`
+  986 -> 702 cycles (LuminPack 758; local M4), x64 25 -> 16 instructions and 6 -> 4 stores an element; the copy was
+  18 % of a Haswell's samples. Not for bodies with strings: the count would read every string.
+  Search the references for null as numbers, `Unsafe.As<nint[]>(values).AsSpan()`, never as an `object[]`:
+  netstandard2.1's span compares the element types and threw `ArrayTypeMismatchException` for every such array, which
+  only the netstandard2.1 run of the suite shows.
+- Read a run of one value through the single value's read, unless the run's own loop is inlined where it is read
+  (sealed classes of raw members, told apart by the marker `INinoFixedBody`). Why: the kernels' entry costs more than
+  one element saves. Evidence: one new element 0.85-0.96 of main's time and one held 0.62-0.94 on .NET 11, 0.74-0.95
+  and 0.60-0.87 on .NET 8 (local M4). From two on the kernels win for sealed classes: three
+  elements through the ordinary loop cost 8-33 % into existing objects.
+- Open a list that is read into in place where its element type is known (`ListFormatter.Fill`,
+  `ListAccess.SetCountOverwritten` when it shrinks or keeps its count), and compare an array's length before calling
+  `NinoElements.Reopen`. Why: the shared opener looks the type up and is a call, for nothing when the count stays.
+  Evidence: a held list of one class 1.09 -> 0.71 of main's time on .NET 8, an array of the same length 27
+  instructions less (local M4).
+- Give a read or write loop with prefetching its own reader or writer, out of line (`NinoRuns.WriteScattered`), never
+  the caller's by address. Why: an address that goes to a call keeps the position in memory in the other arm too.
+  Evidence: 1,000 events wrote in 1.22 times the time with the arm in the loop's method (local M4).
 - Cache exact collection-type comparisons in a readonly field per instantiation. The Arm64 Tier1 listing of
   `e29ec7f4` called `CORINFO_HELP_TYPEHANDLE_TO_RUNTIMETYPE` from shared dictionary and list reads. Keep the
   fresh dictionary block's insertion eligibility and fill behind one call, after the caller takes the bounded
@@ -273,7 +377,7 @@ Rules in short:
   still needs an instance eligibility check.
 - Use the ordinary reader for typed flat runs shorter than four elements when no generated dispatch loop handles
   them. The two-image list in MediaContent paid setup for both the flat-call wrapper and the typed item chain.
-  Keep the flat reader for longer runs and the existing sealed and polymorphic paths.
+  Keep the flat reader for longer runs and the existing sealed (from two elements, above) and polymorphic paths.
   Retesting a limit of two against `d1e5a66c` on Arm64 Quick gave MediaContent 111.6 ns
   (Nino/MemoryPack 0.663), against a baseline repeat of 106.4 ns (0.632).
 - Keep the signed length test before collection preparation. Folding it into the unsigned payload check for
@@ -742,7 +846,7 @@ Rules in short:
   the constructor. In #587 the Arm64 Tier1 listing of the two-entry map in Players at da211fc7c showed
   CHKCASTANY in the BCL constructor's implicit comparer conversion. The closed string-key entry in
   `NinoDictionary.ReadNewGuardedPairs` inlined the checked cursor read and link in 1,608 bytes, with no
-  cast on the hot path, no `ReadRemaining` and no per-pair guarded add. Keep the checked insertion for
+  cast on the hot path, no call for the pairs left and no per-pair guarded add. Keep the checked insertion for
   unverified layouts, clamped capacity and Untrusted mode. On a collision retry replay the privately
   staged pairs through Add. For a cleared map require the same comparer and enough capacity, and fit the
   whole run under the collision bound so no replay can replace the caller's map. Existing values merge by
@@ -758,7 +862,7 @@ Rules in short:
 ## Dictionary refill (reading into an existing dictionary)
 
 - Read a refill whose keys are the map's own, in order, through one loop for every built-in number or short Latin-1 key
-  and every value of a fixed size (`TryRefillOrdered`: `NinoStringRuns.TryReadInPlace` over `OrderedMergeCursor`), at
+  and every value of a fixed size (`TryRefillOrdered`, a loop over `OrderedMerge.ReadAt`), at
   any length. Compare the key's bits with the entry's (a string without allocating one), read the value into its entry,
   and leave the map to the ordinary path at the first difference: it reads every pair again, so what the attempt wrote
   is overwritten. Refuse a map with a recycler, a comparer of its own or a freed entry first. Why: neither the hashes
@@ -781,20 +885,25 @@ Rules in short:
   up to some 270 to 300 pairs, above that they relink (1,000 pairs 4,789 before, 4,310 now, LuminPack, which keeps no
   such limit, 1,257). Not tried, as each is one more loop over the table: a depth per entry through `next`, summing
   `next >= 0`, the scan in blocks.
-- Test the bytes left before every key of a run whose pairs have more than one size. `NinoStringRuns.ReadCore` hands an
-  item `available` and tests nothing itself, and `count * MinPairSize <= remaining` proves only pairs of one size to lie
-  in the data: a raw `T?` takes one byte or one plus its size, so a later key may start with fewer bytes left than it
-  has. The first form of the ordered refill read up to 8 bytes past data cut inside a key (`Dictionary<int, int?>` into
-  an equal map, #587). The suite, whose guard-page test cut a single byte, and 120 s of every fuzz target had passed; a
-  fuzz member of that very shape crashed after 5.7 million inputs. Cut guard-page tests at every byte and read each cut
-  as new and into an equal value (`EntryBlockTests.EntryBlocksAreReadWithinTheData`), and give a new read shape its
-  member in `tests/Nino.Fuzz/Inputs` in the same change.
-- Compare the first and the last key before a refill in order does anything else (`OrderedMergeCursor.EndsMatch`), where
+- Test the bytes left before every key of a run whose pairs have more than one size. The read loop hands an
+  item the cursor and tests only the raw bytes the item declares (`FixedBytes`, none for such a pair), and
+  `count * MinPairSize <= remaining` proves only pairs of one size to lie in the data: a raw `T?` takes one byte or one
+  plus its size, so a later key may start with fewer bytes left than it has. The first form of the ordered refill read
+  up to 8 bytes past data cut inside a key (`Dictionary<int, int?>` into an equal map, #587). The suite, whose
+  guard-page test cut a single byte, and 120 s of every fuzz target had passed; a fuzz member of that very shape crashed
+  after 5.7 million inputs. Cut guard-page tests at every byte and read each cut as new and into an equal value
+  (`EntryBlockTests.EntryBlocksAreReadWithinTheData`), and give a new read shape its member in `tests/Nino.Fuzz/Inputs`
+  in the same change.
+- Compare the first and the last key before a refill in order does anything else (`OrderedMerge.EndsMatch`), where
   their places are known without reading the pairs. Data with other keys mostly differs at an end, and an attempt that
   fails late is paid for twice. Evidence (#587, `<int, int>`, local Arm64, share of the cycles before the ordered
   refill, without and with the test): only the last of 1,000 keys in sequence changed 1.18, 0.86; of 32 and 100 random
   keys 0.78 and 0.79, 0.71 and 0.64. What is left: a key replaced in the middle of a long map costs 8 to 10 % (300 and
   1,000 in sequence).
+- Give a refill a loop of its own over its step (`Merge.ReadAt`, `OrderedMerge.ReadAt`, `ReadSortedPair`), never an item
+  of the shared read loop. Why: the step holds the map, so the item would be generic over a class, and shared code looks
+  the loop's instance up at run time and calls the step for each pair. Evidence: `Pooled` read (a small map refilled)
+  496 -> 341 cycles, 390 before both (local M4).
 - Keep the short raw-link eligibility and the version-tolerant wrapper boundaries until a whole-object case
   wins. Inlining the block fill into the guarded add, inlining a flat region read, and omitting the flat
   subreader's final cursor update each failed to improve both SimpleClass and TolerantClass consistently.

@@ -1,7 +1,7 @@
 # Generated read paths
 
 Part of the `audit-generated-code` skill. The measured rules for what Nino.Generator emits on the read side (raw
-groups, regions and `EndRegion`, context-preserving formatter traits, keyed members and their fallback switch, the
+groups, regions and `EndRegion`, context-preserving formatter traits, keyed members in order and out of order, the
 read body's methods, reuse of strings), each with its evidence and the attempts that lost. Read it before changing
 `BodyEmitter`'s read paths, `FormatterTraitsOf` or a built-in formatter's traits, or when a generated deserializer
 got slower or larger. How the JIT inlines and folds these paths is `optimize`, references/jit.md.
@@ -113,16 +113,18 @@ candidates; a published claim still needs runner numbers (`benchmark`).
   regression fell to about 1% (157.85–158.34 to 159.00–159.59 ns in four rounds); the 1,000-item reordered case also
   slowed slightly. Removing the call saved 39 source bytes, 8 IL bytes, 92 Arm64 Tier 1 bytes and 167 offline x64
   bytes, and all 30 wire comparisons passed. The omission stays an experiment, not landed.
-- **For a context-preserving member on the keyed in-order path, call `EndMember` only when its reader is not at EOF;
-  use the same guard on the shared switch exit only when every member in that switch preserves context.** This
-  retains the exact-length error and skips copying the read context on success.
+- **For a context-preserving keyed member, call `EndMember` only when its reader is not at EOF.** This retains the
+  exact-length error and skips copying the read context on success.
   - The member guard: the `KeyedStruct` fixture gained 14 source bytes and 12 IL bytes but shrank from 1,444 to 1,372
     Arm64 Tier 1 bytes and from 1,338 to 1,251 offline x64 bytes. Four local timings overlapped the A/A spread. All 15
     wire comparisons matched.
-  - The switch exit: another 14 source and 12 IL bytes, but the reordered body's Arm64 Tier 1 size fell from 1,440 to
+  - The same guard at the exit of the switch that read keys out of order (before #587): another 14 source and 12 IL
+    bytes, but the reordered body's Arm64 Tier 1 size fell from 1,440 to
     1,356 bytes and offline x64 from 1,251 to 1,141. After a longer warmup, four local 1,000-item reordered reads took
     9.24–9.39 µs against 9.46–9.47 µs, at zero steady allocation.
-- **On keyed fallback switches with at most three members, open the member reader in each known case and discard
+- Earlier form, kept for its measurements: since #587 a key out of order jumps to the one read of its member
+  (`optimize`, references/jit.md, "Give a keyed body one copy of each member's read").
+  **On keyed fallback switches with at most three members, open the member reader in each known case and discard
   the validated region on the unknown path; keep one shared region read for larger switches** to bound code growth.
   Discarding the region lets the JIT omit the unused child Reader. On `KeyedStruct` with one unknown key per value,
   1,000 reused items went from 8.43–8.49 to 7.35–7.56 µs in four local rounds, at zero steady allocation. Known
@@ -182,16 +184,29 @@ candidates; a published claim still needs runner numbers (`benchmark`).
   628 B. In the x64 cross-JIT MinOpts listing the body grew from 233 to 256 B and the caller stayed at 163 B.
   Unaligned 64-character reuse improved in four paired runs and the A/A/B replay; adjacent lengths varied. Wire bytes,
   allocations, 577-model reuse and collection matched. Both Roslyn target suites passed.
+- **Write a read body's statements once: where a whole payload inlines the same ones (`__ReadBodyInline`,
+  `__ReadBodyFreshInline`), the body out of line is a call of that method on its local reader**
+  (`BodyEmitter.EmitLocalReadBodyContents`). The two differ only where a member reads at a cursor of its own
+  (`TakesReadCursor`). Evidence: 54 of the benchmark's types and 19.6 KB of its generated text (0.6 %);
+  `SimpleClass.__ReadBodyFresh` went from 522 to 525 x64 instructions and from 55 to 57 stack accesses, and the reads
+  took 0.99 (SimpleClasses, SampleSets, EventStream), 0.97 (NullableObjects) and 1.02 times the cycles (Meshes, fewer
+  instructions; local Arm64, .NET 11, tiered PGO). No branch is needed in the outer method for the profile: the inlined
+  one has the slot check (`optimize`, `jit.md`).
+- **Emit no `ReadRun` for a sealed class whose body already reads blocks, values and nullable values in field order at
+  one cursor (`TypeModel.HasFlatRead`)**: the runtime's loop over such bodies (`INinoCursorBody`,
+  `NinoRuns.ReadClassElements`) keeps the reader in registers and is the same work. Strings and nested bodies save work
+  in the chain and keep the hook. Evidence (local Arm64, .NET 11): `IdleSave` read 0.98 of the cycles it took through
+  its chain; through the loop for the rest of a flat run, which copied the reader for every run, 1.19.
 - **A struct's read body follows the rule of its write body**: on a local reader where it opens no class body,
   inlined where it is small (`write-paths.md`, "The write body's methods", has the listings and what did not help).
-- **Return a null value (presence byte 0) in the twin's inlined `Read`, and read the rest in a static no-inline
+- **Return a null value (presence byte 0) in a whole payload's inlined `Read`, and read the rest in a static no-inline
   `__ReadTop`**; write a null value in the inlined `Write` (`NinoDirect.WriteNull`). Why: the null read and write
   created a reader or writer out of line, which v3 3.3.13 did not (rc.10 `NinoDeserializeNullableObject` 2.68 ns
   against v3's 0.95, `...Serialize...` 3.50 against 2.55); inlined, 3.05 → 0.80 and 3.67 → 1.43 ns (Xeon Emerald
-  Rapids, eight alternated in-process rounds), and a static `__ReadTop` stores no dummy byte for the twin's `this`.
+  Rapids, eight alternated in-process rounds), and a static `__ReadTop` stores no dummy byte for the formatter's `this`.
   The earlier form below merged `__ReadTop` into an instance no-inline `Read`.
-- **Return directly after reading an absent presence flag in the twin's top-level read**, before any body can acquire
-  reference state (`8ab1698e`, which also merged `__ReadTop` into the twin's no-inline `Read`, since split again as
+- **Return directly after reading an absent presence flag in a whole payload's read**, before any body can acquire
+  reference state (`8ab1698e`, which also merged `__ReadTop` into the no-inline `Read`, since split again as
   above). Moving the body without the
   early return repeatedly slowed the null case. The final null-only, mixed and first-call timings varied with
   controls. The 68 affected files saved 4,080 source bytes across all four replay states. `SimpleClass` used 39 IL

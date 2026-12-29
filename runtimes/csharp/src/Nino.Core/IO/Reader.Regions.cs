@@ -279,6 +279,17 @@ namespace Nino.Core
         internal bool IsDeep() => IsDeep(Depth);
 
         /// <summary>
+        /// Fails where the body of a <paramref name="type"/> that cannot be deferred is too deep to read in place too
+        /// (<see cref="NinoCallContext.Allows"/>).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void EnsureInPlace(Type type, int depth)
+        {
+            if (!NinoCallContext.Allows(_context, depth))
+                NinoThrow.TooDeep(type);
+        }
+
+        /// <summary>
         /// Defers the body of <paramref name="value"/> (the instance its slot now holds), nested too deep to read
         /// now. Only the context changes: the other fields go by value, so the reader's address reaches no call.
         /// </summary>

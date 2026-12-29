@@ -8,6 +8,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::reader::Reader;
 use crate::traits::{NinoRead, NinoWrite};
 use crate::writer::Writer;
+use crate::Step;
 
 /// Implements [`NinoRead`]/[`NinoWrite`] for a fixed-size value through `decode`/`encode` on its bytes.
 macro_rules! fixed {
@@ -940,36 +941,76 @@ impl<T: Raw> Raw for NinoNullable<T> {
     }
 }
 
-// `raw_read!` and `raw_write!` take a block of a constant size, which a generic `T` cannot give on stable Rust.
-impl<T: Raw> NinoRead for NinoNullable<T> {
-    const MIN_SIZE: usize = <Self as Raw>::SIZE;
-    const FIXED_SIZE: usize = <Self as Raw>::SIZE;
+/// `N` values of a raw `T` one after another, without a length (the specification, 5.2): the one field of an
+/// `[InlineArray(N)]` struct, and a `fixed T X[N]` buffer. A .NET array is a `Vec<T>`. Reading checks each value as it
+/// checks a `T` alone. .NET has no such array of no values, and one here does not build:
+///
+/// ```compile_fail
+/// let none: [i32; 0] = nino::deserialize(&[]).unwrap();
+/// ```
+impl<T: Raw + Default, const N: usize> Raw for [T; N] {
+    const SIZE: usize = {
+        assert!(N > 0, "an array of raw values holds at least one");
+        T::SIZE.saturating_mul(N)
+    };
+    const ALIGN: usize = T::ALIGN;
 
     #[inline]
-    fn decode_fixed(b: &[u8]) -> Result<Self> {
-        Self::decode_raw(b)
+    fn decode_raw(bytes: &[u8]) -> Result<Self> {
+        let bytes = bytes.get(..<Self as Raw>::SIZE).ok_or_else(Error::end)?;
+        let mut values = core::array::from_fn(|_| T::default());
+        for (value, b) in values.iter_mut().zip(bytes.chunks_exact(T::SIZE.max(1))) {
+            *value = T::decode_raw(b)?;
+        }
+        Ok(values)
     }
 
     #[inline]
-    fn read(r: &mut Reader<'_>) -> Result<Self> {
-        Self::decode_raw(r.take(<Self as Raw>::SIZE)?)
+    fn encode_raw(&self, out: &mut [u8]) {
+        for (value, b) in self.iter().zip(out.chunks_exact_mut(T::SIZE.max(1))) {
+            value.encode_raw(b);
+        }
     }
 }
 
-impl<T: Raw> NinoWrite for NinoNullable<T> {
-    const FIXED_SIZE: usize = <Self as Raw>::SIZE;
+/// [`NinoRead`] and [`NinoWrite`] of a generic [`Raw`] type: `raw_read!` and `raw_write!` take a block of a constant
+/// size, which a generic `T` cannot give on stable Rust.
+macro_rules! generic_raw {
+    ([$($params:tt)*] $t:ty) => {
+        impl<$($params)*> NinoRead for $t {
+            const MIN_SIZE: usize = <Self as Raw>::SIZE;
+            const FIXED_SIZE: usize = <Self as Raw>::SIZE;
 
-    #[inline]
-    fn encode_fixed(&self, out: &mut [u8]) {
-        self.encode_raw(out);
-    }
+            #[inline]
+            fn decode_fixed(b: &[u8]) -> Result<Self> {
+                Self::decode_raw(b)
+            }
 
-    #[inline]
-    fn write<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
-        self.encode_raw(w.reserve(<Self as Raw>::SIZE));
-        Ok(())
-    }
+            #[inline]
+            fn read(r: &mut Reader<'_>) -> Result<Self> {
+                Self::decode_raw(r.take(<Self as Raw>::SIZE)?)
+            }
+        }
+
+        impl<$($params)*> NinoWrite for $t {
+            const FIXED_SIZE: usize = <Self as Raw>::SIZE;
+
+            #[inline]
+            fn encode_fixed(&self, out: &mut [u8]) {
+                self.encode_raw(out);
+            }
+
+            #[inline]
+            fn write<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+                self.encode_raw(w.reserve(<Self as Raw>::SIZE));
+                Ok(())
+            }
+        }
+    };
 }
+
+generic_raw!([T: Raw] NinoNullable<T>);
+generic_raw!([T: Raw + Default, const N: usize] [T; N]);
 
 // ---------------------------------------------------------------------- arrays
 
@@ -1047,7 +1088,7 @@ impl<T: Raw> NinoWrite for NullableSlot<T> {
     }
 }
 
-/// A multi-dimensional array `T[,]` (rank `R`, 2 to 4): its lengths, then the elements in row-major order (the
+/// A multi-dimensional array `T[,]` of rank `R`: its lengths, then the elements in row-major order (the
 /// last index varies fastest). Null is a first length of -1 (read it as `Option<Grid<T, R>>`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Grid<T, const R: usize> {
@@ -1079,6 +1120,7 @@ impl<T, const R: usize> Grid<T, R> {
 const MAX_ARRAY_LENGTH: i32 = 0x7FFF_FFC7;
 
 impl<T: NinoRead, const R: usize> NinoRead for Grid<T, R> {
+    const MAY_DEFER: bool = T::MAY_DEFER;
     const MIN_SIZE: usize = 4;
 
     fn read(r: &mut Reader<'_>) -> Result<Self> {
@@ -1086,10 +1128,6 @@ impl<T: NinoRead, const R: usize> NinoRead for Grid<T, R> {
     }
 
     fn read_option(r: &mut Reader<'_>) -> Result<Option<Self>> {
-        if T::MAY_DEFER {
-            // Elements are read as a Vec, then moved into the grid: bodies deferred in them would be lost.
-            return Err(Error::of(ErrorKind::Unsupported));
-        }
         let mut dims = [0usize; R];
         let mut count = 1u64;
         for (i, dim) in dims.iter_mut().enumerate() {
@@ -1114,7 +1152,11 @@ impl<T: NinoRead, const R: usize> NinoRead for Grid<T, R> {
             return Err(Error::length(i32::try_from(count).unwrap_or(i32::MAX)));
         }
         let count = usize::try_from(count).map_err(|_| Error::too_large())?;
+        let mark = r.defer_mark();
         let data = T::read_many(r, count)?;
+        if T::MAY_DEFER {
+            r.defer_trail(mark, Step::Field(crate::field!(Self, data)));
+        }
         Ok(Some(Self { dims, data }))
     }
 }

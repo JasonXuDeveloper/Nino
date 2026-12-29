@@ -207,7 +207,7 @@ public static partial class SettingsProbes
         var names = NinoDeserializer.Deserialize<Dictionary<string, int>>(
             NinoSerializer.Serialize(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }));
         var guids = NinoDeserializer.Deserialize<HashSet<Guid>>(NinoSerializer.Serialize(new HashSet<Guid> { Guid.Empty }));
-        // Strings, read by the string run kernels: into tables with the seeded comparer too.
+        // Strings, read by the item loops: into tables with the seeded comparer too.
         var tags = NinoDeserializer.Deserialize<HashSet<string>>(
             NinoSerializer.Serialize(new HashSet<string> { "a", "b", "c", "d", "e" }));
         var texts = NinoDeserializer.Deserialize<Dictionary<string, string>>(

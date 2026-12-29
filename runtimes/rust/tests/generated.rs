@@ -312,6 +312,44 @@ fn fixed_size_shapes_as_blocks() {
     assert_eq!(nino::deserialize_exact::<Vec<RawPair<i32>>>(&bytes).unwrap(), raw);
 }
 
+/// Fields that always hold so many values, more than `Default` and serde take themselves: the bytes
+/// ModelTests.LongFieldsAreTheirValuesOneAfterTheOther (runtimes/csharp/tests/Nino.Codegen.Tests) builds for .NET.
+#[test]
+fn long_fields_as_dotnet_writes_them() {
+    use shapes::{Checklist, Gappy, LongFields};
+    let mut value = LongFields { checklists: Some(vec![Checklist::default(); 2]), ..Default::default() };
+    let mut expected = vec![1];
+    for (i, v) in (0..).zip(&mut value.gaps.item) {
+        *v = Gappy { small: i, large: -i32::from(i) };
+        expected.extend(u32::from(i).to_le_bytes());
+        expected.extend((-i32::from(i)).to_le_bytes());
+    }
+    for (i, v) in (0..).zip(&mut value.dates.item) {
+        let ticks = 638_396_640_000_000_000 + i * 10_000_000;
+        *v = nino::DateTime::new(ticks, nino::DateTimeKind::Utc).unwrap();
+        expected.extend((ticks | 1 << 62).to_le_bytes());
+    }
+    for (i, v) in value.checklist.done.iter_mut().enumerate() {
+        *v = i % 3 == 0;
+        expected.push(u8::from(*v));
+    }
+    expected.extend(2i32.to_le_bytes());
+    for (i, v) in value.checklists.iter_mut().flatten().flat_map(|c| &mut c.done).enumerate() {
+        *v = i % 7 == 0;
+        expected.push(u8::from(*v));
+    }
+    assert_eq!(nino::serialize(&Some(Box::new(value.clone()))).unwrap(), expected);
+    assert_eq!(nino::deserialize_exact::<Option<Box<LongFields>>>(&expected).unwrap().as_deref(), Some(&value));
+    // The last value of each field: a date past DateTime.MaxValue, and bools of 2.
+    for (at, b) in [(640, 0x7F), (720, 2), (804, 2), (884, 2)] {
+        let mut bad = expected.clone();
+        bad[at] = b;
+        assert!(nino::deserialize_exact::<Option<Box<LongFields>>>(&bad).is_err(), "byte {at}");
+    }
+    #[cfg(feature = "serde")]
+    assert_eq!(serde_json::from_str::<LongFields>(&serde_json::to_string(&value).unwrap()).unwrap(), value);
+}
+
 /// A list of raw `T?` slots.
 fn slots<T, const N: usize>(values: [Option<T>; N]) -> Vec<nino::NullableSlot<T>> {
     values.into_iter().map(nino::NullableSlot).collect()
@@ -416,6 +454,31 @@ fn nullable_grids_as_dotnet_writes_them() {
         let error = nino::deserialize_exact::<Option<Box<NullableGrids>>>(&bad).unwrap_err();
         assert_eq!(error.kind(), nino::ErrorKind::InvalidPresence, "byte {at}");
     }
+}
+
+/// A union's case is written as its type's own formatter writes it: a tuple and a pair item by item, a raw struct as
+/// its memory, an array of five dimensions with its lengths. The bytes .NET writes for the AssortedValue of
+/// ModelTests.cs, AssortedHex.
+#[test]
+fn union_cases_as_dotnet_writes_them() {
+    use shapes::{Assorted, AssortedHolder, ShapesLeftMark, ShapesLeftSuit, ShapesRightMark, ShapesRightSuit};
+    let marks = nino::Grid::new([1; 5], vec![ShapesRightMark { suit: ShapesRightSuit::Hearts, at: 4 }]);
+    let value = AssortedHolder {
+        items: Some(vec![
+            Assorted::ValueTupleByteInt64((1, 2)),
+            Assorted::Mark(ShapesLeftMark { row: 3, suit: ShapesLeftSuit::Clubs }),
+            Assorted::MarkArray(marks),
+            Assorted::KeyValuePairByteSuit((5, ShapesRightSuit::Hearts)),
+            Assorted::String(Some("a".into())),
+            Assorted::Empty,
+        ]),
+    };
+    let expected = unhex(
+        "010600000040dfc3c2010200000000000000df6e10db03017a5eaed10100000001000000010000000100000001000000ffff00000000 \
+         000004000000000000009cbef46305ffffcbe911fc036100000000",
+    );
+    assert_eq!(nino::serialize(&Some(Box::new(value.clone()))).unwrap(), expected);
+    assert_eq!(nino::deserialize_exact::<Option<Box<AssortedHolder>>>(&expected).unwrap(), Some(Box::new(value)));
 }
 
 fn unhex(text: &str) -> Vec<u8> {

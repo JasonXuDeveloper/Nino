@@ -205,7 +205,7 @@ func writeTolerantRootBody(w *nino.Writer, v *TolerantRoot) {
 }
 
 // Collections of themselves: no class body counts their nesting, so each level is counted with EnterStruct, up to
-// 512 (where .NET runs out of stack).
+// 512, as in .NET.
 
 func readTree(r *nino.Reader) Tree {
 	if !r.EnterStruct() {

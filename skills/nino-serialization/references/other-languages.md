@@ -102,6 +102,10 @@ mod protocol;
   `NullableSlot<number>[]` (an alias of `T | null`, plain values), Go `[]nino.NullableSlot[int32]` (a value,
   `HasValue` and `Value`, `nino.NullableSlotOf(v)`), Rust `Vec<nino::NullableSlot<i32>>`; a `NinoNullable<T>` is
   `NinoNullable<T>`, `nino.NinoNullable[T]`, `nino::NinoNullable<T>`.
+- The field of an `[InlineArray(N)]` struct and a `fixed T X[N]` buffer are an array of exactly N values, never null:
+  Go `[3]int32`, Rust `[i32; 3]`, TypeScript a typed array for numbers (`Int32Array`, in either numeric-array mode) and
+  a plain array otherwise, where writing any other length throws. The inline array itself is a struct with that one
+  field.
 - `deserialize` leaves trailing bytes unread; the `Exact` variants reject them.
 - Caller-owned buffers, as `NinoSerializer.Serialize(value, bufferWriter)` with a reused `NinoArrayBufferWriter`:
   TypeScript `serializeInto` into a `NinoWriter` reset per value (in Node, a new `ArrayBuffer` per value adds up to
@@ -123,15 +127,14 @@ mod protocol;
 
 ## Left out (NINOGEN002)
 
-- TypeScript: multi-dimensional arrays, `DateTimeOffset`, `BigInteger`, `Version`, `BitArray`, `TimeZoneInfo`, `Uri`,
-  `CultureInfo`, `StringBuilder`, `Memory<T>`, `ReadOnlyMemory<T>`, `ReadOnlySequence<T>`, `PriorityQueue`, `ILookup`,
-  `IGrouping`, tuples over 7 items.
+- TypeScript: `DateTimeOffset`, `DateOnly`, `TimeOnly`, `Half`, `Rune`, `BigInteger`, `Version`.
 - Go and Rust: generic types that hold themselves with other type arguments. Go: closed generic types of one
   definition that map to the same Go type, after the first.
-- All: members written by a formatter outside Nino.Core (a custom formatter, `Nino.Immutable`, the Unity classes:
-  their bytes have no layout); generic types with `trackReferences`; closed generic types nobody names in the
-  assembly.
-- Rust: maps and sets keyed by `f32`/`f64` (or types containing them), raw tuples with padding.
+- All: `Uri`, `CultureInfo`, `StringBuilder`, `BitArray`, `TimeZoneInfo`, `Index`, `Range`, `Vector64<T>` to
+  `Vector512<T>`, `PriorityQueue`, `ILookup`, `IGrouping`, tuples over 7 items; generic C# unions; members written by a
+  formatter outside Nino.Core (a custom formatter, `Nino.Immutable`, the Unity classes: their bytes have no layout);
+  generic types with `trackReferences`; closed generic types nobody names in the assembly.
+- Rust: maps and sets keyed by `f32`/`f64` (or types containing them).
 
 The types that hold a left-out type are left out too. For a browser client that needs them, run the C# types on .NET
 WebAssembly instead (https://nino.xgamedev.net/en/docs/v4/advanced/browser.md).

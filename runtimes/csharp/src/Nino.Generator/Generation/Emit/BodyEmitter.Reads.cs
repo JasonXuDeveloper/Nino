@@ -18,8 +18,6 @@ internal sealed partial class BodyEmitter
     private bool CountsStructDepth =>
         _m.Kind == FormatterKind.Struct && !_mode.Shallow && _m.Depth.Nests && _m.Depth.Bound == TypeFacts.Unbounded;
 
-    private bool LocalWriter => _m.LocalWriter;
-
     /// <summary><see cref="TypeModel.ReadTop"/>, for the body of the type's own formatter.</summary>
     private bool ReadTop => !_mode.Shallow && _m.ReadTop;
 
@@ -28,8 +26,7 @@ internal sealed partial class BodyEmitter
     private bool _readDispatchPrefix;
 
     private static bool HasDispatchRead(TypeModel m) => m.IsDispatchTarget && !m.Depth.Nests &&
-        (m.DispatchesSubtypes || m.Inheritance.NinoBaseClasses.Length != 0 ||
-         m.Inheritance.NinoInterfaces.Length != 0 || m.Inheritance.NinoGenericAncestors.Length != 0);
+        (m.DispatchesSubtypes || m.Inheritance.HasNinoBase);
 
     /// <summary>
     /// How a polymorphic run reads the body at its cursor (<see cref="EmitCursorRead"/>), or null for a body it reads
@@ -77,8 +74,7 @@ internal sealed partial class BodyEmitter
         if (read.Block)
         {
             _w.Open("if (contiguous)");
-            _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {CoreCompilerServices}NinoUnsafe.Add(ref item, {typeId}), " +
-                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref value));");
+            EmitRawParts(offsets, "item", "value");
             _w.Line("return;");
             _w.Close();
             _w.Line();
@@ -143,14 +139,6 @@ internal sealed partial class BodyEmitter
             _w.Line($"internal static void __ReadDispatchBody({Signature.ReadParameters(T)}, bool prefixChecked) => default({_m.Self}).ReadBody(ref reader, ref value);");
         }
 
-        if (!_mode.Shallow && _m.Flat is { ReadSingle: true })
-        {
-            string read = _m.Keyed ? $"ReadKeyedInline<{T}, __ReadKeys>" : "ReadInline";
-            _w.Line(_names.Inline);
-            _w.Line($"{Signature.ReadBody(T)} => {FlatEmitter.Body(_m)}.{read}(ref reader, ref value);");
-            return;
-        }
-
         if (SplitFresh)
         {
             EmitSplitReadBody();
@@ -179,20 +167,26 @@ internal sealed partial class BodyEmitter
 
     /// <summary>
     /// The out-of-line body on a local copy of the reader where it can use one (<see cref="TypeModel.LocalReadBody"/>),
-    /// else on the caller's.
+    /// else on the caller's. Where a whole payload's body (<see cref="EmitTopReadBody"/>) has the same statements, the
+    /// call of that.
     /// </summary>
     private void EmitLocalReadBodyContents(bool fresh, bool present = false)
     {
-        if (_mode.Shallow || _m.InlineBody || !_m.LocalReadBody)
+        bool local = !_mode.Shallow && !_m.InlineBody && _m.LocalReadBody;
+        string reader = local ? LocalReaderName : "reader";
+        if (local)
         {
-            EmitReadBodyContents(fresh, present);
-            return;
+            _w.Line($"{Core}Reader {LocalReaderName} = default;");
+            _w.Line($"reader.{(Tolerant ? "CopyTo" : "CopyCursorTo")}(ref {LocalReaderName});");
         }
 
-        _w.Line($"{Core}Reader {LocalReaderName} = default;");
-        _w.Line($"reader.{(Tolerant ? "CopyTo" : "CopyCursorTo")}(ref {LocalReaderName});");
-        EmitReadBodyContents(fresh, present, LocalReaderName);
-        _w.Line($"{LocalReaderName}.{(Tolerant ? "CopyTo" : "CopyPositionTo")}(ref reader);");
+        if (ReadTop && fresh == SplitFresh &&
+            (local || !TakesReadCursor(_m.Construction.Recreate ? AllMembers : OwnMembers)))
+            _w.Line($"{TopReadBody(_m)}(ref {reader}, ref value);");
+        else
+            EmitReadBodyContents(fresh, present, reader);
+        if (local)
+            _w.Line($"{LocalReaderName}.{(Tolerant ? "CopyTo" : "CopyPositionTo")}(ref reader);");
     }
 
     /// <summary>The local reader of a body that has one (<see cref="EmitLocalReadBodyContents"/>).</summary>
@@ -207,10 +201,10 @@ internal sealed partial class BodyEmitter
         if (fresh)
         {
             // The slot held null and the pool, if any, had nothing: a new instance, whose members are null.
-            // The test always passes (the forwarder calls this for a null slot only), but it is kept: a method
-            // without a branch gets no profile from tiered PGO, and without one the JIT stops inlining the
-            // collection constructors of the member reads. An instance passed in anyway is still read correctly
-            // (its members are replaced, not reused).
+            // The test always passes (the callers send a null slot only), but it is kept: a method without a branch
+            // gets no profile from tiered PGO, and without one the JIT stops inlining the collection constructors
+            // of the member reads. An instance passed in anyway is still read correctly (its members are replaced,
+            // not reused).
             ReadIntoLocal(_m.Need(_m.Construction.Creator, nameof(ConstructionModel.Creator)) + "()");
             using (InMode(_mode with { Fresh = true, Target = "__v" }))
                 EmitInPlaceMembers(r);
@@ -220,14 +214,6 @@ internal sealed partial class BodyEmitter
         else
             EmitInPlaceRead(r, present);
     }
-
-    internal static void BeginLocalWrite(CodeWriter w)
-    {
-        w.Line(Core + "Writer __w = default;");
-        w.Line("writer.CopyCursorTo(ref __w);");
-    }
-
-    internal static void EndLocalWrite(CodeWriter w) => w.Line("__w.CopyCursorTo(ref writer);");
 
     /// <summary>
     /// The local <c>__v</c>, which the reads that follow go to (<see cref="BodyMode.Target"/>): the instance in
@@ -294,12 +280,14 @@ internal sealed partial class BodyEmitter
         _w.Close();
     }
 
+    /// <summary>The method that holds the body a whole payload's read inlines (<see cref="EmitTopReadBody"/>).</summary>
+    public static string TopReadBody(TypeModel m) => m.SplitFresh ? "__ReadBodyFreshInline" : "__ReadBodyInline";
+
     public void EmitTopReadBody()
     {
         // The span entry point owns the reader. Use the member reads that let the JIT promote its fields.
-        string body = SplitFresh ? "__ReadBodyFreshInline" : "__ReadBodyInline";
         _w.Line(_names.Inline);
-        _w.Open($"private static void {body}({Signature.ReadParameters(T)})");
+        _w.Open($"private static void {TopReadBody(_m)}({Signature.ReadParameters(T)})");
         using (InMode(_mode with { TopRead = true }))
             EmitReadBodyContents(fresh: SplitFresh);
         _w.Close();
@@ -372,6 +360,10 @@ internal sealed partial class BodyEmitter
     private string EndLabel => _mode.Fresh ? "__endFresh" : "__end";
 
     private bool UsesReadCursor => !_mode.TopRead && !_m.Keyed && _m.Kind != FormatterKind.Struct;
+
+    /// <summary>Whether the reads of <paramref name="members"/> from the caller's reader take a cursor of their own.</summary>
+    private bool TakesReadCursor(MemberRange members) =>
+        UsesReadCursor && members.Count != 0 && (Tolerant || HasCursorBatch(members));
 
     /// <summary>Opens the region of the members (<c>__reader</c>, read from <paramref name="r"/>).</summary>
     private string BeginRegionRead(string r)
@@ -447,8 +439,7 @@ internal sealed partial class BodyEmitter
         bool initialized = false;
         foreach (var member in _m.Members)
         {
-            if (member.Access != MemberAccess.Direct || member.Unassignable ||
-                IsConstructorArgument(c.Arguments, args, member.Name))
+            if (!InInitializer(member) || member.Unassignable || IsConstructorArgument(c.Arguments, args, member.Name))
                 continue;
             if (!initialized)
             {
@@ -464,14 +455,17 @@ internal sealed partial class BodyEmitter
             _w.Line(call + ";");
 
         foreach (var member in _m.Members)
-            if (member.Access != MemberAccess.Direct && !member.Unassignable &&
-                !IsConstructorArgument(c.Arguments, args, member.Name))
+            if (!InInitializer(member) && !member.Unassignable && !IsConstructorArgument(c.Arguments, args, member.Name))
                 _w.Line(Set(_m, member, target, Local(member)));
 
         if (isClass)
             _w.Line($"{Core}NinoRecycler.Replace(ref value, __new);");
         EmitCallbacks(CallbackKind.Deserialized, "value");
     }
+
+    // An object initializer sets members by their own names, and cannot assign a fixed-size buffer.
+    private static bool InInitializer(MemberModel member) =>
+        member.Access == MemberAccess.Direct && member.BufferOf == null;
 
     private static bool IsConstructorArgument(EquatableArray<string> arguments, HashSet<string>? lookup, string name)
     {
@@ -491,9 +485,15 @@ internal sealed partial class BodyEmitter
         if (inPlace && _m.RawBodyFields)
         {
             var block = new RawBlock(AllMembers);
+            string source = ReadRawBlock(r, block, _readDispatchPrefix);
             _w.Open($"if ({_m.Self}.__Check.Read)");
-            _w.Line($"{FlatEmitter.RawBlockType(_m, _m.Self + ".")}.Read(ref {ReadRawBlock(r, block, _readDispatchPrefix)}, " +
-                    $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(ref {_mode.Target}));");
+            if (FlatEmitter.RawParts(_m).Length > 1)
+            {
+                _w.Line($"ref byte __raw = ref {source};");
+                source = "__raw";
+            }
+
+            EmitRawParts(block.Offsets, source, _mode.Target);
             _w.Close();
             _w.Open("else");
             EmitMemberReadsCore(r, inPlace, eof);
@@ -502,6 +502,23 @@ internal sealed partial class BodyEmitter
         }
 
         EmitMemberReadsCore(r, inPlace, eof);
+    }
+
+    /// <summary>
+    /// A body of raw fields read from <paramref name="p"/> (each member at its offset) where the startup check holds: each
+    /// block by one copy, the fields beside the blocks one by one.
+    /// </summary>
+    private void EmitRawParts(string[] offsets, string p, string target)
+    {
+        foreach (var part in FlatEmitter.RawParts(_m))
+        {
+            string offset = offsets[part.Member];
+            string source = offset == "0" ? p : $"{CoreCompilerServices}NinoUnsafe.Add(ref {p}, {offset})";
+            _w.Line(part.Kind == FlatItemKind.Block
+                ? $"{FlatEmitter.BlockType(_m, part, _m.Self + ".")}.Read(ref {source}, " +
+                  $"ref {CoreCompilerServices}NinoMemberAccess.Bytes(in {target}));"
+                : Set(_m, _m.Members[part.Member], target, ReadRaw(_m.Members[part.Member], p, offset)));
+        }
     }
 
     private void EmitMemberReadsCore(string r, bool inPlace, string eof)
@@ -520,8 +537,7 @@ internal sealed partial class BodyEmitter
         }
 
         // A local reader already is a cursor in registers.
-        bool cursor = UsesReadCursor && r != LocalReaderName && members.Count != 0 &&
-                      (Tolerant || HasCursorBatch(members));
+        bool cursor = r != LocalReaderName && TakesReadCursor(members);
         if (cursor)
             TakeReadCursor(r, declare: true);
         bool dispatchPrefix = _readDispatchPrefix && !delegates;
@@ -626,6 +642,7 @@ internal sealed partial class BodyEmitter
     private static string ReadRaw(MemberModel member, string p, string offset) => member.Raw!.Read switch
     {
         RawRead.Bool => $"{CoreCompilerServices}NinoUnsafe.ReadBool(ref {p}, {offset})",
+        RawRead.Bools => $"{CoreCompilerServices}NinoUnsafe.ReadBools<{member.TypeName}>(ref {p}, {offset})",
         RawRead.Checked => $"{CoreCompilerServices}NinoUnsafe.ReadChecked<{member.TypeName}>(ref {p}, {offset})",
         _ => $"{CoreCompilerServices}NinoUnsafe.Read<{member.TypeName}>(ref {p}, {offset})",
     };
@@ -674,6 +691,7 @@ internal sealed partial class BodyEmitter
             _w.Line(Store(_m, member, inPlace, member.Raw.Read switch
             {
                 RawRead.Bool => $"{r}.ReadBool()",
+                RawRead.Bools => ReadRaw(member, $"{r}.ReadBlock({raw.Expression})", "0"),
                 RawRead.Checked => $"{r}.ReadChecked<{member.TypeName}>()",
                 _ => $"{r}.UnsafeRead<{member.TypeName}>()",
             }, _mode.Target));

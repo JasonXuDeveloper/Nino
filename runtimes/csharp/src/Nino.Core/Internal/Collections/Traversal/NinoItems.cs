@@ -10,11 +10,11 @@ namespace Nino.Core.Internal
     /// on a run, composed from its items at their offsets in it (-1: not known on this runtime, and the composite goes
     /// value by value), never by a rule of the composite's own (#355):
     /// <list type="bullet">
-    /// <item>the cursor form: every item a string or an item the run kernels move beside one
+    /// <item>the cursor form: every item a string or an item the item loops move beside one
     /// (<see cref="NinoCursor.Item{T,TFormatter}"/>), a string among them: the composite is the one chain of items every composite
     /// is (<see cref="NinoItemAt{TMember,TItem,TNext}"/>, a generated flat type's too), each item at its offset
     /// (<see cref="NinoOffset"/>, data: an accessor generic over the composite would be code shared over a class item),
-    /// moved by the run kernels (<see cref="NinoStringRuns"/>), one call per run. Each item's bottom item is picked once
+    /// moved by the item loops (<see cref="NinoItemRuns"/>), one call per run. Each item's bottom item is picked once
     /// per run by JIT-time constants (a string by its formatter's type, a slot's value, a value read as one), outside the
     /// loop: a pair in static methods (<see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>), which code shared over a
     /// class inlines whole, a composite of three items or more through a plan of its items
@@ -32,7 +32,7 @@ namespace Nino.Core.Internal
     internal static partial class NinoItems
     {
         /// <summary>
-        /// Whether pairs of the items are moved by the run kernels: one item a string, the other a string or a
+        /// Whether pairs of the items are moved by the item loops: one item a string, the other a string or a
         /// <see cref="NinoCursor.Item{T,TFormatter}"/> (pairs of raw values and blocks are blocks). A JIT-time
         /// constant, each item asked once on the path a constant takes: every inlinee counts against the budget of the
         /// generated body a dictionary's write is inlined into. Of the classes only strings are items: said by the
@@ -104,62 +104,33 @@ namespace Nino.Core.Internal
             else
             {
                 NinoRun items = run.Items(a);
-                NinoStringRuns.Write(items, pair, ref writer);
+                NinoItemRuns.Write(items, pair, ref writer);
             }
         }
 
-        /// <summary>
-        /// As <see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>, into the <paramref name="available"/> bytes at
-        /// <paramref name="destination"/> alone (<see cref="NinoStringRuns.WriteFree{TItem}"/>): the bytes left (low
-        /// half) and the pairs left (high half, 0 when every one fit). For a top layer out of line that takes the free
-        /// space and gives back the bytes written in registers, never a writer through memory (a dictionary's entries).
-        /// </summary>
+        /// <summary>As <see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>, the entries of a dictionary (some may be
+        /// free), into <paramref name="free"/>; returns what is left of it.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ulong WriteFree<TA, TB, TFormatterA, TFormatterB>(scoped in NinoRun run, int a, int b,
-            ref byte destination, int available)
+        public static Span<byte> WriteEntries<TA, TB, TFormatterA, TFormatterB>(scoped in NinoRun run, int a, int b,
+            Span<byte> free, NinoArrayBufferWriter owner, bool inline)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
-            if (typeof(TFormatterA) == typeof(StringFormatter) && typeof(TFormatterB) == typeof(StringFormatter))
-                return NinoStringRuns.WriteFree(run, default(NinoItemAt<StringMapKey, StringFormatter,
-                    NinoItemAt<StringMapValue, StringFormatter>>), ref destination, available,
-                    Unsafe.SizeOf<CollectionFields.MapEntry<string, string>>());
-
-            return NinoCursor.FormatterItem<TFormatterA>()
-                ? FreeSecond<TFormatterA, TB, TFormatterB>(run, a, b, ref destination, available)
-                : FreeSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(
-                    run, a, b, ref destination, available);
+            if (NinoCursor.FormatterItem<TFormatterA>())
+                return EntriesSecond<TFormatterA, TB, TFormatterB>(run, a, b, free, owner, inline);
+            return EntriesSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB>(run, a, b, free, owner, inline);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ulong FreeSecond<TItemA, TB, TFormatterB>(scoped in NinoRun run, int a, int b,
-            ref byte destination, int available)
+        private static Span<byte> EntriesSecond<TItemA, TB, TFormatterB>(scoped in NinoRun run, int a, int b,
+            Span<byte> free, NinoArrayBufferWriter owner, bool inline)
             where TItemA : struct, INinoItem
             where TFormatterB : struct, INinoFormatter<TB>
         {
             NinoRun items = run.Items(a);
-            return NinoCursor.FormatterItem<TFormatterB>()
-                ? NinoStringRuns.WriteFree(items, From<TItemA, TFormatterB>(b - a), ref destination, available)
-                : NinoStringRuns.WriteFree(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a),
-                    ref destination, available);
-        }
-
-        private readonly struct StringMapKey : INinoMember
-        {
-            public int Size => IntPtr.Size;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ref byte Ref(ref byte item) =>
-                ref Unsafe.As<string, byte>(ref Unsafe.As<byte, CollectionFields.MapEntry<string, string>>(ref item).Key);
-        }
-
-        private readonly struct StringMapValue : INinoMember
-        {
-            public int Size => IntPtr.Size;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ref byte Ref(ref byte item) =>
-                ref Unsafe.As<string, byte>(ref Unsafe.As<byte, CollectionFields.MapEntry<string, string>>(ref item).Value);
+            if (NinoCursor.FormatterItem<TFormatterB>())
+                return NinoItemRuns.Write(items, From<TItemA, TFormatterB>(b - a), free, owner, inline);
+            return NinoItemRuns.Write(items, From<TItemA, NinoScalarCursor<TB, TFormatterB>>(b - a), free, owner, inline);
         }
 
         /// <summary>
@@ -180,7 +151,7 @@ namespace Nino.Core.Internal
 
             // A fresh dictionary has already passed Pair: a scalar key implies a formatter value.
             // A mixed in-place run can instead have two scalars.
-            if (typeof(TStore) == typeof(NinoStringRuns.FreshEntries))
+            if (typeof(TStore) == typeof(NinoItemRuns.FreshEntries))
                 return ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, TStore>(
                     run, a, b, ref data, end, store);
             return ReadSecond<NinoScalarCursor<TA, TFormatterA>, TB, TFormatterB, TStore>(
@@ -211,19 +182,17 @@ namespace Nino.Core.Internal
             if (keyed)
                 return default(NinoKeyedPlanEnd).Read(run.Items(a, run.Key - (a << 8)), pairItems, ref data, end);
             var items = run.Items(a);
-            return NinoStringRuns.ReadInPlace(items, ref pairItems, ref data, end, store);
+            return NinoItemRuns.ReadInPlace(items, ref pairItems, ref data, end, store);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadGuardedPairs<TValue, TItem>(Dictionary<string, TValue> dictionary,
             int count, ref byte data, int end) where TItem : struct, INinoItem
         {
-            // The cursor loop uses its own typed scratch pair. This run only supplies the count.
-            var run = new NinoRun(ref data, count, 0, NinoRun.NoKey, NinoRun.AllInUse);
-            var pair = default(NinoItemAt<NinoStringRuns.StringPair<TValue>.KeyMember, StringFormatter,
-                NinoItemAt<NinoStringRuns.StringPair<TValue>.ValueMember, TItem>>);
-            return NinoStringRuns.Read(run, pair, ref data, end, new NinoStringRuns.GuardedPairAdds<TValue>(dictionary),
-                default(NinoStringRuns.StringPair<TValue>));
+            var pair = default(NinoItemAt<NinoStringTables.StringPair<TValue>.KeyMember, StringFormatter,
+                NinoItemAt<NinoStringTables.StringPair<TValue>.ValueMember, TItem>>);
+            return NinoItemRuns.ReadEach(pair, count, ref data, end,
+                new NinoStringTables.GuardedPairAdds<TValue>(dictionary), default(NinoStringTables.StringPair<TValue>));
         }
 
         /// <summary>The chain of a pair over a run rebased to its first item: <typeparamref name="TItemA"/> at the
@@ -240,12 +209,12 @@ namespace Nino.Core.Internal
             int end)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>
-            Read<TA, TB, TFormatterA, TFormatterB, NinoStringRuns.InPlace>(run, a, b, ref data, end, default);
+            Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(run, a, b, ref data, end, default);
 
         /// <summary>
         /// Writes the composites of <paramref name="run"/> (not empty; the count is the caller's), each the chain its
         /// <paramref name="plan"/> picks (<see cref="NinoItemPlan{T,TFormatter,TNext}"/>, its last item first):
-        /// <see cref="INinoFormatter.WriteCursorRun"/> of a value tuple of three items or more.
+        /// <see cref="INinoFormatter.WriteRun"/> of a value tuple of three items or more.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<T, TFormatter, TNext>(scoped in NinoRun run, NinoItemPlan<T, TFormatter, TNext> plan,

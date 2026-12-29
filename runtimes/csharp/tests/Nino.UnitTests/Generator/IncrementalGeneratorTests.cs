@@ -132,7 +132,7 @@ public class IncrementalGeneratorTests
         driver = driver.RunGenerators(compilation);
         holder = Output(driver, "Holder");
         Assert.IsFalse(holder.Contains("WriteValueIn("));
-        StringAssert.Contains(holder, "Inc_InnerFormatter.__Flat.Nested");
+        StringAssert.Contains(holder, "Inc_InnerFormatter.__Flat.Body.UnsafeWrite(");
         StringAssert.Contains(holder, "default(Inc_InnerFormatter).Deserialize(ref reader, ref value.I);");
     }
 
@@ -624,6 +624,8 @@ public class Outer<T>
 [NinoType] public class DispatchAlias<__CS> { public __CS Value; }
 [NinoType] public sealed class DispatchAliasLeaf : DispatchAlias<int> { public short Tail; }
 [NinoType(includeNonPublicMembers: true)] public partial class Hidden { private int _secret; public int Get() => _secret; }
+[NinoType] public unsafe struct Buffers { public fixed int Values[3]; public fixed bool Flags[2]; public string Name; }
+[NinoType(includeNonPublicMembers: true)] public unsafe partial struct HiddenBuffers { private fixed int _values[3]; private fixed bool _flags[2]; public string Name; }
 public class Tree : System.Collections.Generic.List<Tree> { }
 [NinoType] public class Forest { public Tree Root; }
 public static class Calls
@@ -763,7 +765,7 @@ public class MadeList : System.Collections.Generic.List<Made> { }
         StringAssert.Contains(raw, "NinoBlockAt<__B_A, __C_A>).WriteAt(");
         StringAssert.Contains(raw, ".__Check.Read)");
         StringAssert.Contains(raw, ">.Read(ref reader.ReadBlock(");
-        StringAssert.Contains(raw, "NinoFlat<__Layout, __CS.NinoBlockAt<__B_A, __C_A>>");
+        StringAssert.Contains(raw, "NinoFlat<Inc_RawFormatter, __CS.NinoBlockAt<__B_A, __C_A>>");
         Assert.AreEqual(1, raw.Split(new[] { "NinoBlockCheck.Probe<" }, StringSplitOptions.None).Length - 1);
         Assert.AreEqual(1, raw.Split(new[] { "class __Check" }, StringSplitOptions.None).Length - 1);
         Assert.IsFalse(raw.Contains("__FieldBlock"));
@@ -1210,7 +1212,7 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
     [TestMethod]
     public void ClosedDispatchFollowsAGenericSubtypeEditedInAnotherFile()
     {
-        // The base's runs write a closed type's body through the chain of its definition (__WriteDispatchBody), which
+        // The base's runs write a closed type's body through the chain of its definition (NinoFlat.WriteCase), which
         // the definition's file alone can take away: the file that names the closed type does not change.
         const string chained = "public T Value;", unchained = "public T Value; public System.Collections.Generic.Dictionary<int, int> Map;";
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new[] { new Generator.Generation.NinoGenerator().AsSourceGenerator() },
@@ -1218,7 +1220,7 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
         var compilation = Project(chained);
         driver = driver.RunGenerators(compilation);
         string source = DispatchSource(driver);
-        StringAssert.Contains(source, "Inc_Leaf_1Formatter<int, __C.UnmanagedFormatter<int>>.__WriteDispatchBody(");
+        StringAssert.Contains(source, "Inc_Leaf_1Formatter<int, __C.UnmanagedFormatter<int>>.__Flat.WriteCase(");
 
         compilation = Edit(compilation, "Uses.cs", "public int Count;", "public long Count;");
         driver = driver.RunGenerators(compilation);
@@ -1228,7 +1230,7 @@ public static class Other { public static int GetFixedSize<T>() => 0; }
 
         compilation = Edit(compilation, "Leaf.cs", chained, unchained);
         driver = driver.RunGenerators(compilation);
-        Assert.IsFalse(DispatchSource(driver).Contains("__WriteDispatchBody("));
+        Assert.IsFalse(DispatchSource(driver).Contains(".WriteCase("));
         Assert.AreEqual(DispatchSource(CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator())
             .RunGenerators(Project(unchained))), DispatchSource(driver));
 

@@ -78,6 +78,7 @@ internal sealed class TypeFacts
         _symbols = SymbolsOf(options).ToArray();
         Net8 = _symbols.Contains("NET8_0_OR_GREATER");
         Net9 = Net8 && _symbols.Contains("NET9_0_OR_GREATER");
+        Net10 = Net9 && _symbols.Contains("NET10_0_OR_GREATER");
         Symbols = new NinoSymbols(compilation);
         Visibility = new Visibility(compilation.Assembly);
         Members = new MemberCache(Symbols);
@@ -250,6 +251,9 @@ internal sealed class TypeFacts
 
     /// <summary><c>[UnsafeAccessor]</c> reaches members of generic types (declared in a generic type).</summary>
     public bool Net9 { get; }
+
+    /// <summary>The JIT takes more of a chain into one method (<see cref="FlatRules.Calls"/>).</summary>
+    public bool Net10 { get; }
 
     /// <summary>Runtime type id (hash of the runtime name): many members share a type such as <c>List&lt;int&gt;</c>.</summary>
     public int TypeId(ITypeSymbol type) =>
@@ -600,55 +604,43 @@ internal sealed class TypeFacts
     }
 
     /// <summary>
-    /// The twin of the generated formatter of <paramref name="type"/> for where its <see cref="DepthBound"/> is known
-    /// to stay below <see cref="NinoWire.InlineDepth"/>: the same bytes, counting and checking no depth, its members
-    /// through the twins of theirs. Sealed classes and structs that open a class body (a sealed class opens its own), not
-    /// tracked (their own formatter is used there, which is correct anywhere); null for any other type.
-    /// <see cref="TypeNames.Top"/> for a sealed class that has a <c>__Top</c> twin (<see cref="TypeRules.HasTop"/>,
-    /// whose body nests nothing): that twin already counts and checks no depth, and is correct wherever no body inside
-    /// it is deferred, which none is. Otherwise <see cref="TypeNames.Shallow"/>.
+    /// Whether the generated formatter of <paramref name="type"/> has a <c>__Shallow</c> twin, for where its
+    /// <see cref="DepthBound"/> is known to stay below <see cref="NinoWire.InlineDepth"/>: the same bytes, counting and
+    /// checking no depth, its members through the twins of theirs. Sealed classes and structs whose body opens a class
+    /// body, not tracked (their own formatter is used there, which is correct anywhere). A sealed class whose body opens
+    /// none (<see cref="TypeRules.HasTop"/>) counts no depth: its formatter compares it once.
     /// </summary>
-    public string? ShallowTwin(INamedTypeSymbol type)
+    public bool HasShallow(INamedTypeSymbol type)
     {
         int bound = TypeBound(type);
         if (bound == Unbounded || bound < 0)
-            return null;
+            return false;
         // A bound is known only for a non-generic sealed class or struct generated here.
         var shape = Shape(type)!;
-        if (shape.Kind != FormatterKind.SealedClass)
-            return TypeNames.Shallow;
-        if (shape.TrackReferences)
-            return null;
-        return TypeRules.HasTop(shape) ? TypeNames.Top : TypeNames.Shallow;
+        return shape.Kind != FormatterKind.SealedClass || !shape.TrackReferences && !TypeRules.HasTop(shape);
     }
-
-    /// <summary>Whether the formatter of <paramref name="type"/> has a <c>__Shallow</c> twin (<see cref="ShallowTwin"/>).</summary>
-    public bool HasShallow(INamedTypeSymbol type) => ShallowTwin(type) == TypeNames.Shallow;
 
     /// <summary>
     /// <paramref name="formatter"/> (resolved as <paramref name="resolved"/>) with the generated formatters it is
-    /// composed of replaced by their twins (<see cref="ShallowTwin"/>).
+    /// composed of replaced by their shallow twins (<see cref="HasShallow"/>).
     /// </summary>
     public FormatterRef ShallowFormatter(FormatterRef formatter, ResolvedFormatter resolved, bool utf8)
     {
         if (!resolved.OpensBodies)
             return formatter;
-        var tops = new HashSet<string>();
         var shallow = new HashSet<string>();
-        CollectShallow(resolved, utf8, tops, shallow, 0);
-        return formatter.WithTwins(tops, shallow);
+        CollectShallow(resolved, utf8, shallow, 0);
+        return formatter.WithTwins(shallow);
     }
 
-    private void CollectShallow(ResolvedFormatter resolved, bool utf8, HashSet<string> tops, HashSet<string> shallow,
-        int level)
+    private void CollectShallow(ResolvedFormatter resolved, bool utf8, HashSet<string> shallow, int level)
     {
         if (!resolved.OpensBodies || level > 32)
             return;
         if (resolved.Body is { } body)
         {
-            var twin = ShallowTwin(body);
-            if (twin != null)
-                (twin == TypeNames.Top ? tops : shallow).Add(resolved.Code.Name);
+            if (HasShallow(body))
+                shallow.Add(resolved.Code.Name);
             return;
         }
 
@@ -657,7 +649,7 @@ internal sealed class TypeFacts
         foreach (var element in resolved.Elements)
         {
             if (Resolver.Resolve(element, utf8) is { } inner)
-                CollectShallow(inner, utf8, tops, shallow, level + 1);
+                CollectShallow(inner, utf8, shallow, level + 1);
         }
     }
 }

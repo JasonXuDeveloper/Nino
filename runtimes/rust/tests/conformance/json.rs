@@ -204,6 +204,12 @@ impl<T: J> J for Vec<T> {
     }
 }
 
+impl<T: J, const N: usize> J for [T; N] {
+    fn j(&self) -> Value {
+        Value::Array(self.iter().map(J::j).collect())
+    }
+}
+
 impl<T: J> J for IndexSet<T> {
     fn j(&self) -> Value {
         Value::Array(self.iter().map(J::j).collect())

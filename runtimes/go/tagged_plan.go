@@ -151,7 +151,7 @@ func nullablesIn(t reflect.Type, depth int) (value, pointer bool) {
 		return av || bv, ap || bp
 	}
 	switch t.Kind() {
-	case reflect.Slice:
+	case reflect.Slice, reflect.Array:
 		return nullablesIn(t.Elem(), depth-1)
 	case reflect.Map:
 		return both(t.Key(), t.Elem())
@@ -225,14 +225,14 @@ func (b *builder) buildPlan(p *plan) error {
 	p.fields = make([]field, len(infos))
 	for i, fi := range infos {
 		f := &p.fields[order[i]]
-		f.name, f.index, f.member = fi.path, fi.idx, -1
+		f.name, f.index, f.at, f.member = fi.path, fi.idx, order[i], -1
 		f.key, f.formers = pks[i].key, pks[i].formers
 		if p.format == formatKeyed {
 			f.member = pks[i].member
 		} else if d.hasMembers && d.rawEnc == nil {
-			f.member = order[i]
+			f.member = f.at
 		}
-		if err := b.fieldCodec(p, d, fi, f, order[i]); err != nil {
+		if err := b.fieldCodec(p, d, fi, f); err != nil {
 			return err
 		}
 	}
@@ -372,7 +372,7 @@ func checkMemberCount(p *plan, d *layoutDecl, n int) error {
 			return typeErr(t, "%d fields for the %d members of the layout", n, len(d.members))
 		}
 	}
-	if d.rawEnc != nil && d.rawEnc.fields != nil && n != len(d.rawEnc.fields) {
+	if d.rawEnc != nil && n != len(d.rawEnc.fields) {
 		return typeErr(t, "%d fields for the %d fields of the raw layout", n, len(d.rawEnc.fields))
 	}
 	return nil
@@ -381,16 +381,16 @@ func checkMemberCount(p *plan, d *layoutDecl, n int) error {
 // ninoNullableName is how a layout names .NET's NinoNullable<T> in a member's or a raw field's type.
 const ninoNullableName = "Nino.Core.NinoNullable<"
 
-// fieldCodec builds the codec of field f (its member already set; at is its place among the plan's fields), in the
-// variant its tag and its layout member ask for, and checks it against the member's encoding.
-func (b *builder) fieldCodec(p *plan, d *layoutDecl, fi rawFieldInfo, f *field, at int) error {
+// fieldCodec builds the codec of field f (its place and its member already set), in the variant its tag and its
+// layout member ask for, and checks it against the member's encoding.
+func (b *builder) fieldCodec(p *plan, d *layoutDecl, fi rawFieldInfo, f *field) error {
 	t := p.typ
 	var enc *encoding
 	declared := ""
 	if f.member >= 0 {
 		enc, declared = d.members[f.member].enc, d.members[f.member].typ
-	} else if d.rawEnc != nil && at < len(d.rawEnc.fields) {
-		declared = d.rawEnc.fields[at].typ
+	} else if d.rawEnc != nil {
+		declared = d.rawEnc.fields[f.at].typ
 	}
 	if declared != "" {
 		// A run of a narrow T has the bytes of a T? run, so the sizes alone would let the wrong one through.
@@ -618,22 +618,23 @@ func checkEncoding(c *codec, e *encoding) error {
 		switch {
 		case c.quirk:
 			return nil // .NET publishes these wrong (spec §10, item 1)
-		case c.kind == kRawStruct:
-			if e.size < 0 {
-				if c.size == 1 && len(c.plan.fields) == 0 {
-					return nil
-				}
-				return mismatch()
+		case e.size < 0:
+			if c.kind == kRawStruct && len(c.plan.fields) == 0 {
+				return nil // an empty struct
 			}
-			if e.size != c.size {
-				return fmt.Errorf("%d bytes, the Go type takes %d", e.size, c.size)
-			}
-			return nil
+		case c.kind == kArray: // one value in the layout
 		case c.rawCapable() || c.kind == kSlot:
 			if e.size != c.size {
 				return fmt.Errorf("%d bytes, the Go type takes %d", e.size, c.size)
 			}
-			return nil
+			return checkRawFields(c, e)
+		}
+	case "repeat":
+		if c.kind == kArray {
+			if n := c.typ.Len(); n != e.size {
+				return fmt.Errorf("%d values, the Go type has %d", e.size, n)
+			}
+			return checkEncoding(c.elem, e.args[0])
 		}
 	case "string":
 		if (c.kind == kString || c.kind == kStringPtr) && !c.utf8 {
@@ -670,7 +671,7 @@ func checkEncoding(c *codec, e *encoding) error {
 			if e.args[0].kind == "raw" && e.args[0].size == 1 {
 				return nil
 			}
-		case kSlice, kPrimSlice, kSet:
+		case kSlice, kPrimSlice, kStride, kSet:
 			ec := c.elem
 			if c.kind == kSet {
 				ec = c.key
@@ -679,11 +680,6 @@ func checkEncoding(c *codec, e *encoding) error {
 				return fmt.Errorf("a slot of %d bytes an element: a sequence of T? of a raw T is a []nino.NullableSlot[T], a *T a single T?", e.args[0].size)
 			}
 			return checkEncoding(ec, e.args[0])
-		case kStride:
-			if e.args[0].kind == "raw" && e.args[0].size == c.size {
-				return nil
-			}
-			return fmt.Errorf("a stride of %d bytes, the Go type takes %d", e.args[0].size, c.size)
 		}
 	case "map":
 		if len(e.args) != 2 {
@@ -727,4 +723,39 @@ func checkEncoding(c *codec, e *encoding) error {
 		return fmt.Errorf("the encoding %s is not supported by struct tags", e.kind)
 	}
 	return mismatch()
+}
+
+// checkRawFields checks where the fields of a raw value lie when the layout e shows them (in the order they are
+// declared): values of one size can lay out differently, as a System.DateTimeOffset has its minutes before its
+// ticks. A leaf of the Go side has no fields to compare, whatever e shows inside it.
+func checkRawFields(c *codec, e *encoding) error {
+	switch {
+	case len(e.fields) == 0:
+	case c.kind == kSlot, c.kind == kNinoNullable:
+		if len(e.fields) != 2 {
+			return fmt.Errorf("%d fields, the Go type has a presence and a value", len(e.fields))
+		}
+		return checkRawField(c.elem, c.size-c.elem.size, &e.fields[1])
+	case c.kind == kRawStruct:
+		if len(e.fields) != len(c.plan.fields) {
+			return fmt.Errorf("%d fields, the Go type has %d", len(e.fields), len(c.plan.fields))
+		}
+		for i := range c.plan.fields {
+			f := &c.plan.fields[i]
+			if err := checkRawField(f.raw, f.off, &e.fields[f.at]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkRawField(c *codec, off int, lf *rawField) error {
+	if lf.off != off {
+		return fmt.Errorf("%s at %d, the Go type has it at %d", lf.name, lf.off, off)
+	}
+	if err := checkEncoding(c, lf.enc); err != nil {
+		return fmt.Errorf("%s: %w", lf.name, err)
+	}
+	return nil
 }

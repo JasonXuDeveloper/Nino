@@ -393,17 +393,15 @@ public class PrefetchTests
 
         string dispatch = sources.Single(s => s.HintName == "NinoGen.Dispatch.g.cs").SourceText.ToString();
         Assert.IsFalse(dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.RawBase,"));
-        bool canPrefetch = typeof(NinoPrefetched).GetMethods()
-            .Any(m => m.Name == "TryWriteRow" && m.GetParameters().Length == 4);
+        bool canPrefetch = typeof(NinoPrefetched).GetMethods().Any(m => m.Name == "TryWriteRow");
         Assert.AreEqual(canPrefetch, dispatch.Contains("NinoPrefetched.TryWrite<global::Pf.MixedBase,"));
         Assert.AreEqual(canPrefetch, dispatch.Contains("NinoPrefetched.TryWriteRow<global::Pf.MixedBase,"));
         string mixed = Run("MixedBase");
-        StringAssert.Contains(mixed, "[__MI(__IL.Inline)]\n    void __C.INinoFormatter.WriteRun");
-        Assert.AreEqual(canPrefetch, mixed.Contains("private static void __WriteEntries"));
+        StringAssert.Contains(mixed, "[__MI(__IL.Inline)]\n    #endif\n    void __C.INinoFormatter.WriteRun");
         Assert.IsFalse(dispatch.Contains("NinoPrefetched.TryWriteRow<global::Pf.RawBase,"));
-        string raw = Run("RawBase");
-        StringAssert.Contains(raw, "NinoDispatch.WriteRowInline<__Cases>(");
-        StringAssert.Contains(raw, "NinoDispatch.WriteEntries<__Cases>(run, ref target)");
+        // The run loop itself is Nino.Core's for both.
+        foreach (string run in new[] { mixed, Run("RawBase") })
+            StringAssert.Contains(run, "NinoDispatch.WriteRun(default(__WriteCases), run, ref target);");
 
         // A base's dispatch up to the end of its run loop.
         string Run(string type)

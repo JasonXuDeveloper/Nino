@@ -20,32 +20,31 @@ namespace Nino.Benchmark;
 /// <see cref="NinoNullable{T}"/> elements; MemoryPack with <c>SafeNullable&lt;T&gt;</c> elements the collection
 /// already holds, converting to them and back inside the timed region (<see cref="SafeNullables"/>,
 /// <see cref="NullableForms"/>: an element at a time), and given <c>T?</c> as it is (unsafe); MessagePack;
-/// protobuf-net through <see cref="NullableIntsIn{TCollection}"/> (each element wrapped, as NullableInts) and
-/// System.Text.Json where they have the collection:
+/// protobuf-net through <see cref="NullableIntsIn{TCollection}"/> (each element wrapped, as NullableInts, whose message
+/// Google.Protobuf reads for each) and System.Text.Json where they have the collection:
 ///  - protobuf-net has no multi-dimensional array and no <c>Memory</c> of anything but bytes;
-///  - System.Text.Json has no multi-dimensional array;
-///  - Google.Protobuf has one repeated field for every sequence, so each of these would be its NullableInts case again.
+///  - System.Text.Json has no multi-dimensional array.
 /// A library without the collection has no method rather than other data. The v3 build has the Queue, HashSet,
 /// LinkedList, Collection and ConcurrentQueue: v3's generator writes no overload for a multi-dimensional array, a
 /// Memory or an IList of a nullable value (CS8377: only its overload of unmanaged values is left, which takes none of
 /// them).
 /// </summary>
 [BenchCase("NullableQueueInts", MemoryPackValue = "{Case}AsSafeNullable", NinoNullableValue = "{Case}AsNinoNullable",
-    NullableForms = true, ProtobufValue = "{Case}Protobuf", Json = "QueueNullableInt32")]
+    NullableForms = true, ProtobufValue = "{Case}Protobuf", Proto = "NullableIntList", Json = "QueueNullableInt32")]
 [BenchCase("NullableHashSetInts", MemoryPackValue = "{Case}AsSafeNullable", NinoNullableValue = "{Case}AsNinoNullable",
-    NullableForms = true, ProtobufValue = "{Case}Protobuf", Json = "HashSetNullableInt32")]
+    NullableForms = true, ProtobufValue = "{Case}Protobuf", Proto = "NullableIntList", Json = "HashSetNullableInt32")]
 [BenchCase("NullableGridInts", MemoryPackValue = "{Case}AsSafeNullable", NinoNullableValue = "{Case}AsNinoNullable",
     NullableForms = true, Without = "Protobuf", Builds = "v4")]
 [BenchCase("NullableLinkedListInts", MemoryPackValue = "{Case}AsSafeNullable", NinoNullableValue = "{Case}AsNinoNullable",
-    NullableForms = true, ProtobufValue = "{Case}Protobuf", Json = "LinkedListNullableInt32")]
+    NullableForms = true, ProtobufValue = "{Case}Protobuf", Proto = "NullableIntList", Json = "LinkedListNullableInt32")]
 [BenchCase("NullableCollectionInts", MemoryPackValue = "{Case}AsSafeNullable", NinoNullableValue = "{Case}AsNinoNullable",
-    NullableForms = true, ProtobufValue = "{Case}Protobuf", Json = "CollectionNullableInt32")]
+    NullableForms = true, ProtobufValue = "{Case}Protobuf", Proto = "NullableIntList", Json = "CollectionNullableInt32")]
 [BenchCase("NullableConcurrentQueueInts", MemoryPackValue = "{Case}AsSafeNullable", NinoNullableValue = "{Case}AsNinoNullable",
-    NullableForms = true, ProtobufValue = "{Case}Protobuf", Json = "ConcurrentQueueNullableInt32")]
+    NullableForms = true, ProtobufValue = "{Case}Protobuf", Proto = "NullableIntList", Json = "ConcurrentQueueNullableInt32")]
 [BenchCase("NullableMemoryInts", MemoryPackValue = "{Case}AsSafeNullable", NinoNullableValue = "{Case}AsNinoNullable",
     NullableForms = true, Without = "Protobuf", Json = "MemoryNullableInt32", Builds = "v4")]
 [BenchCase("NullableIListInts", MemoryPackValue = "{Case}AsSafeNullable", NinoNullableValue = "{Case}AsNinoNullable",
-    NullableForms = true, ProtobufValue = "{Case}Protobuf", Json = "IListNullableInt32", Builds = "v4")]
+    NullableForms = true, ProtobufValue = "{Case}Protobuf", Proto = "NullableIntList", Json = "IListNullableInt32", Builds = "v4")]
 public partial class CollectionsTest
 {
     private static readonly Queue<int?> NullableQueueInts = NullableIntCollections.Queue();

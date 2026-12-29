@@ -56,6 +56,8 @@ func rtype(s)
     ret "nino::NullableSlot<" + rtype(s.inner) + ">"
   when "ninonullable"
     ret "nino::NinoNullable<" + rtype(s.inner) + ">"
+  when "rawarray"
+    ret "[" + rtype(s.element) + "; " + s.count + "]"
   when "tuple"
     $parts = []
     for $i in s.items
@@ -117,7 +119,7 @@ end
 # Reading a member into its current value in `self` (NinoRead::read_into): through read_member_into when a class body
 # inside may be deferred.
 func read(m)
-  if m.shape.may_defer
+  if m.may_defer
     ret "r.read_member_into(&mut self." + m.name + ", nino::field!(Self, " + m.name + "))?"
   end
   ret "r.read_into(&mut self." + m.name + ")?"
@@ -179,20 +181,6 @@ func prefetch(t)
   ret $o + "    }\n\n"
 end
 
-# MAY_DEFER of a struct: a member holding a type parameter asks its argument.
-func may_defer(t)
-  $parts = []
-  for $m in t.members
-    if $m.shape.may_defer
-      if !$m.open
-        ret "true"
-      end
-      $parts = array.add $parts ("<" + rtype($m.shape) + " as NinoRead>::MAY_DEFER")
-    end
-  end
-  ret array.join (array.uniq $parts) " || "
-end
-
 func derive(extra)
   $o = "#[derive(" + extra + ")]\n"
   if serde
@@ -214,11 +202,31 @@ func derive_enum(extra)
 end
 
 func field(f, type)
-  $o = ""
+  $serde = []
   if f.serde_rename
-    $o = "    #[cfg_attr(feature = \"serde\", serde(rename = " + rust_string(f.serde_rename) + "))]\n"
+    $serde = array.add $serde ("rename = " + rust_string(f.serde_rename))
+  end
+  if serde && f.shape.is_long_array
+    $serde = array.add $serde "with = \"nino::serde_array\""
+  end
+  $o = ""
+  if $serde.size != 0
+    $o = "    #[cfg_attr(feature = \"serde\", serde(" + (array.join $serde ", ") + "))]\n"
   end
   ret $o + "    pub " + f.name + ": " + type + ","
+end
+
+# The Default impl of a type no derive gives one (`writes_default`), with the bounds `generics`.
+func default_impl(name, generics, fields, phantom)
+  $o = "\nimpl" + generics + " Default for " + name + " {\n    fn default() -> Self {\n        Self {\n"
+  for $f in fields
+    $o = $o + "            " + $f.name + ": "
+    $o = $o + ($f.shape.is_long_array ? "core::array::from_fn(|_| Default::default())" : "Default::default()") + ",\n"
+  end
+  if phantom
+    $o = $o + "            _params: core::marker::PhantomData,\n"
+  end
+  ret $o + "        }\n    }\n}"
 end
 
 # The type's NINO_TYPE_ID (none for a generic type), NINO_TYPE_NAME and NINO_LAYOUT, documented once by nino::type_consts!,
@@ -253,7 +261,7 @@ func union_rs(t)
     $o = $o + "    /// `" + $k.model.runtime_name + "`.\n    " + $k.name + "(" + rtype($k.shape) + "),\n"
   end
   $o = $o + "}\nimpl " + $n + " {\n"
-  if t.model.union_nests
+  if t.may_defer
     $o = $o + "    /// The value of the case it holds, where a body deferred inside it is put in place.\n"
     $o = $o + "    fn case_value(&mut self) -> Option<&mut dyn core::any::Any> {\n        match self {\n            Self::Empty => None,\n"
     for $k in t.cases
@@ -263,14 +271,12 @@ func union_rs(t)
   end
   $o = $o + "    fn read_case(r: &mut nino::Reader<'_>, id: i32) -> nino::Result<Self> {\n        Ok(match id {\n"
   for $k in t.cases
-    $defer = t.model.union_nests && !$k.model.leaf
-    if !$k.model.nullable && !$defer
+    if !$k.model.nullable && !$k.may_defer
       $o = $o + "            " + $k.model.type_id + " => Self::" + $k.name + "(r.read()?),\n"
       continue
     end
     $o = $o + "            " + $k.model.type_id + " => {\n"
-    if $defer
-      # A primitive, raw value or string cannot introduce a deferred class body.
+    if $k.may_defer
       $o = $o + "                let mark = r.defer_mark();\n"
     end
     $o = $o + "                let value: " + rtype($k.shape) + " = r.read()?;\n"
@@ -278,15 +284,15 @@ func union_rs(t)
       # A case read as None is invalid: .NET writes the empty union for a case given null.
       $o = $o + "                if value.is_none() {\n                    return Err(nino::Error::new(nino::ErrorKind::UnexpectedNull, id));\n                }\n"
     end
-    if $defer
+    if $k.may_defer
       $o = $o + "                r.defer_trail(mark, nino::Step::Field(|p| p.downcast_mut::<" + $n + ">()?.case_value()));\n"
     end
     $o = $o + "                Self::" + $k.name + "(value)\n            }\n"
   end
   $o = $o + "            _ => return Err(nino::Error::new(nino::ErrorKind::UnknownTypeId, id)),\n        })\n    }\n}\n"
   $o = $o + "impl NinoRead for " + $n + " {\n"
-  if t.model.union_nests
-    $o = $o + "    const MAY_DEFER: bool = true;\n"
+  if t.may_defer
+    $o = $o + "    const MAY_DEFER: bool = " + t.may_defer + ";\n"
   end
   $o = $o + "    const MIN_SIZE: usize = 4;\n"
   $o = $o + "    #[inline]\n    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {\n        let id = r.i32()?;\n"
@@ -325,7 +331,7 @@ impl {{ e.name }} {
 {{~ for s in raw_structs ~}}
 
 /// `{{ s.model.full_name }}`: raw, {{ s.size }} bytes.
-{{ derive(s.hashable ? "Debug, Default, Clone, Copy, PartialEq, Eq, Hash" : "Debug, Default, Clone, Copy, PartialEq") }}{{~ if s.fields.size == 0 ~}}
+{{ derive("Debug, " + (s.writes_default ? "" : "Default, ") + "Clone, Copy, PartialEq" + (s.hashable ? ", Eq, Hash" : "")) }}{{~ if s.fields.size == 0 ~}}
 pub struct {{ s.name }} {}
 {{~ else ~}}
 pub struct {{ s.name }} {
@@ -333,6 +339,9 @@ pub struct {{ s.name }} {
 {{ field(f, rtype(f.shape)) }}
 {{~ end ~}}
 }
+{{~ end ~}}
+{{~ if s.writes_default ~}}
+{{ default_impl(s.name, "", s.fields, null) }}
 {{~ end ~}}
 
 impl nino::Raw for {{ s.name }} {
@@ -387,7 +396,7 @@ impl NinoWrite for {{ s.name }} {
 {{~ continue; end ~}}
 
 /// `{{ t.runtime_name }}`: {{ t.model.format }}, header {{ t.model.header }}.
-{{ derive(t.default_generics ? "Debug, Clone, PartialEq" : "Debug, Default, Clone, PartialEq") }}{{~ if t.members.size == 0 && !t.elements_member && !t.phantom ~}}
+{{ derive("Debug, " + (t.writes_default ? "" : "Default, ") + "Clone, PartialEq") }}{{~ if t.members.size == 0 && !t.elements_member && !t.phantom ~}}
 pub struct {{ t.name }}{{ t.declared_generics }} {}
 {{~ else ~}}
 pub struct {{ t.name }}{{ t.declared_generics }} {
@@ -406,23 +415,8 @@ pub struct {{ t.name }}{{ t.declared_generics }} {
 {{~ end ~}}
 }
 {{~ end ~}}
-{{~ if t.default_generics ~}}
-
-impl{{ t.default_generics }} Default for {{ t.name }}{{ t.generics }} {
-    fn default() -> Self {
-        Self {
-{{~ if t.elements_member ~}}
-            {{ t.elements_member.name }}: Default::default(),
-{{~ end ~}}
-{{~ for m in t.members ~}}
-            {{ m.name }}: Default::default(),
-{{~ end ~}}
-{{~ if t.phantom ~}}
-            _params: core::marker::PhantomData,
-{{~ end ~}}
-        }
-    }
-}
+{{~ if t.writes_default ~}}
+{{ default_impl(t.name + t.generics, t.default_generics, t.fields, t.phantom) }}
 {{~ end ~}}
 
 impl{{ t.impl_generics }} NinoReadBody for {{ t.name }}{{ t.generics }} {
@@ -514,7 +508,7 @@ impl{{ t.impl_generics }} NinoWriteBody for {{ t.name }}{{ t.generics }} {
 
 impl{{ t.impl_generics }} NinoRead for {{ t.name }}{{ t.generics }} {
 {{~ if t.may_defer ~}}
-    const MAY_DEFER: bool = {{ may_defer(t) }};
+    const MAY_DEFER: bool = {{ t.may_defer }};
 
 {{~ end ~}}
 {{~ if t.fixed ~}}
@@ -752,6 +746,9 @@ impl NinoWrite for {{ x.name }} {
 {{ derive("Debug, Default, Clone, PartialEq") }}pub struct {{ n.name }}(pub {{ bare(n.value) }});
 
 impl NinoRead for {{ n.name }} {
+{{~ if n.opens_bodies ~}}
+    const MAY_DEFER: bool = true;
+{{~ end ~}}
     const MIN_SIZE: usize = 4;
 
     fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
@@ -760,7 +757,13 @@ impl NinoRead for {{ n.name }} {
 
     fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
         r.enter_struct()?;
-        let v = <Option<{{ bare(n.value) }}>>::read(r);
+{{~ if n.opens_bodies ~}}
+        let mark = r.defer_mark();
+{{~ end ~}}
+        let v = <{{ bare(n.value) }}>::read_option(r);
+{{~ if n.opens_bodies ~}}
+        r.defer_trail(mark, nino::Step::Field(nino::field!(Self, 0)));
+{{~ end ~}}
         r.exit_struct();
         Ok(v?.map(Self))
     }

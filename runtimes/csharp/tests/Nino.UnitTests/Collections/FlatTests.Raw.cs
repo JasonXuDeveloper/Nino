@@ -6,7 +6,9 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
+using Nino.UnitTests.Subset.FieldBlocks;
 using Nino.UnitTests.Subset.Flat;
 
 namespace Nino.UnitTests
@@ -15,7 +17,8 @@ namespace Nino.UnitTests
     /// #452: classes whose body is one raw block nested in flat bodies (their presence byte or type id, then a block),
     /// which makes ShallowUser's and Comment's shapes flat: the bytes against twins written by generated bodies, the
     /// startup check of the nested blocks in the outer one's, reads into existing elements, every cut, subtypes and
-    /// hostile headers read alike both ways, and the runs through the kernels.
+    /// hostile headers read alike both ways, and the runs through the kernels. And the runs of such classes themselves,
+    /// whose bodies all take the same number of bytes: against bytes written by hand, and what a read rejects.
     /// </summary>
     public partial class FlatTests
     {
@@ -84,6 +87,41 @@ namespace Nino.UnitTests
                 A = i, B = i + 1, C = i + 2, D = i + 3, E = i + 4,
                 F = i + 5, G = i + 6, H = i + 7, I = i + 8,
             }, (wire, i) => WriteConsecutiveLongs(wire, i, 9));
+
+            // Laid out in pieces, a padded value beside a block, and no two fields together.
+            CheckSealedRawSize(SplitSize - 1, i => Splits(i + 1, 3)[i], (wire, i) =>
+            {
+                var value = Splits(i + 1, 3)[i];
+                wire.Write(value.Id);
+                wire.Write(value.Scale);
+                wire.Write(value.Code);
+                wire.Write(value.Flag);
+                wire.Write(value.Stamp);
+                wire.Write(value.Last);
+                wire.Write(value.At.ToBinary());
+                wire.Write(value.Key.ToByteArray());
+            });
+            CheckSealedRawSize(16, i =>
+            {
+                var value = new FieldBlockBesidePadded { Id = i, Count = -i, Value = new FieldBlockPadded { B = ~i } };
+                Unsafe.As<FieldBlockPadded, int>(ref value.Value) = -1; // garbage in the padding, too
+                value.Value.A = (byte)i;
+                return value;
+            }, (wire, i) =>
+            {
+                wire.Write(i);
+                wire.Write(-i);
+                wire.Write((int)(byte)i);
+                wire.Write(~i);
+            });
+            CheckSealedRawSize(15, i => new FieldBlockAscending { A = (byte)i, B = (short)-i, C = ~i, D = 1L << i % 64 },
+                (wire, i) =>
+                {
+                    wire.Write((byte)i);
+                    wire.Write((short)-i);
+                    wire.Write(~i);
+                    wire.Write(1L << i % 64);
+                }, blocks: false);
         }
 
         private static void WriteConsecutiveLongs(BinaryWriter wire, long first, int count)
@@ -92,11 +130,11 @@ namespace Nino.UnitTests
                 wire.Write(first + i);
         }
 
-        private static void CheckSealedRawSize<T>(int bodySize, Func<int, T> create, Action<BinaryWriter, int> writeBody)
-            where T : class
+        private static void CheckSealedRawSize<T>(int bodySize, Func<int, T> create, Action<BinaryWriter, int> writeBody,
+            bool blocks = true) where T : class
         {
             if (BitConverter.IsLittleEndian && Environment.Is64BitProcess && Type.GetType("Mono.Runtime") == null)
-                Assert.IsTrue(Checked<T>("Write"), $"block layout for {typeof(T)}");
+                Assert.AreEqual(blocks, Checked<T>("Write"), $"block layout for {typeof(T)}");
 
             var values = new T[131];
             using var stream = new MemoryStream();
@@ -211,7 +249,15 @@ namespace Nino.UnitTests
                     var actual = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<TBoxes>(bytes));
                     Assert.AreEqual(expected.Message, actual.Message);
                     if (RawFormatter.Is<T, UnmanagedFormatter<T>>())
-                        StringAssert.Contains(actual.StackTrace, "NinoFlat`2.ReadSealed");
+                    {
+                        // The run's kernels found it, not a read of one element. Only a frame that must be missing holds
+                        // however the JIT inlines them, so the hook a run takes is also called alone.
+                        const string formatter = "Nino_UnitTests_Subset_Flat_FlatGenericBox_1Formatter";
+                        Assert.IsFalse(actual.StackTrace.Contains(formatter + "`2.Deserialize("), actual.StackTrace);
+                        var hook = Assert.ThrowsExactly<NinoDataException>(() =>
+                            ReadRun<FlatGenericBox<T>>(bytes, boxes.Length, GenericFormatter<FlatGenericBox<T>>(formatter, typeof(T))));
+                        Assert.AreEqual(expected.Message, hook.Message);
+                    }
                 }
                 else
                 {
@@ -222,6 +268,17 @@ namespace Nino.UnitTests
 
             Check<FlatGenericBox<T>[], TTwin[]>();
             Check<List<FlatGenericBox<T>>, List<TTwin>>();
+        }
+
+        /// <summary>Reads an array's <paramref name="count"/> elements through the run hook of
+        /// <paramref name="formatter"/> alone.</summary>
+        private static void ReadRun<T>(byte[] array, int count, Type formatter)
+        {
+            var hooks = (INinoFormatter)Activator.CreateInstance(formatter)!;
+            Assert.IsTrue(hooks.HasFlat && hooks.HasReadRun);
+            var reader = new Reader(array);
+            reader.UnsafeAdvance(sizeof(int));
+            hooks.ReadRun(NinoRun.Of<T>(new T[count]), ref reader);
         }
 
         [TestMethod]
@@ -275,7 +332,7 @@ namespace Nino.UnitTests
             bool contiguous = Unsafe.ByteOffset(ref sample.A, ref sample.B) == (IntPtr)sizeof(long);
             AssertGenericBlock<FlatReversedBox<long>, long>(formatter, BitConverter.IsLittleEndian && contiguous);
 
-            var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Range(0, NinoItemRuns.MinRun + 4)
                 .Select(i => new FlatReversedBox<long> { A = -i, B = i + 1L }).ToArray();
             using var stream = new MemoryStream();
             using var wire = new BinaryWriter(stream);
@@ -295,7 +352,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void GenericBlockChecksBoolBytes()
         {
-            var values = Enumerable.Repeat(new FlatGenericBox<bool> { A = true, C = true }, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Repeat(new FlatGenericBox<bool> { A = true, C = true }, NinoItemRuns.MinRun + 4)
                 .ToArray();
             byte[] bytes = NinoSerializer.Serialize(values);
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<FlatGenericBox<bool>[]>(bytes)));
@@ -322,7 +379,7 @@ namespace Nino.UnitTests
             const string formatter = "Nino_UnitTests_Subset_Flat_FlatGenericBox_1Formatter";
             if (block.HasValue)
                 AssertGenericBlock<FlatGenericBox<T>, T>(formatter, block.Value);
-            var values = Enumerable.Range(0, NinoFlatRuns.MinRun + 4)
+            var values = Enumerable.Range(0, NinoItemRuns.MinRun + 4)
                 .Select(i => i == 3 ? null : new FlatGenericBox<T>
                 {
                     A = item(i), B = item(i + 1), C = item(i + 2), D = item(i + 3),
@@ -339,7 +396,7 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(list));
 
             var (writes, reads) = GenericStacks(values, formatter, typeof(T));
-            Assert.AreEqual(flat, writes.Contains("NinoFlat`2.WriteSealed"), writes);
+            Assert.IsFalse(flat ? ValueByValue(writes) : ThroughItems(writes), writes);
             Assert.AreEqual(flat, reads.Contains("NinoFlat`2.ReadSealed"), reads);
 
             var originalArray = array;
@@ -406,8 +463,8 @@ namespace Nino.UnitTests
             Assert.IsTrue(HasFlat(Formatter<FlatUser>()));
             Assert.IsTrue(HasFlat(Formatter<FlatPost>()));
             Assert.IsFalse(HasFlat(Formatter<FlatUserTwin>()));
-            // A raw body's own runs stay as they were: flat only nested.
-            Assert.IsFalse(HasFlat(Formatter<FlatBadge>()));
+            // A sealed raw class's own runs take the kernels too; one with subtypes is flat only nested.
+            Assert.IsTrue(HasFlat(Formatter<FlatBadge>()));
             Assert.IsFalse(HasFlat(Formatter<FlatRawOpen>()));
             // The nested blocks are proven by the outer check, which includes the raw classes' own.
             if (Environment.Is64BitProcess && Type.GetType("Mono.Runtime") == null)
@@ -447,10 +504,10 @@ namespace Nino.UnitTests
             }
 
             var (writes, reads) = Stacks(Posts(100).Where(static v => v != null).ToArray());
-            Assert.IsTrue(writes[0].Contains("NinoFlat`2.WriteSealed"), "FlatPost[] write");
+            Assert.IsFalse(ValueByValue(writes[0]), "FlatPost[] write");
             Assert.IsTrue(reads[0].Contains("NinoFlat`2.ReadSealed"), "FlatPost[] read");
             var (userWrites, userReads) = Stacks(Users(100).Where(static v => v != null).ToArray());
-            Assert.IsTrue(userWrites[1].Contains("NinoFlat`2.WriteSealed"), "List<FlatUser> write");
+            Assert.IsFalse(ValueByValue(userWrites[1]), "List<FlatUser> write");
             Assert.IsTrue(userReads[1].Contains("NinoFlat`2.ReadSealed"), "List<FlatUser> read");
         }
 
@@ -461,7 +518,7 @@ namespace Nino.UnitTests
         [TestMethod]
         public void HostileRawClassesAreReadAlikeBothWays()
         {
-            var users = Users(NinoFlatRuns.MinRun + 4).Select(static v => v ?? new FlatUser()).ToArray();
+            var users = Users(NinoItemRuns.MinRun + 4).Select(static v => v ?? new FlatUser()).ToArray();
             foreach (var user in users)
             {
                 user.Badges ??= new FlatBadge { Gold = 1 };

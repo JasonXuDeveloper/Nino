@@ -55,6 +55,10 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   controls reproduce it: the string-miss probe timed a seven-char ASCII hit at 29–44 ns after 100 ms per case, and
   near 3.7 ns on both builds after an isolated one-second warmup (Tier1 listings). The fixture that held validates
   first, warms every case path and its wrapper for two seconds, then alternates complete processes over four rounds.
+- Look at the build's result before timing it: a failed build leaves the last binary where it was, and the comparison is
+  then the old code with itself, called "new" (#587: an interface member missing in one struct, four cases of plausible
+  ratios). Stop the script on the error (`set -o pipefail`; a `grep` behind the build hides its exit code), or check that
+  the DLL is newer than the sources.
 - Never read a gap off a hand-timed loop that calls one method over and over (a Stopwatch around `b.NinoX()`) until
   the same loop, run after other calls, agrees: the method can stay on its on-stack-replacement code (`Tier1-OSR` in
   `DOTNET_JitDisasmSummary`) for the whole process. LuminPack's `ActiveBuff[]` serialize measured 985 to 1,097 ns
@@ -67,6 +71,20 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   fewer from build to build. 1,000 orders read new marked 177, 427 and 226 KB a collection in three builds, a false gap
   of up to 6 % in cycles; once collected, 119, 119 and 125 KB (#587). BenchmarkDotNet collects between its iterations;
   `asm/loop/Program.cs` does not yet.
+- Where a case moves at the same instruction count, time it over many placements of its data before reading its code:
+  allocate a pad of 0 to 16 KB, in steps, before the fixture is made, a process each, and compare the medians. One
+  16-byte load that crosses a page (16 KB on a Mac, 4 KB on x64) costs about 30 cycles, and where it lies differs from
+  build to build. IdleSave's dictionary of 100 entries took 104 or 135 cycles in byte-identical code, 7 % of the whole
+  write; over 16 placements the builds were level (#587).
+- Where one build is slower at the same instructions in every placement of its data, rebuild the harness, or compile
+  other methods of the class first, before reading its code: the addresses of the code decide which random branches
+  the predictor tells apart. `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
+  place, with one build of the harness and in 28,800 with the next, for the same builds of Nino and in 13 loading
+  orders (Apple M4).
+- On Arm64, compare the listings before blaming a base's run for 2 to 5 % more instructions: the loop compares method
+  tables, and the JIT forms an address from its neighbour's with one `add` where they lie within 4 KB and with three
+  moves where not. One more interface on each formatter moved the tables from 2,700 to 3,040 bytes apart, and
+  `PolymorphicFooArray` took 71,965 instead of 69,310 instructions in the same code. x64 has one `mov` either way.
 - Time a loop whose round count comes from the data in two processes: one that reads only that size, and one that
   reads 1 to 8 elements first. .NET compiles what the first calls skipped as cold (`optimize`, references/jit.md, "Give
   a loop that small collections skip"), and the two can disagree about which build is faster: the same build read a
@@ -125,6 +143,17 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      "repos/JasonXuDeveloper/Nino/actions/runs?head_sha=<sha>"`. A push can take minutes to start its run, so a
      script that took the newest run a minute after pushing waited on the previous, finished one and reported its
      numbers as the new A/B (#506's recheck); a second push to "retrigger" then started two runs for one request.
+   - **Find the step and the method that got slower on one machine, not across an A/B's.** `.github/workflows/probe.yml`
+     on `bench/ab` (set `SIDES` and `CASES`, push) builds every step of a branch on one x64 runner, times them in turn,
+     samples each with perf and uploads its Tier1 listings: two jobs of 40 minutes. A line per step in dotnet-ab puts
+     each on whatever CPU it draws, 27 jobs, and tells neither the method nor why. Evidence (#587): the probe showed the
+     shared loop's call with a third of `LockstepFrames`' time, and that `Events` was fastest at the third of six steps,
+     which the comparison of the branch's two ends could not show. Its samples come with the instructions they
+     fell on (`.github/probe_hot.py` there), and `CPUS` keeps it to the models that were slower. Turn shares into time
+     before comparing two sides (share times that side's ns per call): the shares of a slower write shift for every
+     method. That is how `TolerantClasses` (1.08 on EPYC 7763, level on others, nothing to see in the listing) turned out
+     to be 1 to 4 ns each in four layers of calls, not one place. Read the listings on a Mac first (`optimize`, Reading
+     the listings).
    - **Compare a series of steps with the previous main, not only each step with its base.** Every #355 step was
      judged against the step before it, mostly on large collections, and each added a little fixed cost per collection;
      the A/B of the whole branch against main then found SimpleClass serialize 1.44-1.60, AppData Players 1.75-2.5 and
@@ -181,8 +210,9 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      `/workspace/agent-notes/ab-queue.txt` under `flock`, not /tmp, which a container restart wipes) and wait; whoever
      pushes next takes every queued line in one commit and tells their owners the run id. Request only lines that
      decide a question (narrow filters, one floor per base shared by everyone, repeats only for a verdict). The
-     workflows cap themselves (`max-parallel` 10 runtime, 8 .NET jobs); cancelling and re-running from a session
-     returns 403, so a run started is a run spent: 8 queued runtime runs of 25 lines (250 jobs each) once blocked every
+     workflows cap themselves (`max-parallel` 10 runtime, 8 .NET jobs); cancelling and re-running from a cloud
+     session returns 403, so there a run started is a run spent (with the owner's `gh`, `gh run cancel <id>` a run of your
+     own once its question is answered): 8 queued runtime runs of 25 lines (250 jobs each) once blocked every
      other workflow for hours. The whole .NET suite in one line, `*Test.Nino*`, took about 24 minutes a round at 128
      cases (5 rounds 2 hours a job; an A/B line, its floor and a second Neoverse line 6 h 17 min, run 41364890698); at
      326 cases (rc.11) one side of a round takes about 33 minutes on an EPYC 9V74, so 3 rounds are 3 h 20 min a job, and
@@ -208,6 +238,12 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      queue the line again for one it missed; an Xeon 8370C takes several runs, so take its floor from the A/B line's
      own base rounds; build a probe in Release before pushing it and confirm its verdict with the case; read the CPU
      flags, which differ between VMs of one model.
+   - **Prove a filter before spending a run**: list what it matches on the built benchmark (`--list flat --filter ...`) and
+     count the cases. A class name typed from memory matches nothing and fails nothing: #613's first run asked for
+     Zoos and Events in `WorkloadTest`, which are `AppDataTest`'s, and had to be cancelled.
+   - **State what a number is against.** A size or a time in a report is against what has landed (the integration
+     branch or `main`), not against the branch's own previous step, unless it says so: "generated code 22 % smaller"
+     was against a step that had grown it, 14 % against what had landed.
 2. Always request the floor too: the base against itself, on the same runners, over several jobs. A floor from one
    job underestimates the noise: the TimeZoneInfo floor jobs' own medians spanned 0.982 to 1.023 on one EPYC CPU.
    Before blaming a 1–2 % move on a change that touches code the case does not run, also request a null change in
@@ -222,6 +258,10 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
    identical listing, or IL identical to main) is not counted against the branch, whatever its number (the owner's
    rule): show the listings side by side in the report (the gen/dedupe landing, 61747f6, had cases up to 1.2 % past a
    one-job floor with IL identical to main). Pool rounds of the same code before judging; a single round is not n.
+   Print every round before looking for a cause in the code: where the base alone jumps between two times by as much
+   as the gap, the gap is where the data or the code landed until more processes say otherwise (`PolymorphicClass`
+   write on EPYC 7763: the base took 3,280 ns in two rounds and 3,475 in two, the head 3,480 in all four; with four
+   processes a side the medians read as 3 to 7 % slower, and the listings had nothing to explain it, #587).
    Read the rounds of a surprising median: a case can take one of a few times per process on both sides (Xeon
    8370C, `NinoSerializeKeyValuePairs` 105, 151 or 212 ns on identical code), and its median then follows the draw.
    Which time a side draws can follow the filter, so a confirmation line can turn a case it did not touch: with
@@ -253,144 +293,11 @@ the reports write for the docs site: the `benchmark-cases` skill.
 
 ## Publishing
 
-- Publish every result as a release asset listed in `benchmarks-manifest.json`, never as a table in the body:
-  `release_body.py publish` (each publish job of report.yml, one after another) attaches the files (merged
-  BenchmarkDotNet reports, the runtime, Unity and build sections, their JSON/CSV data), draws one chart per section
-  (`charts.py`; a light and a dark SVG, in a `<picture>` with `prefers-color-scheme`), except the .NET x64 and Arm64
-  sections, which get README's charts, one per group (`readme.chart_groups`, the same function; v3 in x64's, none in
-  Arm64's; v3's section has only its summary and table, the owner's call: "v4 v3 memorypack messagepack ...
-  统一比较"), each in a collapsed `<details>` inside the section with a plain summary (GitHub does not indent a
-  nested block; bold summaries are the sections'), listed in the manifest entry's `charts`
-  (`charts/<tag>/dotnet-<arch>-<group>.svg` and `-dark.svg`), and rewrites the body's benchmark part between its
-  markers: a `<details>` per section with a one-line summary, the charts and links to the assets, about 12,000
-  characters for the three .NET sections with every group and 20,000 for everything. Why: the tables grew toward GitHub's 125,000-character limit with every library and
-  case (v4.0.0-rc.9: x64 and Arm64 took 34k each, the runtime sections 29k, and the 10k Unity section was dropped at
-  116,977), and README, docs and the site parsed them back out of the body (#272). A body from before the manifest
-  keeps an old section until the manifest has its asset.
-- Reference a chart from the body by its raw URL on the release-notes branch (`charts/<tag>/<name>.svg?v=<hash>`, `<name>-dark.svg` for the dark theme),
-  never by its release-download URL: GitHub serves release assets as `application/octet-stream` with
-  `Content-Disposition: attachment` (the download redirect sets `response-content-type=application/octet-stream`),
-  which its image proxy camo does not show, while raw.githubusercontent.com serves `image/svg+xml`. Git notes keep
-  files whose paths are not commit ids, so the charts share the branch with release_notes.py's notes (the owner's
-  choice: no new branch). Draw SVG, never PNG: PNGs at a
-  readable 2x scale (about 1,880 x 2,220 px each) came to about 5.4 MB a release and needed Chrome, the SVGs are a
-  few KB, sharp at any zoom, and a pair per chart follows the reader's theme (the owner's call). readme.py's
-  `--png` (the overview chart for nuget.org, which shows no SVG) still uses headless Chrome: run it without
-  `--user-data-dir` in a cloud session, with which Chromium 1243 wrote nothing and never exited.
-- Dry-run the publish jobs before changing them: `python3 runtimes/csharp/benchmarks/reports/release_body.py publish --tag <tag>
-  --dir <work> --release-dir <fake release dir> NAME=PATH...` for each job in report.yml's order (a directory with
-  `body.md` stands in for the release), then `readme.py --assets <fake>/assets` in a copy
-  of the tree; `test_release_body.py` runs the same.
-- Read a joined BenchmarkDotNet summary with `grep '\| Nino'`, not `'^\| *Nino'`: with several classes it starts each
-  row with a Type column.
+Read [references/publishing.md](references/publishing.md) before touching a published number, a chart, a report script,
+a release body, README's or the docs' benchmark parts, or the v3 baseline. In short:
 
-- Chart every .NET case, in the group of its class (the owner, 2026-11-13: real workloads, basic types and structs,
-  polymorphism, nullable values, collections and common types, reuse and pooling, reference tracking and version
-  tolerance, others): README, docs/v4-benchmarks.md and the release body draw them with `readme.py`'s `chart_groups`
-  (one function, one order: Nino v4, v3 n/a where 3.3.13 has no port, then each library that has a row), one light
-  and one dark SVG per group (`docs/assets/benchmark-<group>.svg`, a few dozen KB: bars and labels carry CSS classes,
-  not inline styles), each in a `<details>` with the group as its summary and a `<picture>` by
-  `prefers-color-scheme`; the site groups its interactive charts the same way. Check a chart change by rendering it
-  in both themes (`charts.svg` into an HTML page, Playwright's `colorScheme`) and reading the screenshots: a long
-  group title runs past its column (the reuse chart's allocations moved into the bar labels for that).
-- Never publish a quick, local or A/B number. README.md, docs/v4-benchmarks.md, the charts, the release notes and the
-  docs site take them only from `report.yml` (x64 and Arm64 shards, the runtimes and Unity sections, job id
-  `ShortRun-.NET 11.0`; `ShortRun-.NET 10.0` up to the release before the benchmarks moved to .NET 11), through the release's assets: `release_body.py` / `readme.py --assets` and the site's sync.
-- After changing the job, the runtime or the target framework of `Nino.Benchmark`, time one case for real
-  (`NINO_BENCH_QUICK=1 dotnet bin/Release/net11.0/Nino.Benchmark.dll --filter '*CollectionsTest.NinoDeserializeIntDictionary'`)
-  and one probe config: `--verify` and `--list` (all ci.yml runs) never start BenchmarkDotNet's runner. Why: #385 moved
-  the job to `CoreRuntime.CreateForNewVersion("net11.0", ...)`, whose moniker `NotRecognized` makes 0.15.8 throw
-  `NotImplementedException` in its SDK check and build partitions, and `CpuProbe` kept `Core10_0`, a framework the
-  project no longer built (NU1201); CI stayed green while every report.yml, ab-bench and dotnet-ab run would have
-  failed. `NinoJobAttribute.OnNet11` (net11.0 under the .NET 10 moniker, with a net11.0 csproj toolchain) is the one
-  place every job gets its runtime; replace it with `CoreRuntime.Core11_0` once a stable BenchmarkDotNet has it.
-- Take the build-time numbers (README's Build row `v3.build`, docs/v4-benchmarks.md's `doc.build.*` tables, the site's
-  build tables) only from the release's `build-x64.md` asset (the "🏗️ Build: v3 3.3.13 vs v4 (source generator)"
-  section): report.yml's
-  `generator` job runs this commit's `Nino.GeneratorBenchmark --json --no-analyzers` with v3 3.3.13's generator and
-  core (NuGet, PackageDownload) and the tag's, at 330 and 1,100 types on one x64 runner, `generator_report.py` writes
-  the section, and `publish-generator` publishes it (with the --json files) and runs `readme.py --assets` for the
-  newest release. Why: they were
-  typed in from one local run on a 4-core Xeon, which no release refreshed (v4's generated source at 330 types had
-  grown from the published 1.31 MB to 1.53 MB by main's f36cfaff). v3 at 1,100 types takes about 8 minutes a run, so it runs 3 times (2 measured).
-- Time the generator benchmark only after its warm-up (`--warmup`, 60 s by default, at least one run; `--runs` counts
-  the measured runs after it), and never compare a v4 time from a run with a shorter warm-up: Roslyn runs in the
-  harness's process, so a workload of seconds is timed while the JIT still tiers the compiler up and its heap grows.
-  Evidence: a local `--runs 3` (median of runs 1-2) showed v4's emit at 1,100 types at 3.62 s against the published
-  2.1 s (221x to 129x against v3); back to back on the same Xeon, main (9fbcf901) emitted in 4.3, 3.4, 3.3, 3.2,
-  2.8, 2.1 s in runs 0-5 and 1.75-1.85 s from run 6, the published commit (1938da63) in 1.8-2.0 s from run 5: on par.
-  v3's runs take minutes and settle in the first. The 0.7 MB of source added since (5.09 MB against 4.38) is the
-  `[assembly: NinoTypeLayout]` metadata (1.37 MB, from bd6a732b and f76fa0e0) less the later shortening, and costs
-  emit 7 % more allocation (408 MB against 382) and no time beyond the noise.
-- The headline (README's ranges, the site's headline) comes from `WorkloadTest`'s 12 workloads, against
-  every library it measures (the owner's choice, 2026-11-11: real-world payloads, not SimpleClass); v3 runs every case
-  3.3.13 can do the job of, in its own way (the owner, 2026-11-13: "v3和v4支持的东西应该一样多"; leave a case out
-  only with proof that v3 cannot do it, the missing API or the generator's code, shown to the owner): every class has
-  its port (`V3/<Class>.cs`, or the v3 part of a class that declares its cases, whose summary lists what it does
-  differently and what it leaves out, with the proof; the
-  overview chart shows `NullableFieldsArray`, `NullableStructs` and `NullableLongs` after the polymorphic group,
-  `readme.py`'s `NULLABLE_CASES` in `CHART_CASES`; PooledGraphTest's `Leaves` are the reuse chart's "Into existing
-  objects · leaves" bar). Find v3's way in the decompiled 3.3.13 (`ilspycmd -p` on `nino.serialization/3.3.13/lib/net8.0/
-  Nino.Core.dll` and `nino.generator/3.3.13/analyzers/dotnet/cs/Nino.Generator.dll`, whose emitters hold the
-  generated code as strings) and the archived v3 docs (nino.docs `content/docs/v3`). What 3.3.13 has, and how the
-  ports use it: interfaces, abstract classes and generics as `[NinoType]` (every class is written with a type id,
-  a hash of its name); version tolerance only through `WEAK_VERSION_TOLERANCE`, a symbol the generated code reads,
-  so it holds for a whole project and changes every type's bytes (`V3/Versioned` builds the versioned models alone);
-  only appended members (a deleted member keeps its slot: ProfileV2's `AvatarUrl`); `[NinoFormerName]` keeps a type's
-  id across a rename (the V2 types read the V1 types' bytes); no reference tracking (`TypeCollector.Ref` exists, no
-  generated code uses it: shared objects are written as copies, as MessagePack's); no reading into an existing
-  object (the generator writes `Deserialize(out T, ref Reader)` only; collections with `Clear` and `Add` get
-  `Deserialize(TCollection value, ref Reader reader)`, which keeps the list and reads new elements: the v3 Leaves
-  "in place" case; an array, or a `[NinoType]` object, is read new: ScatteredTest's `Into`, the workloads' in-place
-  reads); no pool (`[NinoPooled]`, `ReturnToPool` and `NinoPool` are v4's: `NinoLeavesPooledElements`,
-  `NinoNodePooled` and `NinoDeserializePooled` stay v4 only); no settings (`NinoSettings.Untrusted` is v4's: v3's
-  UntrustedTest reads unchecked, as MemoryPack does), no `GetFixedSize`; collection overloads only for the collection
-  types its project's source names (its CollectionGenerator collects every generic name, array type and tuple type:
-  `V3/Versioned/CollectionTypes.cs` names `TolerantClass[]`), including `Serialize(Span<T>)` and `ICollection<T>` for
-  unmanaged `T` (BclTypesTest's and ExternalBufferTest's `Memory<int>` and one-segment `ReadOnlySequence<int>` are
-  written through their span, `IReadOnlyList<string>` as the `ICollection<string>` it is); reading only from a
-  `ReadOnlySpan<byte>` (a `ReadOnlySequence<byte>` is copied into one span first) and building a collection only by
-  constructor and `Add` (the immutable collections are read as an array and built with `CreateRange`; v3 writes no
-  `ImmutableQueue` or `ImmutableStack`, so their cases write `ToArray()`). What it cannot do at all, with the proof
-  in the port: anything its generator's selector rejects binds to the generic `Serialize<T>(T) where T : unmanaged`
-  (CS8377) and 3.3.13 has no formatter API (its runtime exports only the attributes, `NinoTuple`, `Reader`, `Writer`
-  and `TypeCollector`): BclTypesTest's `BigInteger`, `Uri`, `Version`, `StringBuilder`, `BitArray`, `CultureInfo`,
-  `TimeZoneInfo` and `Lazy<string>` (a hand conversion to a string or bytes would time the conversion; protobuf-net
-  sits these out too); `ILookup` (its generator writes code that does not compile, CS8377 on `IGrouping`); a list
-  that holds itself (CollectionsTest's `SelfTree`: `CollectionSerializerGenerator` recurses until the compiler dies
-  of a stack overflow, so the type stays in the v4 `Cases/` file); a graph with a cycle (ReferenceTest: v3
-  writes every reference by value and overflows the stack). Measure v3 through these workarounds, as MessagePack and
-  protobuf-net get theirs, never leave a case out for them (the owner, 2026-11-13: "跟messagepack/pb一样就行"). A v3 port
-  (`runtimes/csharp/benchmarks/Nino.Benchmark/V3/<Class>.cs`) keeps the v4 class's name, method names, data and attributes and
-  changes only the Nino calls (`NinoGen.Serializer` / `NinoGen.Deserializer`, `ArrayBufferWriter<byte>`), shares the
-  v4 models (in `Fixtures/`; an attribute 3.3.13 lacks behind `#if NINO_BENCH_V3`), drops the MessagePack,
-  protobuf-net, Google.Protobuf and JSON cases (the v3 run times Nino and MemoryPack), and joins the `"v3"` globs of the
-  `shards.json` shard that runs the v4 cases (the csproj compiles `V3/*.cs`, `run.sh` runs every shard's v3 globs); report.yml leaves a `v3-<shard>/none` marker for a release built before
-  the port, so older tags still get their v3 section. A change of workload, case key or method prefix changes `readme.py`'s `WORKLOADS` / `OTHERS`
-  and the site's `src/lib/benchmarks.ts` and sync in the same series. Prose and markers that name the workloads land
-  together with `readme.py`; until a release's report measured them, their markers read "—".
-- Write every multiple a reader sees with one decimal below 10 and a whole number from 10, rounded half up from the
-  unrounded ratio ("1.1×", "1.4×", "77×", "231×"; a range "1.1–1.4×", one value when both ends round alike), through
-  `bdn.times` only (charts, README, docs tables, the v3 sentence, the release body's summaries, the build and Unity
-  sections, compare_v3.py; the docs site's `formatRatio` the same). Why: the owner chose one precision (rc.10) after
-  the charts wrote "4.1×", the tables "4.06× faster" and the site "4.06×" for the same case. Within 5 % stays "on par"
-  (`bdn.on_par`), so the first ratio beyond it reads "1.1×", never "1.0×" or "1.05×". Two decimals stay only in the
-  developers' A/B tools (`ab.py`, `members/table.py`), which judge changes against a noise floor of a few percent.
-- Within 5 % is on par and is written so; under the 1 ns floor (`bdn.py`, `FLOOR_NS`) a time is "< 1 ns"; Nino v4
-  under it against a measurable time is a lower bound, that time / 1 ns ("> 77×" in a chart, `charts.multiple`;
-  "> 1.4× faster" in a table or the v3 sentence, `bdn.lower_bound`; the docs site the same), never a ratio, which
-  would only reflect noise; both under it are on par; a range (`ser.range`, the v3 median) leaves such a case out,
-  its ends being measured ratios; A/B comparisons (`ab.py`) keep "-". Lower-bound nothing else. Why: the owner
-  asked for a multiple where the charts showed MemoryPack 1.40 ns, MessagePack 77.2 ns and protobuf-net 231 ns
-  beside Nino's "< 1 ns" with none ("这种怎么没写倍数？", rc.10), and "> N×" is true since Nino took less than 1 ns.
-  The docs never call Nino slower; v3 means 3.3.13.
-- Publish an Allocated cell only when the row's GC counts agree with it: BenchmarkDotNet printed "-" (nothing
-  allocated) beside a nonzero Gen0 for 31 of 445 rows of v4.0.0-rc.9's x64 report and 6 of its Arm64 one, different
-  rows on each (`ProtobufDeserializeNew` allocates 3,544 B per call measured again), and the site showed them as 0 B.
-  `merge_reports.py` writes "?" for such a cell (`unmeasured_allocation`), which the site and `readme.py` show as
-  unknown; a claim of 0 B (a reuse row, "no allocation") needs a run where the GC count is zero too. Every table of the
-  site's Benchmarks page names every library that wrote the same data (MemoryPack, MessagePack, protobuf-net;
-  SimpleTest, PolymorphicTest, NullableTest, the nullable collections and the workloads add Google.Protobuf and
-  System.Text.Json): a new benchmark class gets its case list in the site's
-  `moreCases` or `extraCases`, never only the raw results table (round 130: five classes and the reuse and
-  polymorphism tables showed MemoryPack alone).
+- Publish only what `report.yml` measured on GitHub's runners, through the release's assets; never a quick, local or
+  A/B number, and never one typed by hand.
+- Within 5 % is on par and is written so; a multiple has one decimal below 10 and none from 10; the docs never call
+  Nino slower; v3 means 3.3.13.
+- Dry-run the publish jobs before changing them, and render every chart in both themes.

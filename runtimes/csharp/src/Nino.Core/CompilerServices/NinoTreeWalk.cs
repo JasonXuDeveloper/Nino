@@ -198,7 +198,7 @@ namespace Nino.Core.CompilerServices
             ref byte first = ref NinoGather.Reserve(count, size, lead, ref writer);
             // The last byte written and the last one there is: neither leaves the buffer, even for an empty tree (in
             // front of a reservation lies the count).
-            ref byte cursor = ref Unsafe.Add(ref first, lead - 1);
+            ref byte cursor = ref Unsafe.AddByteOffset(ref first, (nint)lead - 1); // an nint: Mono drops an int's sign
             ref byte limit = ref Unsafe.Add(ref cursor, count * size);
             if (!Unsafe.AreSame(ref WriteSubtree<TItem, TNodes, TMore>(root, ref cursor, ref limit, MaxDepth), ref limit))
                 NinoThrow.ModifiedDuringWrite();

@@ -21,6 +21,11 @@ the runtime it targets.
   presize, what an element larger in memory than on the wire claims. Every recursive path counts depth: class bodies
   through `Depth`, structs and collections that can hold themselves through `EnterStruct`/`ExitStruct` on both the
   reader and the writer, against `NinoSettings.MaxDepth`.
+- Depth alone does not protect a small stack: every body that can hold others also asks whether the stack has room
+  (`NinoDepth`), on reads and writes, and leaves enough for the caller's `catch`, which from .NET 9 on runs on top of
+  the frames that threw. Why: legal data about 120 levels deep ended the process on a 256 to 512 KB thread stack
+  (macOS threads, IIS, mobile), since bodies asked only past level 128 (#605). Test on such a stack, optimized,
+  unoptimized and under NativeAOT.
 - Reject bytes no writer writes: a `bool` or presence byte other than 0 or 1 (`ReadBool`, `ReadPresent`,
   `NinoChecks.Bools`), keyed members that do not fill their entry (`EndMember`), sections of deferred bodies that do
   not match their region, headers that are not minimal. A raw block copy of a type with a `bool` in it goes through
@@ -68,12 +73,13 @@ the runtime it targets.
   input shows an over-read. A vector check of values is proven against the types' own constructors over random
   layouts, strides and run lengths, run at every vector width (`ValueCheckLayoutTests`; `DOTNET_MaxVectorTBitWidth=512`,
   `DOTNET_EnableAVX2=0`, `DOTNET_EnableHWIntrinsic=0`); its mutations of `Plan.Joins` and of the bool mask fail it. An assertion that a vector path ran follows the build of Nino.Core, not the test runtime: `#if !NINO_CORE_NETSTANDARD` (the netstandard builds have no vector passes, and `Vector.IsHardwareAccelerated` is true there too); run the netstandard2.1 line of `verify` before landing such a test (round 129: main went red on both netstandard shards, then 2.0 and 2.1).
-- A chain of items (#355) that reads on after an item left the element: a leaving item returns
-  `NinoFlatRuns.Left` (`int.MinValue`), and a node that adds it to the source and subtracts it from the bytes left
-  hands the next item a pointer 2 GB away and a negative count that passes unsigned length checks. Each leaf that can
-  leave declares `INinoItem.Leaves` and the nodes stop after it (`optimize`, the rule on keyed, version-tolerant and
-  nested bodies). Prove a chain against its member-by-member twin on mutated bytes: both reject, or both read values
-  that write the same bytes (`FlatTests.Bodies`' `MutationsReadAlike`, which found this as a stray EndOfData).
+- A chain of items (#355) that reads on after an item left the element: a leaving item once returned `int.MinValue` as
+  its size, and a node that added it to the source and subtracted it from the bytes left handed the next item a pointer
+  2 GB away and a negative count that passes unsigned length checks. An item's read returns false for an element it
+  leaves (`INinoReadItem.UnsafeRead`), each leaf that can leave declares `INinoItemLeaves.Leaves`, and the nodes stop
+  after it (`optimize`, the rule on keyed, version-tolerant and nested bodies). Prove a chain against its
+  member-by-member twin on mutated bytes: both reject, or both read values that write the same bytes
+  (`FlatTests.Bodies`' `MutationsReadAlike`, which found this as a stray EndOfData).
 - A read that allocates from a count before checking it against the bytes left (collections, strings, multi-dim
   arrays, `BigInteger`, `BitArray`, `StringBuilder`, custom formatters' helpers).
 - A presize budget per collection instead of per read: each collection nested in another claims the bytes left

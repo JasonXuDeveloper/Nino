@@ -106,6 +106,66 @@ impl J for BlueLink {
     }
 }
 
+/// `Conformance.BufferedLabel`: Positional, header None.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct BufferedLabel {
+    pub id: u8,
+    pub values: [i16; 3],
+    pub name: Option<String>,
+    pub flags: [bool; 2],
+}
+
+impl NinoRead for BufferedLabel {
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let mut v = Self::default();
+        v.read_into(r)?;
+        Ok(v)
+    }
+
+    fn read_into(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        self.read_body(r)
+    }
+}
+
+impl NinoWrite for BufferedLabel {
+    fn write<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        self.write_body(w)
+    }
+}
+
+impl NinoReadBody for BufferedLabel {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.id)?;
+        r.read_into(&mut self.values)?;
+        r.read_into(&mut self.name)?;
+        r.read_into(&mut self.flags)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for BufferedLabel {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.id)?;
+        w.write(&self.values)?;
+        w.write(&self.name)?;
+        w.write(&self.flags)?;
+        Ok(())
+    }
+}
+
+impl J for BufferedLabel {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.BufferedLabel"));
+        m.insert("Id".into(), self.id.j());
+        m.insert("Values".into(), self.values.j());
+        m.insert("Name".into(), self.name.j());
+        m.insert("Flags".into(), self.flags.j());
+        Value::Object(m)
+    }
+}
+
 /// `Conformance.Bytes`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -683,6 +743,81 @@ impl J for Enums {
     }
 }
 
+/// `Conformance.FixedBuffers`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct FixedBuffers {
+    pub raw: HoldsBuffers,
+    pub long: LongBuffers,
+    pub both: HoldsBoth,
+    pub label: BufferedLabel,
+    pub keyed: KeyedBuffers,
+    pub raw_array: Option<Vec<HoldsBuffers>>,
+    pub long_list: Option<Vec<LongBuffers>>,
+    pub labels: Option<Vec<BufferedLabel>>,
+    pub keyed_list: Option<Vec<KeyedBuffers>>,
+}
+
+impl NinoReadBody for FixedBuffers {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.raw)?;
+        r.read_into(&mut self.long)?;
+        r.read_into(&mut self.both)?;
+        r.read_into(&mut self.label)?;
+        r.read_into(&mut self.keyed)?;
+        r.read_into(&mut self.raw_array)?;
+        r.read_into(&mut self.long_list)?;
+        r.read_into(&mut self.labels)?;
+        r.read_into(&mut self.keyed_list)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for FixedBuffers {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.raw)?;
+        w.write(&self.long)?;
+        w.write(&self.both)?;
+        w.write(&self.label)?;
+        w.write(&self.keyed)?;
+        w.write(&self.raw_array)?;
+        w.write(&self.long_list)?;
+        w.write(&self.labels)?;
+        w.write(&self.keyed_list)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for FixedBuffers {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for FixedBuffers {
+    nino::sealed_write!();
+}
+
+impl FixedBuffers {
+    pub const NINO_TYPE_ID: i32 = 0x251FF91Bu32 as i32;
+}
+
+impl J for FixedBuffers {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.FixedBuffers"));
+        m.insert("Raw".into(), self.raw.j());
+        m.insert("Long".into(), self.long.j());
+        m.insert("Both".into(), self.both.j());
+        m.insert("Label".into(), self.label.j());
+        m.insert("Keyed".into(), self.keyed.j());
+        m.insert("RawArray".into(), self.raw_array.j());
+        m.insert("LongList".into(), self.long_list.j());
+        m.insert("Labels".into(), self.labels.j());
+        m.insert("KeyedList".into(), self.keyed_list.j());
+        Value::Object(m)
+    }
+}
+
 /// `Conformance.Floats`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -730,6 +865,117 @@ impl J for Floats {
         m.insert("F16".into(), self.f16.j());
         m.insert("F32".into(), self.f32.j());
         m.insert("F64".into(), self.f64.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.InlineArrays`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct InlineArrays {
+    pub ints: ThreeInts,
+    pub one: OneLong,
+    pub padded: TwoPadded,
+    pub nested: TwoThrees,
+    pub flagged: ThreeFlagged,
+    pub maybe: ThreeMaybe,
+    pub prices: TwoPrices,
+    pub kinds: TwoKinds,
+    pub sevens: FiveSevens,
+    pub quad: Quad,
+    pub holds: HoldsInline,
+    pub ints_array: Option<Vec<ThreeInts>>,
+    pub flagged_array: Option<Vec<ThreeFlagged>>,
+    pub padded_list: Option<Vec<TwoPadded>>,
+    pub quads: Option<Vec<Quad>>,
+    pub holds_list: Option<Vec<HoldsInline>>,
+    pub maybe_array: Option<Vec<nino::NullableSlot<ThreeInts>>>,
+    pub by_key: Option<indexmap::IndexMap<i32, HoldsInline>>,
+}
+
+impl NinoReadBody for InlineArrays {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.ints)?;
+        r.read_into(&mut self.one)?;
+        r.read_into(&mut self.padded)?;
+        r.read_into(&mut self.nested)?;
+        r.read_into(&mut self.flagged)?;
+        r.read_into(&mut self.maybe)?;
+        r.read_into(&mut self.prices)?;
+        r.read_into(&mut self.kinds)?;
+        r.read_into(&mut self.sevens)?;
+        r.read_into(&mut self.quad)?;
+        r.read_into(&mut self.holds)?;
+        r.read_into(&mut self.ints_array)?;
+        r.read_into(&mut self.flagged_array)?;
+        r.read_into(&mut self.padded_list)?;
+        r.read_into(&mut self.quads)?;
+        r.read_into(&mut self.holds_list)?;
+        r.read_into(&mut self.maybe_array)?;
+        r.read_into(&mut self.by_key)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for InlineArrays {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.ints)?;
+        w.write(&self.one)?;
+        w.write(&self.padded)?;
+        w.write(&self.nested)?;
+        w.write(&self.flagged)?;
+        w.write(&self.maybe)?;
+        w.write(&self.prices)?;
+        w.write(&self.kinds)?;
+        w.write(&self.sevens)?;
+        w.write(&self.quad)?;
+        w.write(&self.holds)?;
+        w.write(&self.ints_array)?;
+        w.write(&self.flagged_array)?;
+        w.write(&self.padded_list)?;
+        w.write(&self.quads)?;
+        w.write(&self.holds_list)?;
+        w.write(&self.maybe_array)?;
+        w.write(&self.by_key)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for InlineArrays {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for InlineArrays {
+    nino::sealed_write!();
+}
+
+impl InlineArrays {
+    pub const NINO_TYPE_ID: i32 = 0x289F720Du32 as i32;
+}
+
+impl J for InlineArrays {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.InlineArrays"));
+        m.insert("Ints".into(), self.ints.j());
+        m.insert("One".into(), self.one.j());
+        m.insert("Padded".into(), self.padded.j());
+        m.insert("Nested".into(), self.nested.j());
+        m.insert("Flagged".into(), self.flagged.j());
+        m.insert("Maybe".into(), self.maybe.j());
+        m.insert("Prices".into(), self.prices.j());
+        m.insert("Kinds".into(), self.kinds.j());
+        m.insert("Sevens".into(), self.sevens.j());
+        m.insert("Quad".into(), self.quad.j());
+        m.insert("Holds".into(), self.holds.j());
+        m.insert("IntsArray".into(), self.ints_array.j());
+        m.insert("FlaggedArray".into(), self.flagged_array.j());
+        m.insert("PaddedList".into(), self.padded_list.j());
+        m.insert("Quads".into(), self.quads.j());
+        m.insert("HoldsList".into(), self.holds_list.j());
+        m.insert("MaybeArray".into(), self.maybe_array.j());
+        m.insert("ByKey".into(), self.by_key.j());
         Value::Object(m)
     }
 }
@@ -860,6 +1106,79 @@ impl J for Integers {
         m.insert("U64".into(), self.u64.j());
         m.insert("I128".into(), self.i128.j());
         m.insert("U128".into(), self.u128.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.KeyedBuffers`: Keyed, header None.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct KeyedBuffers {
+    pub values: [i32; 3],
+    pub name: Option<String>,
+}
+
+impl NinoRead for KeyedBuffers {
+    fn read(r: &mut Reader<'_>) -> Result<Self> {
+        let mut v = Self::default();
+        v.read_into(r)?;
+        Ok(v)
+    }
+
+    fn read_into(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        self.read_body(r)
+    }
+}
+
+impl NinoWrite for KeyedBuffers {
+    fn write<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        self.write_body(w)
+    }
+}
+
+impl NinoReadBody for KeyedBuffers {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        let body = r.begin_region()?;
+        while r.has_more() {
+            let key = r.i32()?;
+            let member = r.begin_region()?;
+            match key as u32 {
+                0xBDA62C95 => r.read_into(&mut self.values)?,
+                0x3085B3E2 => r.read_into(&mut self.name)?,
+                _ => {
+                    r.end_region(member, self)?;
+                    continue;
+                }
+            }
+            r.end_member(member, self)?;
+        }
+        r.end_region(body, self)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for KeyedBuffers {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        let body = w.begin_region();
+        w.i32(0xBDA62C95u32 as i32);
+        let member = w.begin_region();
+        w.write(&self.values)?;
+        w.end_region(member)?;
+        w.i32(0x3085B3E2u32 as i32);
+        let member = w.begin_region();
+        w.write(&self.name)?;
+        w.end_region(member)?;
+        w.end_region(body)?;
+        Ok(())
+    }
+}
+
+impl J for KeyedBuffers {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.KeyedBuffers"));
+        m.insert("Values".into(), self.values.j());
+        m.insert("Name".into(), self.name.j());
         Value::Object(m)
     }
 }
@@ -4963,7 +5282,9 @@ pub enum AnyObject {
     Empties(Box<Empties>),
     Empty(Box<Empty>),
     Enums(Box<Enums>),
+    FixedBuffers(Box<FixedBuffers>),
     Floats(Box<Floats>),
+    InlineArrays(Box<InlineArrays>),
     Inner(Box<Inner>),
     Integers(Box<Integers>),
     KeyedChain(Box<KeyedChain>),
@@ -5046,7 +5367,9 @@ impl AnyObject {
             Self::Empties(v) => &mut **v,
             Self::Empty(v) => &mut **v,
             Self::Enums(v) => &mut **v,
+            Self::FixedBuffers(v) => &mut **v,
             Self::Floats(v) => &mut **v,
+            Self::InlineArrays(v) => &mut **v,
             Self::Inner(v) => &mut **v,
             Self::Integers(v) => &mut **v,
             Self::KeyedChain(v) => &mut **v,
@@ -5186,7 +5509,15 @@ impl NinoRead for AnyObject {
                 r.read_class_into(&mut **v)?;
                 true
             }
+            Some(Self::FixedBuffers(v)) if id == FixedBuffers::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
             Some(Self::Floats(v)) if id == Floats::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            Some(Self::InlineArrays(v)) if id == InlineArrays::NINO_TYPE_ID => {
                 r.read_class_into(&mut **v)?;
                 true
             }
@@ -5466,7 +5797,9 @@ impl NinoRead for AnyObject {
                 Empties::NINO_TYPE_ID => Self::Empties(Box::new(r.read_class()?)),
                 Empty::NINO_TYPE_ID => Self::Empty(Box::new(r.read_class()?)),
                 Enums::NINO_TYPE_ID => Self::Enums(Box::new(r.read_class()?)),
+                FixedBuffers::NINO_TYPE_ID => Self::FixedBuffers(Box::new(r.read_class()?)),
                 Floats::NINO_TYPE_ID => Self::Floats(Box::new(r.read_class()?)),
+                InlineArrays::NINO_TYPE_ID => Self::InlineArrays(Box::new(r.read_class()?)),
                 Inner::NINO_TYPE_ID => Self::Inner(Box::new(r.read_class()?)),
                 Integers::NINO_TYPE_ID => Self::Integers(Box::new(r.read_class()?)),
                 KeyedChain::NINO_TYPE_ID => Self::KeyedChain(Box::new(r.read_class()?)),
@@ -5591,8 +5924,16 @@ impl NinoWrite for AnyObject {
                 w.i32(Enums::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
+            Self::FixedBuffers(v) => {
+                w.i32(FixedBuffers::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
             Self::Floats(v) => {
                 w.i32(Floats::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::InlineArrays(v) => {
+                w.i32(InlineArrays::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
             Self::Inner(v) => {
@@ -5884,7 +6225,9 @@ impl J for AnyObject {
             Self::Empties(v) => v.j(),
             Self::Empty(v) => v.j(),
             Self::Enums(v) => v.j(),
+            Self::FixedBuffers(v) => v.j(),
             Self::Floats(v) => v.j(),
+            Self::InlineArrays(v) => v.j(),
             Self::Inner(v) => v.j(),
             Self::Integers(v) => v.j(),
             Self::KeyedChain(v) => v.j(),
@@ -6054,6 +6397,651 @@ impl J for EmptyStruct {
     fn j(&self) -> Value {
         let mut m = Map::new();
         m.insert("$type".into(), Value::from("Conformance.EmptyStruct"));
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.HoldsBuffers`: raw, 24 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct HoldsBuffers {
+    pub before: u8,
+    pub values: [i16; 3],
+    pub flags: [bool; 2],
+    pub after: i64,
+}
+
+impl nino::Raw for HoldsBuffers {
+    const SIZE: usize = 24;
+    const ALIGN: usize = 8;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..24).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        if [1, 10, 11, 12, 13, 14, 15].iter().any(|&i| b.get(i) != Some(&0)) {
+            return Err(Error::of(ErrorKind::InvalidBits));
+        }
+        Ok(Self {
+            before: <u8 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+            values: <[i16; 3] as nino::Raw>::decode_raw(b.get(2..).unwrap_or_default())?,
+            flags: <[bool; 2] as nino::Raw>::decode_raw(b.get(8..).unwrap_or_default())?,
+            after: <i64 as nino::Raw>::decode_raw(b.get(16..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.before, o);
+        }
+        if let Some(o) = out.get_mut(2..) {
+            nino::Raw::encode_raw(&self.values, o);
+        }
+        if let Some(o) = out.get_mut(8..) {
+            nino::Raw::encode_raw(&self.flags, o);
+        }
+        if let Some(o) = out.get_mut(16..) {
+            nino::Raw::encode_raw(&self.after, o);
+        }
+    }
+}
+
+impl NinoRead for HoldsBuffers {
+    nino::raw_read!();
+}
+
+impl NinoWrite for HoldsBuffers {
+    nino::raw_write!();
+}
+
+impl J for HoldsBuffers {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.HoldsBuffers"));
+        m.insert("Before".into(), self.before.j());
+        m.insert("Values".into(), self.values.j());
+        m.insert("Flags".into(), self.flags.j());
+        m.insert("After".into(), self.after.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.LongBuffers`: raw, 104 bytes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct LongBuffers {
+    pub text: [u16; 4],
+    #[cfg_attr(feature = "serde", serde(with = "nino::serde_array"))]
+    pub hash: [u8; 80],
+    pub weights: [f64; 2],
+}
+
+impl Default for LongBuffers {
+    fn default() -> Self {
+        Self {
+            text: Default::default(),
+            hash: core::array::from_fn(|_| Default::default()),
+            weights: Default::default(),
+        }
+    }
+}
+
+impl nino::Raw for LongBuffers {
+    const SIZE: usize = 104;
+    const ALIGN: usize = 8;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..104).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self {
+            text: <[u16; 4] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+            hash: <[u8; 80] as nino::Raw>::decode_raw(b.get(8..).unwrap_or_default())?,
+            weights: <[f64; 2] as nino::Raw>::decode_raw(b.get(88..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.text, o);
+        }
+        if let Some(o) = out.get_mut(8..) {
+            nino::Raw::encode_raw(&self.hash, o);
+        }
+        if let Some(o) = out.get_mut(88..) {
+            nino::Raw::encode_raw(&self.weights, o);
+        }
+    }
+}
+
+impl NinoRead for LongBuffers {
+    nino::raw_read!();
+}
+
+impl NinoWrite for LongBuffers {
+    nino::raw_write!();
+}
+
+impl J for LongBuffers {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.LongBuffers"));
+        m.insert("Text".into(), self.text.j());
+        m.insert("Hash".into(), self.hash.j());
+        m.insert("Weights".into(), self.weights.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.HoldsBoth`: raw, 56 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct HoldsBoth {
+    pub tag: u8,
+    pub buffers: HoldsBuffers,
+    pub inline: HoldsInline,
+}
+
+impl nino::Raw for HoldsBoth {
+    const SIZE: usize = 56;
+    const ALIGN: usize = 8;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..56).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        if [1, 2, 3, 4, 5, 6, 7, 52, 53, 54, 55].iter().any(|&i| b.get(i) != Some(&0)) {
+            return Err(Error::of(ErrorKind::InvalidBits));
+        }
+        Ok(Self {
+            tag: <u8 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+            buffers: <HoldsBuffers as nino::Raw>::decode_raw(b.get(8..).unwrap_or_default())?,
+            inline: <HoldsInline as nino::Raw>::decode_raw(b.get(32..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.tag, o);
+        }
+        if let Some(o) = out.get_mut(8..) {
+            nino::Raw::encode_raw(&self.buffers, o);
+        }
+        if let Some(o) = out.get_mut(32..) {
+            nino::Raw::encode_raw(&self.inline, o);
+        }
+    }
+}
+
+impl NinoRead for HoldsBoth {
+    nino::raw_read!();
+}
+
+impl NinoWrite for HoldsBoth {
+    nino::raw_write!();
+}
+
+impl J for HoldsBoth {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.HoldsBoth"));
+        m.insert("Tag".into(), self.tag.j());
+        m.insert("Buffers".into(), self.buffers.j());
+        m.insert("Inline".into(), self.inline.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.ThreeInts`: raw, 12 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct ThreeInts {
+    pub item: [i32; 3],
+}
+
+impl nino::Raw for ThreeInts {
+    const SIZE: usize = 12;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..12).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[i32; 3] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for ThreeInts {
+    nino::raw_read!();
+}
+
+impl NinoWrite for ThreeInts {
+    nino::raw_write!();
+}
+
+impl J for ThreeInts {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.ThreeInts"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.OneLong`: raw, 8 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct OneLong {
+    pub item: [i64; 1],
+}
+
+impl nino::Raw for OneLong {
+    const SIZE: usize = 8;
+    const ALIGN: usize = 8;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..8).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[i64; 1] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for OneLong {
+    nino::raw_read!();
+}
+
+impl NinoWrite for OneLong {
+    nino::raw_write!();
+}
+
+impl J for OneLong {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.OneLong"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.TwoPadded`: raw, 32 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct TwoPadded {
+    pub item: [Padded; 2],
+}
+
+impl nino::Raw for TwoPadded {
+    const SIZE: usize = 32;
+    const ALIGN: usize = 8;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..32).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[Padded; 2] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for TwoPadded {
+    nino::raw_read!();
+}
+
+impl NinoWrite for TwoPadded {
+    nino::raw_write!();
+}
+
+impl J for TwoPadded {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.TwoPadded"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.TwoThrees`: raw, 24 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct TwoThrees {
+    pub item: [ThreeInts; 2],
+}
+
+impl nino::Raw for TwoThrees {
+    const SIZE: usize = 24;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..24).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[ThreeInts; 2] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for TwoThrees {
+    nino::raw_read!();
+}
+
+impl NinoWrite for TwoThrees {
+    nino::raw_write!();
+}
+
+impl J for TwoThrees {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.TwoThrees"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.ThreeFlagged`: raw, 12 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct ThreeFlagged {
+    pub item: [Flagged; 3],
+}
+
+impl nino::Raw for ThreeFlagged {
+    const SIZE: usize = 12;
+    const ALIGN: usize = 2;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..12).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[Flagged; 3] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for ThreeFlagged {
+    nino::raw_read!();
+}
+
+impl NinoWrite for ThreeFlagged {
+    nino::raw_write!();
+}
+
+impl J for ThreeFlagged {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.ThreeFlagged"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.ThreeMaybe`: raw, 24 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct ThreeMaybe {
+    pub item: [Option<i32>; 3],
+}
+
+impl nino::Raw for ThreeMaybe {
+    const SIZE: usize = 24;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..24).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[Option<i32>; 3] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for ThreeMaybe {
+    nino::raw_read!();
+}
+
+impl NinoWrite for ThreeMaybe {
+    nino::raw_write!();
+}
+
+impl J for ThreeMaybe {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.ThreeMaybe"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.TwoPrices`: raw, 32 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct TwoPrices {
+    pub item: [nino::Decimal; 2],
+}
+
+impl nino::Raw for TwoPrices {
+    const SIZE: usize = 32;
+    const ALIGN: usize = 8;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..32).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[nino::Decimal; 2] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for TwoPrices {
+    nino::raw_read!();
+}
+
+impl NinoWrite for TwoPrices {
+    nino::raw_write!();
+}
+
+impl J for TwoPrices {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.TwoPrices"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.TwoKinds`: raw, 2 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct TwoKinds {
+    pub item: [u8; 2],
+}
+
+impl nino::Raw for TwoKinds {
+    const SIZE: usize = 2;
+    const ALIGN: usize = 1;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..2).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[u8; 2] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for TwoKinds {
+    nino::raw_read!();
+}
+
+impl NinoWrite for TwoKinds {
+    nino::raw_write!();
+}
+
+impl J for TwoKinds {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.TwoKinds"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.FiveSevens`: raw, 40 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct FiveSevens {
+    pub item: [Seven; 5],
+}
+
+impl nino::Raw for FiveSevens {
+    const SIZE: usize = 40;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..40).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        if [35, 36, 37, 38, 39].iter().any(|&i| b.get(i) != Some(&0)) {
+            return Err(Error::of(ErrorKind::InvalidBits));
+        }
+        Ok(Self { item: <[Seven; 5] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for FiveSevens {
+    nino::raw_read!();
+}
+
+impl NinoWrite for FiveSevens {
+    nino::raw_write!();
+}
+
+impl J for FiveSevens {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.FiveSevens"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.Quad`: raw, 16 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct Quad {
+    pub item: [f32; 4],
+}
+
+impl nino::Raw for Quad {
+    const SIZE: usize = 16;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..16).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        Ok(Self { item: <[f32; 4] as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.item, o);
+        }
+    }
+}
+
+impl NinoRead for Quad {
+    nino::raw_read!();
+}
+
+impl NinoWrite for Quad {
+    nino::raw_write!();
+}
+
+impl J for Quad {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Quad"));
+        m.insert("Item".into(), self.item.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.HoldsInline`: raw, 20 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct HoldsInline {
+    pub before: u8,
+    pub values: ThreeInts,
+    pub after: i32,
+}
+
+impl nino::Raw for HoldsInline {
+    const SIZE: usize = 20;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..20).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        if [1, 2, 3].iter().any(|&i| b.get(i) != Some(&0)) {
+            return Err(Error::of(ErrorKind::InvalidBits));
+        }
+        Ok(Self {
+            before: <u8 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+            values: <ThreeInts as nino::Raw>::decode_raw(b.get(4..).unwrap_or_default())?,
+            after: <i32 as nino::Raw>::decode_raw(b.get(16..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.before, o);
+        }
+        if let Some(o) = out.get_mut(4..) {
+            nino::Raw::encode_raw(&self.values, o);
+        }
+        if let Some(o) = out.get_mut(16..) {
+            nino::Raw::encode_raw(&self.after, o);
+        }
+    }
+}
+
+impl NinoRead for HoldsInline {
+    nino::raw_read!();
+}
+
+impl NinoWrite for HoldsInline {
+    nino::raw_write!();
+}
+
+impl J for HoldsInline {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.HoldsInline"));
+        m.insert("Before".into(), self.before.j());
+        m.insert("Values".into(), self.values.j());
+        m.insert("After".into(), self.after.j());
         Value::Object(m)
     }
 }
@@ -6500,6 +7488,100 @@ impl J for Nested {
     }
 }
 
+/// `Conformance.Flagged`: raw, 4 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct Flagged {
+    pub id: i16,
+    pub on: bool,
+}
+
+impl nino::Raw for Flagged {
+    const SIZE: usize = 4;
+    const ALIGN: usize = 2;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..4).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        if [3].iter().any(|&i| b.get(i) != Some(&0)) {
+            return Err(Error::of(ErrorKind::InvalidBits));
+        }
+        Ok(Self {
+            id: <i16 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())?,
+            on: <bool as nino::Raw>::decode_raw(b.get(2..).unwrap_or_default())?,
+        })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.id, o);
+        }
+        if let Some(o) = out.get_mut(2..) {
+            nino::Raw::encode_raw(&self.on, o);
+        }
+    }
+}
+
+impl NinoRead for Flagged {
+    nino::raw_read!();
+}
+
+impl NinoWrite for Flagged {
+    nino::raw_write!();
+}
+
+impl J for Flagged {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Flagged"));
+        m.insert("Id".into(), self.id.j());
+        m.insert("On".into(), self.on.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.Seven`: raw, 7 bytes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct Seven {
+    pub a: i32,
+}
+
+impl nino::Raw for Seven {
+    const SIZE: usize = 7;
+    const ALIGN: usize = 4;
+
+    fn decode_raw(b: &[u8]) -> Result<Self> {
+        let b = b.get(..7).ok_or_else(|| Error::of(ErrorKind::UnexpectedEnd))?;
+        if [4, 5, 6].iter().any(|&i| b.get(i) != Some(&0)) {
+            return Err(Error::of(ErrorKind::InvalidBits));
+        }
+        Ok(Self { a: <i32 as nino::Raw>::decode_raw(b.get(0..).unwrap_or_default())? })
+    }
+
+    fn encode_raw(&self, out: &mut [u8]) {
+        if let Some(o) = out.get_mut(0..) {
+            nino::Raw::encode_raw(&self.a, o);
+        }
+    }
+}
+
+impl NinoRead for Seven {
+    nino::raw_read!();
+}
+
+impl NinoWrite for Seven {
+    nino::raw_write!();
+}
+
+impl J for Seven {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Seven"));
+        m.insert("A".into(), self.a.j());
+        Value::Object(m)
+    }
+}
+
 /// The types whose cases tests/generated.rs runs (the code nino-gen writes) and this emulation skips.
 pub const NOT_EMULATED: &[&str] = &[
     "Conformance.BagHolder",
@@ -6519,6 +7601,7 @@ pub fn with_type<R>(name: &str, f: impl Visit<R>) -> Option<R> {
     Some(match name {
         "Conformance.Animal" => f.visit::<Option<AnimalRef>>(),
         "Conformance.BigValues" => f.visit::<Option<Box<BigValues>>>(),
+        "Conformance.BufferedLabel" => f.visit::<BufferedLabel>(),
         "Conformance.Bytes" => f.visit::<Option<Box<Bytes>>>(),
         "Conformance.Chain" => f.visit::<Option<Box<Chain>>>(),
         "Conformance.Collections" => f.visit::<Option<Box<Collections>>>(),
@@ -6526,8 +7609,13 @@ pub fn with_type<R>(name: &str, f: impl Visit<R>) -> Option<R> {
         "Conformance.Empties" => f.visit::<Option<Box<Empties>>>(),
         "Conformance.EmptyStruct" => f.visit::<EmptyStruct>(),
         "Conformance.Enums" => f.visit::<Option<Box<Enums>>>(),
+        "Conformance.FixedBuffers" => f.visit::<Option<Box<FixedBuffers>>>(),
         "Conformance.Floats" => f.visit::<Option<Box<Floats>>>(),
+        "Conformance.HoldsBuffers" => f.visit::<HoldsBuffers>(),
+        "Conformance.HoldsInline" => f.visit::<HoldsInline>(),
+        "Conformance.InlineArrays" => f.visit::<Option<Box<InlineArrays>>>(),
         "Conformance.Integers" => f.visit::<Option<Box<Integers>>>(),
+        "Conformance.KeyedBuffers" => f.visit::<KeyedBuffers>(),
         "Conformance.KeyedChain" => f.visit::<Option<Box<KeyedChain>>>(),
         "Conformance.KeyedHolder" => f.visit::<Option<Box<KeyedHolder>>>(),
         "Conformance.KeyedStruct" => f.visit::<KeyedStruct>(),
@@ -6544,6 +7632,7 @@ pub fn with_type<R>(name: &str, f: impl Visit<R>) -> Option<R> {
         "Conformance.Outer" => f.visit::<Option<Box<Outer>>>(),
         "Conformance.Padded" => f.visit::<Padded>(),
         "Conformance.Point" => f.visit::<Option<Box<Point>>>(),
+        "Conformance.Quad" => f.visit::<Quad>(),
         "Conformance.RawOptional" => f.visit::<RawOptional>(),
         "Conformance.RawOptionals" => f.visit::<Option<Box<RawOptionals>>>(),
         "Conformance.RecordChain" => f.visit::<Option<Box<RecordChain>>>(),

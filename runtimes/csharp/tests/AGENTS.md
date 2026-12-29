@@ -76,22 +76,24 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              runs every contiguous collection writes through (RunTests: every collection with every
                              element kind, free entries, the polymorphic run loop's keys and bytes, composites'
                              dispatch bit, pairs in lists and arrays taking a dictionary's paths, hostile pairs on every
-                             dictionary read), the string run kernels over strings and pairs holding them
+                             dictionary read), the item loops over strings and pairs holding them
                              (CursorTests: every string, UTF-8, raw and block pairing, [NinoUtf8] members, sorted and
                              concurrent dictionaries, merges, hostile pairs, and hostile runs: bad lengths at any string
                              rejected before one is read, invalid UTF-8, repeated keys; tuple objects, alone and in runs,
-                             against their items' own writes and reads), the flat kernels of classes
+                             against their items' own writes and reads), the item loops of classes
                              whose body is flat (FlatTests, with Subset's FlatTypes.cs: bytes against the generated
-                             body, which runs take the kernels (their drivers on the stack), subtypes, reuse, sets, runs
+                             body, which runs take the loops (no element-by-element frame), subtypes, reuse, sets, runs
                              past the inline depth, hostile data; FlatTests.Bodies.cs: keyed, version-tolerant and
                              nested bodies, across versions, hostile bytes read alike by the flat and generated reads;
                              FlatTests.Blocks.cs: bools, raw structs and NinoNullable members in blocks, their checks
                              on every cut and bad flag; FlatTests.Raw.cs: raw-only classes nested as blocks in flat
                              bodies, against generated twins, reuse, every cut, subtypes and hostile headers read alike
-                             both ways; FlatTests.Cached.cs: runs reached through CachedFormatter (another
-                             assembly's types) take the kernels and the run loop, the same bytes, every cut; Untrusted
-                             mode in
-                             UntrustedModeTests), the prefetch of long top-level
+                             both ways; FlatTests.SplitBodies.cs: raw-only classes whose body lies in pieces, in runs,
+                             dictionaries and sets, growing at every byte, with nulls, reuse, data behind the run,
+                             every cut and bad flag; FlatTests.CalledParts.cs: bodies longer than one run loop has
+                             locals for, whose parts are called; FlatTests.Cached.cs: runs reached through
+                             CachedFormatter (another assembly's types) take the kernels and the run loop, the same
+                             bytes, every cut; Untrusted mode in UntrustedModeTests), the prefetch of long top-level
                              arrays
                              and lists of scattered objects and the
                              interceptors that route them there (PrefetchTests), the gather of collections that are not
@@ -110,8 +112,9 @@ Layout/                      raw structs, padding, the portable (canonical) layo
                              (BlockStructTests: their kernels too, runs of every length between inaccessible pages),
                              composites that compose their kind from raw and block items (CompositeBlockTests: tuples,
                              pairs, generic structs, with Subset's GenericBlock types), fixed-size types and the
-                             composites written at their exact size (FixedSizeTests: tuples, pairs, generic structs and
-                             tuple objects of fixed items), the unmanaged constraint, top-level fast paths, NinoUnsafe's
+                             composites and arrays of classes written at their exact size (FixedSizeTests: tuples,
+                             pairs, generic structs and tuple objects of fixed items, arrays with and without a null),
+                             the unmanaged constraint, top-level fast paths, NinoUnsafe's
                              block copies at every 4 KB distance (BlockCopyTests)
 Polymorphism/                inheritance, dispatch (DispatchTests; DispatchTests.Runs.cs: runs through a base's type
                              table and bodies a run loop calls, against each value written alone, the buffer growing at
@@ -131,15 +134,17 @@ Generator/                   the generator, the analyzer and the code fixes: inc
                              (IncrementalGeneratorTests), the runtimes/csharp/tools/CodeGen output checks (*FormattersGenerationTests)
   Analyzer/                  AnalyzerTests (every rule; the AnalyzerReleases files), a partial file per group of rules
                              (Types, Construction, Members, Utf8, InterfaceMembers, Vectors, Features, Pooling,
-                             Registrations, Unions: C# 15, net11.0); the callbacks' rules and fixes (CallbackAnalyzerTests: NINO038-NINO044)
+                             Registrations, RepeatedFields, Unions: C# 15, net11.0); the callbacks' rules and fixes (CallbackAnalyzerTests: NINO038-NINO044)
   CodeFixes/                 CodeFixTests, a partial file per group of fixes (Types, Members, Annotations, Utf8,
                              InterfaceMembers, WeakTolerance, Features, Pooling)
   LayoutBaseline/            the layout baseline: LayoutRulesTests (its rules and TOML on the shared sources, linked),
                              LayoutAnalyzerTests (NINO034-NINO037, their fixes and the refactoring),
                              LayoutBaselineTests, LayoutMatchesParityTests (LayoutEmitter.Matches against Emit)
   GeneratedCode/             what the emitted code does: regions only patched (PatchOnlyRegionTests), formatters that
-                             keep the read context (ReadContextParityTests), __Top twins (TopLevelInlineTests),
-                             receiver aliases (ReceiverAliasTests)
+                             keep the read context (ReadContextParityTests), whole-payload calls, outlined bodies and
+                             their interceptors (TopLevelInlineTests),
+                             receiver aliases (ReceiverAliasTests), windows that hold raw and variable members, and
+                             a class's header with them, at every buffer capacity (WriteWindowTests)
 Corner/                      corner cases grouped into Api/, Layout/, Modeling/, and ObjectGraphs/;
                              CornerCompiler builds in-memory fixtures, and Modeling/ShapeMatrixTests.cs
                              generates, compiles and round-trips type hierarchies
@@ -162,6 +167,9 @@ Nino.UnitTests.csproj        targets, references (Nino.Core, Immutable, UnityTyp
   (`platforms`, references/layouts.md).
 - A hostile-input check asserts the exact exception type (`Assert.ThrowsExactly<NinoDataException>`); the caller's
   mistakes and the write side throw `InvalidOperationException`.
+- A test never asserts that a frame is on a stack: CI also runs the suite in Release with
+  `DOTNET_TieredCompilation=0`, where the JIT may inline it. It asserts that a frame is missing, or calls the hook
+  itself (`FlatTests.Raw.cs`, `ReadRun`).
 - A new way to declare a type adds a dimension to `Corner/Modeling/ShapeMatrixTests.cs`; a new path through a runtime's
   internals adds a case with known contents and a `FastPaths` row to `Nino.RuntimeTests`.
 - Test classes run side by side, the methods of one class in sequence (`Infrastructure/MSTestSettings.cs`). A test

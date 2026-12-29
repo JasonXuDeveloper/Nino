@@ -167,7 +167,7 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadStrings(TSet set, int length, ref Reader reader) =>
-            reader.UnsafeAdvance(NinoStringRuns.ReadSet(Unsafe.As<HashSet<string>>(set), length,
+            reader.UnsafeAdvance(NinoStringTables.ReadSet(Unsafe.As<HashSet<string>>(set), length,
                 ref reader.Peek(), reader.Remaining, typeof(TFormatter) == typeof(Utf8StringFormatter)));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

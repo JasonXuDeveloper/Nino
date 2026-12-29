@@ -58,7 +58,7 @@ namespace Nino.UnitTests
 
     /// <summary>
     /// Strings in either encoding, and pairs of a string with a string, a raw value or a block, are written and read by
-    /// the string run kernels (<see cref="NinoStringRuns"/>, #355), each item at its offset in the element, their data,
+    /// the item loops (<see cref="NinoItemRuns"/>, #355), each item at its offset in the element, their data,
     /// position and end in registers: the bytes of the formatters' own writes, every collection that reaches them
     /// (arrays, lists, sets, dictionaries and the pairs of sorted and concurrent ones), new and reused, and hostile
     /// data: every length of a run checked before a string is allocated, truncated data, invalid UTF-8, repeated keys
@@ -378,7 +378,7 @@ namespace Nino.UnitTests
 
         /// <summary>
         /// Value tuples of three items or more whose items are strings, raw values, blocks and slots' values take the
-        /// string run kernels (<see cref="NinoItems"/>) in arrays and lists: the bytes of each item's own write, read
+        /// item loops (<see cref="NinoItems"/>) in arrays and lists: the bytes of each item's own write, read
         /// back new and over existing values, and every cut of the data rejected.
         /// </summary>
         [TestMethod]
@@ -926,8 +926,9 @@ namespace Nino.UnitTests
         private readonly struct ComplementFormatter : INinoFormatter<int>
         {
             public bool HasCursorItem => true;
-            public bool Leaves => false;
-            public int RequiredWriteSpace => sizeof(int);
+            public int FixedBytes => sizeof(int);
+            public NinoLeaves Leaves => NinoLeaves.None;
+            public int WriteSpace => sizeof(int);
 
             public void Serialize(int value, ref Writer writer) =>
                 default(UnmanagedFormatter<int>).Serialize(~value, ref writer);
@@ -938,20 +939,20 @@ namespace Nino.UnitTests
                 value = ~value;
             }
 
-            public long MaxSize(ref byte item) => sizeof(int);
-
-            public int WriteAt(ref byte destination, int available, ref byte item)
+            public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+                ref Writer writer)
             {
                 int encoded = ~Unsafe.As<byte, int>(ref item);
-                return default(NinoStructItem<int>).WriteAt(ref destination, available, ref Unsafe.As<int, byte>(ref encoded));
+                return default(NinoStructItem<int>).UnsafeWrite(ref Unsafe.As<int, byte>(ref encoded), ref cursor, at,
+                    space, open, ref writer);
             }
 
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
             {
-                int read = default(NinoStructItem<int>).ReadAt(ref source, available, ref item, fresh);
+                default(NinoStructItem<int>).UnsafeRead(ref cursor, ref item, fresh);
                 ref int value = ref Unsafe.As<byte, int>(ref item);
                 value = ~value;
-                return read;
+                return true;
             }
         }
 

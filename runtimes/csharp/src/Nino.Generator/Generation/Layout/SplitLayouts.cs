@@ -179,7 +179,7 @@ internal static class SplitLayouts
     {
         if (IsNullable(type))
             return type.TypeArguments;
-        var fields = InstanceFields(type).Where(f => !f.IsFixedSizeBuffer).Select(f => f.Type).ToList();
+        var fields = InstanceFields(type).Select(static f => MemberCollector.MemberType(f)!).ToList();
         return fields.Count == 0 && type.IsGenericType ? TypeNames.AllTypeArguments(type) : fields;
     }
 

@@ -1,0 +1,27 @@
+{
+  "case": "struct-root-holds-inline-array",
+  "description": "A raw struct holding an [InlineArray] between other fields: every element at its place.",
+  "type": "Conformance.HoldsInline",
+  "features": [
+    "raw-struct",
+    "repeated"
+  ],
+  "size": 20,
+  "roundTrip": true,
+  "layouts": {
+    "Conformance.HoldsInline": "format=Positional; header=None; trackReferences=false; raw=true; id=0x5DB12B13; deferrable=false; members=raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)}"
+  },
+  "value": {
+    "$type": "Conformance.HoldsInline",
+    "Before": 255,
+    "Values": {
+      "$type": "Conformance.ThreeInts",
+      "Item": [
+        7,
+        8,
+        -7
+      ]
+    },
+    "After": -1
+  }
+}

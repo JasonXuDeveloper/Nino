@@ -95,8 +95,8 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Whether the formatter writes strings, in the default encoding or UTF-8
-        /// (<see cref="Utf8StringFormatter"/>): a run of them is moved by the string run kernels
-        /// (<see cref="NinoStringRuns"/>), one call not generic over the element. A <c>typeof</c>, as
+        /// (<see cref="Utf8StringFormatter"/>): a run of them is moved by the item loops
+        /// (<see cref="NinoItemRuns"/>), one call not generic over the element. A <c>typeof</c>, as
         /// <see cref="IsString"/>: a constant in code shared over a class too, where a field of this class is not.
         /// The private <c>NinoRuns.Write</c> and <see cref="NinoCollections.WriteSpan{T,TFormatter}"/>, inlined into
         /// every collection's write, write the two tests out: the JIT folds those while it imports the method, and a
@@ -118,7 +118,7 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// <see cref="INinoFormatter.HasCursorRun"/>: pairs whose runs the string run kernels move
+        /// <see cref="INinoFormatter.HasCursorRun"/>: pairs whose runs the item loops move
         /// (<see cref="NinoCursor.Own{T,TFormatter}"/>).
         /// </summary>
         public static readonly bool Cursor = default(TFormatter).HasCursorRun;
@@ -131,7 +131,9 @@ namespace Nino.Core.Internal
         /// generated loop.</summary>
         public static readonly bool Runs = default(TFormatter).HasRunLoop;
 
-        public static readonly bool KeyedRuns = Runs || default(TFormatter).HasKeyedRunLoop;
+        /// <summary><see cref="INinoFormatter.HasKeyedRunLoop"/>: that loop writes a key in front of each
+        /// value.</summary>
+        public static readonly bool KeyedRuns = default(TFormatter).HasKeyedRunLoop;
 
         /// <summary><see cref="INinoKeyedRuns"/>, where it has such a loop: a key costs its run one more item, not a
         /// write of its own.</summary>
@@ -141,9 +143,6 @@ namespace Nino.Core.Internal
         /// <summary>Whether that loop is a polymorphic base's, where a key of four or eight bytes costs one more item and
         /// any other a call (<see cref="NinoDispatch.WriteEntries{TCases}"/>).</summary>
         public static readonly bool WordKeyRuns = Runs && (Traits & NinoBodyTraits.Dispatches) != 0;
-#if NET8_0_OR_GREATER
-        public static readonly bool DenseWriteRuns = default(TFormatter).HasDenseWriteRun;
-#endif
         public static readonly bool NodeWrite = default(TFormatter).HasNodeWrite;
 
         /// <summary><see cref="INinoFormatter.HasReadRun"/>: the values of a run in a row read in one generated
@@ -161,17 +160,8 @@ namespace Nino.Core.Internal
             typeof(TFormatter).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
                 { Tool: "Nino.Generator.KeyedReadRun", Version: "1" };
 
-        /// <summary><see cref="INinoFormatter.HasFlat"/>: a class whose runs the flat kernels move.</summary>
+        /// <summary><see cref="INinoFormatter.HasFlat"/>: a class whose runs the item loops move.</summary>
         public static readonly bool Flat = default(TFormatter).HasFlat;
-
-        public static readonly bool StridedFlat = default(TFormatter).HasStridedFlat;
-
-        /// <summary>
-        /// Whether the formatter is <see cref="CachedFormatter{T}"/>, which forwards a run to the registered formatter's
-        /// hooks in a virtual call (#440): a run of one class is read through the virtual call it makes per value anyway.
-        /// </summary>
-        public static readonly bool Forwards =
-            typeof(TFormatter).IsGenericType && typeof(TFormatter).GetGenericTypeDefinition() == typeof(CachedFormatter<>);
 
         /// <summary><see cref="INinoFormatter.RecyclesItems"/>: a dropped value's items recycled
         /// (<see cref="NinoRecycler"/>).</summary>
@@ -198,7 +188,7 @@ namespace Nino.Core.Internal
         public static readonly int DispatchPrefetchThreshold = Math.Max(NinoPrefetch.LongRun - 1, PrefetchThreshold);
 
         // A nested serializer can call the same loop again. Keep those calls inline.
-        public static readonly bool OutlineRow = (Traits & NinoBodyTraits.CursorRow) != 0 ||
+        public static readonly bool OutlineRow = typeof(INinoCursorBody).IsAssignableFrom(typeof(TFormatter)) ||
             PrefetchThreshold != int.MaxValue &&
             (Traits & (NinoBodyTraits.Nests | NinoBodyTraits.Deferrable)) !=
             (NinoBodyTraits.Nests | NinoBodyTraits.Deferrable) && (Traits & NinoBodyTraits.Dispatches) == 0;
@@ -247,6 +237,10 @@ namespace Nino.Core.Internal
             NinoElementKind.Block => NinoBlockPlan<T, TFormatter>.Size,
             _ => -1,
         };
+
+        /// <summary><see cref="NinoCursor.Item{T,TFormatter}"/>, which reads the fields above: a field, which the JIT
+        /// folds while it imports a test of it.</summary>
+        public static readonly bool Item = NinoCursor.Item<T, TFormatter>();
 
         /// <summary><see cref="NinoElements.MinWireSize{T,TFormatter}"/>: the fewest bytes an element takes.</summary>
         public static readonly int MinWire = Math.Max(Stride, 1);

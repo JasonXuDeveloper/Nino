@@ -29,15 +29,25 @@ func ReadPrimitives[T Primitive](r *Reader) []T {
 	return v
 }
 
-// ReadPrimitivesInto reads len(dst) primitives, a block without a length, into dst.
+// ReadPrimitivesInto reads len(dst) primitives, a block without a length, into dst (zeros on a failure).
 func ReadPrimitivesInto[T Primitive](r *Reader, dst []T) {
 	var zero T
 	size := int(unsafe.Sizeof(zero))
 	b := r.Take(len(dst) * size)
 	if len(b) != len(dst)*size {
+		clear(dst)
 		return
 	}
 	decodePrimitives(dst, b)
+}
+
+// PrimitivesAt decodes len(dst) primitives from the start of b, a block taken by the caller, into dst (nothing when
+// b is shorter): an array field of a raw struct.
+func PrimitivesAt[T Primitive](b []byte, dst []T) {
+	var zero T
+	if len(b) >= len(dst)*int(unsafe.Sizeof(zero)) {
+		decodePrimitives(dst, b)
+	}
 }
 
 // WritePrimitives writes an array or list of primitives: length, then one block (nil is null).
@@ -59,6 +69,14 @@ func WritePrimitivesRaw[T Primitive](w *Writer, v []T) {
 		return
 	}
 	encodePrimitives(b, v)
+}
+
+// PutPrimitives encodes v at the start of b (nothing when b is shorter), as [PrimitivesAt] decodes it.
+func PutPrimitives[T Primitive](b []byte, v []T) {
+	var zero T
+	if len(b) >= len(v)*int(unsafe.Sizeof(zero)) {
+		encodePrimitives(b, v)
+	}
 }
 
 // decodePrimitives fills v from b (len(v) * size bytes).

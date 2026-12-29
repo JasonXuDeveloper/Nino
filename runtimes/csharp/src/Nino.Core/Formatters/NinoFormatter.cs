@@ -31,13 +31,13 @@ namespace Nino.Core
         /// </summary>
         bool HasSealedRunItem => false;
 
-        bool INinoItem.Leaves => false;
-        int INinoItem.RequiredWriteSpace => throw new NotSupportedException();
-        long INinoItem.MaxSize(ref byte item) => throw new NotSupportedException();
-        int INinoItem.WriteAt(ref byte destination, int available, ref byte item) =>
+        int INinoReadItem.FixedBytes => throw new NotSupportedException();
+        NinoLeaves INinoItemLeaves.Leaves => NinoLeaves.None;
+        bool INinoReadItem.UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh) =>
             throw new NotSupportedException();
-        int INinoItem.ReadAt(ref byte source, int available, ref byte item, bool fresh) =>
-            throw new NotSupportedException();
+        int INinoWriteItem.WriteSpace => throw new NotSupportedException();
+        int INinoWriteItem.UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer) => throw new NotSupportedException();
 
         /// <summary>
         /// What a value's body does, as <see cref="NinoBodyTraits"/> flags (a constant):
@@ -51,26 +51,41 @@ namespace Nino.Core
         int BodyTraits => NinoBodyTraits.Nests;
 
         /// <summary>
-        /// Whether <see cref="WriteRun"/> writes the values of a run of a collection's storage in one loop (false, the
-        /// default): generated polymorphic formatters and built-in groups such as arrays and lists. Each handles its
-        /// inner payload with the writer in a local. Called once.
+        /// Whether the values of a run of a collection's storage are written in one loop: <see cref="WriteRun"/> and
+        /// <see cref="WriteRow"/>, and the formatter then implements both. Generated formatters of flat classes and
+        /// structs (<see cref="HasFlat"/>, the default), of polymorphic bases and of raw bodies, built-in groups such as
+        /// arrays and lists, composites of items (a pair, a tuple). Called once.
         /// </summary>
-        bool HasRunLoop => false;
-
-        /// <summary>Whether <see cref="WriteRun"/> handles a keyed run even when an unkeyed run uses the ordinary loop.</summary>
-        internal bool HasKeyedRunLoop => false;
+        bool HasRunLoop => HasFlat;
 
         /// <summary>
-        /// Writes each value of <paramref name="run"/> (a reference of the formatter's type: an array's, a list's, a
-        /// ring half's, a set's or a dictionary's values, each after its key where <see cref="NinoRun.Key"/> says one
-        /// is there) as <see cref="INinoFormatter{T}.Serialize"/> writes one, skipping free entries. Called only where
-        /// <see cref="HasRunLoop"/> is true or a keyed run has <see cref="HasKeyedRunLoop"/>, with the run not empty
-        /// and the count already written. Not generic: one
-        /// member serves every collection and every key Nino.Core writes as its bytes or a string, through a
-        /// constrained call even from code shared over a class (IL2CPP 2022.3 cannot build a generic default member,
-        /// #405).
+        /// Whether <see cref="WriteRun"/> writes a key in front of each value (<see cref="NinoRun.Key"/>), also where a
+        /// run without keys takes the ordinary loop (<see cref="HasRunLoop"/> false). Called once.
         /// </summary>
-        void WriteRun(NinoRun run, ref Writer writer) => NinoThrow.MissingCapability(null, nameof(WriteRun));
+        bool HasKeyedRunLoop => false;
+
+        /// <summary>
+        /// Writes each value of <paramref name="run"/> (an array's, a list's, a ring half's, a set's or a dictionary's
+        /// values, each after its key where <see cref="NinoRun.Key"/> says one is there) as
+        /// <see cref="INinoFormatter{T}.Serialize"/> writes one, skipping free entries. Called only where
+        /// <see cref="HasRunLoop"/> is true or, for a run with keys, <see cref="HasKeyedRunLoop"/>, with the run not
+        /// empty and the count already written. The run by <c>in</c>: one passed by value is copied with loads wider
+        /// than the stores that just built it, which the CPU cannot forward. Not generic: one member serves every
+        /// collection and every key Nino.Core writes as its bytes or a string, through a constrained call even from
+        /// code shared over a class (IL2CPP 2022.3 cannot build a generic default member, #405).
+        /// </summary>
+        void WriteRun(in NinoRun run, ref Writer writer) => NinoThrow.MissingCapability(null, nameof(WriteRun));
+
+        /// <summary>
+        /// As <see cref="WriteRun"/>, <paramref name="count"/> values in a row (at least one), without keys or free
+        /// entries: what most runs are. In registers: a descriptor read right after it was stored made runs of three
+        /// values take twice as long. After that count where <paramref name="counted"/> (a constant at each call): the
+        /// loop writes it at its own cursor. A formatter without a loop of its own for a row hands it to
+        /// <see cref="WriteRun"/> (<see cref="NinoRun.WriteRow{TFormatter}"/>). Called only where
+        /// <see cref="HasRunLoop"/> is true.
+        /// </summary>
+        void WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+            NinoThrow.MissingCapability(null, nameof(WriteRow));
 
         /// <summary>Whether this generated dispatch can consume a walk of value slots.</summary>
         bool HasNodeWrite => false;
@@ -80,54 +95,31 @@ namespace Nino.Core
             where TWalk : struct, INinoNodeWalk =>
             throw new NotSupportedException();
 
-        /// <summary>Whether dense rows have a generated write entry without a run descriptor.</summary>
-        bool HasDenseWriteRun => false;
-
-        /// <summary>Writes a dense row, with the count already written.</summary>
-        void WriteDenseRun(ref byte first, int count, ref Writer writer) =>
-            NinoThrow.MissingCapability(null, nameof(WriteDenseRun));
-
         /// <summary>
-        /// Whether <see cref="ReadRun"/> reads the values of a run in one loop (false, the default): generated formatters
-        /// of non-generic polymorphic roots (the switch inline in the loop), and of generic polymorphic bases over a
-        /// closed instance whose code is shared (a type argument holding a class), whose loop lies in that instance's
-        /// own dispatch, as a <c>Tuple</c> over a class reads its run in its own code. Built-in groups also use it to
-        /// bring the inner read into the outer loop. Called once.
+        /// Whether <see cref="ReadRun"/> reads the values of a run in one loop: generated formatters of flat classes and
+        /// structs (<see cref="HasFlat"/>, the default), of non-generic polymorphic roots (the switch inline in the
+        /// loop), and of generic polymorphic bases over a closed instance whose code is shared (a
+        /// type argument holding a class), whose loop lies in that instance's own dispatch, as a <c>Tuple</c> over a
+        /// class reads its run in its own code. Built-in groups also use it to bring the inner read into the outer
+        /// loop. Called once.
         /// </summary>
-        bool HasReadRun => false;
+        bool HasReadRun => HasFlat;
 
         /// <summary>
-        /// Reads each value of <paramref name="run"/> (values in a row, every one in use, not empty; the count is the
-        /// caller's) in place as <see cref="INinoFormatter{T}.Deserialize"/> reads one. Called only where
-        /// <see cref="HasReadRun"/> is true. Not generic, as <see cref="WriteRun"/>: from code shared over a class the
-        /// call is the one indirect call per collection, never one per value.
+        /// Reads each value of <paramref name="run"/> (every one in use, not empty; the count is the caller's) in place
+        /// as <see cref="INinoFormatter{T}.Deserialize"/> reads one. Called only where <see cref="HasReadRun"/> is
+        /// true. Not generic, as <see cref="WriteRun"/>: from code shared over a class the call is the one indirect
+        /// call per collection, never one per value.
         /// </summary>
         void ReadRun(in NinoRun run, ref Reader reader) => NinoThrow.MissingCapability(null, nameof(ReadRun));
 
         /// <summary>
-        /// Whether a run of the formatter's values is written and read by the flat kernels (false, the default):
-        /// <see cref="WriteFlat"/> and <see cref="ReadFlat"/>. Generated formatters of classes and structs whose body is
-        /// flat (raw members, bools, raw T?s and strings: <see cref="NinoFlat{TLayout,TBody}"/>,
-        /// <see cref="NinoFlatValues{TBody}"/>, #355), a constant. Called once.
+        /// Whether the run loops are those of a chain of items (false, the default), and the formatter then has all
+        /// three (but <see cref="ReadRun"/> where its body reads as fast: <see cref="HasReadRun"/>): generated formatters of classes and structs whose body is flat (raw members, bools, raw T?s and
+        /// strings: <see cref="NinoFlat{TLayout,TBody}"/>, <see cref="NinoFlatValues{TBody}"/>, #355), a constant.
+        /// Called once.
         /// </summary>
         bool HasFlat => false;
-
-        /// <summary>Whether the flat hooks also accept strided storage and skip free entries when writing.</summary>
-        bool HasStridedFlat => false;
-
-        /// <summary>
-        /// Writes the values of <paramref name="run"/> (not empty, every one in use; the count is the caller's) through
-        /// the flat kernels. Called only where <see cref="HasFlat"/> is true. The writer by reference, as
-        /// <see cref="WriteRun"/>, and the run by <c>in</c>: a run passed by value is copied with loads wider than the
-        /// stores that just built it, which the CPU cannot forward.
-        /// </summary>
-        void WriteFlat(in NinoRun run, ref Writer writer) => NinoThrow.MissingCapability(null, nameof(WriteFlat));
-
-        /// <summary>
-        /// Reads the values of <paramref name="run"/> (not empty, values in a row) in place through the flat kernels,
-        /// as <see cref="WriteFlat"/>. Called only where <see cref="HasFlat"/> is true.
-        /// </summary>
-        void ReadFlat(in NinoRun run, ref Reader reader) => NinoThrow.MissingCapability(null, nameof(ReadFlat));
 
         /// <summary>
         /// The bytes an element of a long array or list brings into the cache (a constant: its object, and a line of
@@ -171,27 +163,17 @@ namespace Nino.Core
         internal bool HasExternalWrite => false;
 
         /// <summary>
-        /// Whether the formatter's values are pairs of items the string run kernels move (false, the default):
-        /// <see cref="WriteCursorRun"/> and <see cref="ReadCursorRun"/> (<see cref="NinoStringRuns"/>, #355), which take the
-        /// data and the bytes left rather than the writer or the reader, so their loops keep the data, position and end
-        /// in registers. Strings themselves are told by their formatters' types, raw and block values by their kind.
-        /// Nino.Core's alone (<see cref="KeyValuePairFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>). Called
-        /// once.
+        /// Whether the formatter's values are pairs of items the item loops move (false, the default):
+        /// <see cref="ReadCursorRun"/> (<see cref="NinoItemRuns"/>, #355), which takes the data and the bytes left
+        /// rather than the reader, so its loop keeps the data, position and end in registers. Strings themselves are
+        /// told by their formatters' types, raw and block values by their kind. Nino.Core's alone
+        /// (<see cref="KeyValuePairFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>). Called once.
         /// </summary>
         internal bool HasCursorRun => false;
 
         /// <summary>
-        /// Writes the values of <paramref name="run"/> (not empty; the count is the caller's) through the string run
-        /// kernels (<see cref="NinoItems"/>): one call per run, so in
-        /// code shared over a class only the call is indirect, never a value. The writer by reference. Called
-        /// only where <see cref="HasCursorRun"/> is true.
-        /// </summary>
-        internal void WriteCursorRun(scoped in NinoRun run, ref Writer writer) =>
-            NinoThrow.MissingCapability(null, nameof(WriteCursorRun));
-
-        /// <summary>
         /// Reads the values of <paramref name="run"/> (not empty, every one in use) in place from the data at
-        /// <paramref name="data"/> (<paramref name="end"/> bytes) through the string run kernels; returns the bytes
+        /// <paramref name="data"/> (<paramref name="end"/> bytes) through the item loops; returns the bytes
         /// read. Called only where <see cref="HasCursorRun"/> is true.
         /// </summary>
         internal int ReadCursorRun(scoped NinoRun run, ref byte data, int end)
@@ -224,7 +206,7 @@ namespace Nino.Core
     /// polymorphic bases (<see cref="INinoFormatter.HasRunLoop"/>) and the
     /// prefetch of long collections of classes (<see cref="INinoFormatter.PrefetchBytes"/>), implemented by generated
     /// formatters and Nino.Core's own where they apply; Nino.Core's formatters also have internal ones (slots, sized
-    /// and external top-level writes, the string run kernels of pairs).
+    /// and external top-level writes, the item loops of pairs).
     /// </para>
     /// <para>
     /// The rule that keeps the defaults free: a call to a default a struct does not override boxes the struct
@@ -327,15 +309,20 @@ namespace Nino.Core
         internal void CheckSlots(ref byte slots, int count) => NinoThrow.MissingCapability(typeof(T), nameof(CheckSlots));
 
         /// <summary>
-        /// Writes <paramref name="value"/> as a single value (<see cref="Serialize"/>'s bytes) at
-        /// <paramref name="destination"/>, which has room for <see cref="SlotStride"/> bytes; returns the bytes written:
-        /// a slot's value as an item of a composite in the string run kernels' cursor form (<c>NinoSlotItem</c>: a
-        /// dictionary's <c>int?</c> values beside its string keys). Called only where <see cref="SlotStride"/> is not -1.
+        /// Writes <paramref name="value"/> as a single value (<see cref="Serialize"/>'s bytes)
+        /// <paramref name="at"/> bytes after <paramref name="cursor"/>, where <see cref="SlotStride"/> bytes are free;
+        /// returns whether it has a value, which then takes <paramref name="size"/> bytes behind the presence byte: a
+        /// slot's value as an item of a composite in the item loops' cursor form (<c>NinoSlotItem</c>: a dictionary's
+        /// <c>int?</c> values beside its string keys). Called only where <see cref="SlotStride"/> is not -1. It takes
+        /// the bytes, not the <see cref="NinoWriteCursor"/>: .NET 8 drops the call from items without a slot only after
+        /// it chose the locals kept in memory, and a run of a value beside a string kept its cursor there (1.2 times
+        /// as long).
         /// </summary>
-        internal int WriteAt(ref byte destination, in T value)
+        internal bool WriteAt(ref byte cursor, int at, in T value, out int size)
         {
             NinoThrow.MissingCapability(typeof(T), nameof(WriteAt));
-            return 0;
+            size = 0;
+            return false;
         }
 
         /// <summary>
@@ -551,8 +538,17 @@ namespace Nino.Core
         internal virtual bool HasRunLoop => false;
 
         /// <summary><see cref="INinoFormatter.WriteRun"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
-        internal virtual void WriteRun(NinoRun run, ref Writer writer) =>
+        internal virtual void WriteRun(in NinoRun run, ref Writer writer) =>
             NinoThrow.MissingCapability(typeof(T), nameof(WriteRun));
+
+        /// <summary><see cref="INinoFormatter.WriteRow"/> of the wrapped struct formatter, as
+        /// <see cref="HasRunLoop"/>.</summary>
+        internal virtual void WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+            NinoThrow.MissingCapability(typeof(T), nameof(WriteRow));
+
+        /// <summary><see cref="INinoFormatter.HasKeyedRunLoop"/> of the wrapped struct formatter, as
+        /// <see cref="HasRunLoop"/>.</summary>
+        internal virtual bool HasKeyedRunLoop => false;
 
         /// <summary><see cref="INinoFormatter.HasReadRun"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
         internal virtual bool HasReadRun => false;
@@ -563,16 +559,6 @@ namespace Nino.Core
 
         /// <summary><see cref="INinoFormatter.HasFlat"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
         internal virtual bool HasFlat => false;
-
-        internal virtual bool HasStridedFlat => false;
-
-        /// <summary><see cref="INinoFormatter.WriteFlat"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
-        internal virtual void WriteFlat(in NinoRun run, ref Writer writer) =>
-            NinoThrow.MissingCapability(typeof(T), nameof(WriteFlat));
-
-        /// <summary><see cref="INinoFormatter.ReadFlat"/> of the wrapped struct formatter, as <see cref="HasRunLoop"/>.</summary>
-        internal virtual void ReadFlat(in NinoRun run, ref Reader reader) =>
-            NinoThrow.MissingCapability(typeof(T), nameof(ReadFlat));
     }
 
     /// <summary>Formatters of arrays whose elements are written as one raw block.</summary>
@@ -656,15 +642,17 @@ namespace Nino.Core
 
         internal override T Read(ReadOnlySpan<byte> data) => NinoDirect.Deserialize<T, TFormatter>(data);
 
-        // The run hooks CachedFormatter<T> forwards (#440); the queries read once into NinoKind's fields, the calls made
-        // only where they say the formatter has the hook. A flat base's runs go to its kernels, not to its run loop
-        // (which hands them to the kernels from four values on): through the loop, a run of one to three of its objects
-        // wrote in 1.5 to 2.0 times the time it took value by value through CachedFormatter, through the kernels in
-        // 0.80 to 1.10 (local, alternated).
-        internal sealed override bool HasRunLoop => NinoKind<TFormatter>.Runs && !NinoKind<TFormatter>.Flat;
+        // The run hooks CachedFormatter<T> forwards (#440): the queries read once into NinoKind's fields, the calls
+        // made only where they say the formatter has the hook.
+        internal sealed override bool HasRunLoop => NinoKind<TFormatter>.Runs;
 
-        internal sealed override void WriteRun(NinoRun run, ref Writer writer) =>
-            default(TFormatter).WriteRun(run, ref writer);
+        internal sealed override bool HasKeyedRunLoop => NinoKind<TFormatter>.KeyedRuns;
+
+        internal sealed override void WriteRun(in NinoRun run, ref Writer writer) =>
+            default(TFormatter).WriteRun(in run, ref writer);
+
+        internal sealed override void WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+            default(TFormatter).WriteRow(ref first, count, counted, ref writer);
 
         internal sealed override bool HasReadRun => NinoKind<TFormatter>.ReadRuns;
 
@@ -672,14 +660,6 @@ namespace Nino.Core
             default(TFormatter).ReadRun(in run, ref reader);
 
         internal sealed override bool HasFlat => NinoKind<TFormatter>.Flat;
-
-        internal sealed override bool HasStridedFlat => NinoKind<TFormatter>.StridedFlat;
-
-        internal sealed override void WriteFlat(in NinoRun run, ref Writer writer) =>
-            default(TFormatter).WriteFlat(in run, ref writer);
-
-        internal sealed override void ReadFlat(in NinoRun run, ref Reader reader) =>
-            default(TFormatter).ReadFlat(in run, ref reader);
     }
 
     /// <summary>Wraps a struct formatter as a <see cref="NinoFormatterBase{T}"/>.</summary>
@@ -785,11 +765,9 @@ namespace Nino.Core
     }
 
     /// <summary>
-    /// <see cref="StructFormatter{T,TFormatter}"/> of a generated formatter with a <c>__Top</c> twin
-    /// (<typeparamref name="TTop"/>), registered by generated code
-    /// (<see cref="NinoTypes.RegisterTop{T,TFormatter,TTop}"/>): the regular top-level calls write through
-    /// the twin, with the writer it creates (see <see cref="INinoTopFormatter{T}"/>); everything else through
-    /// <typeparamref name="TFormatter"/>.
+    /// <see cref="StructFormatter{T,TFormatter}"/> of a generated formatter, registered by generated code
+    /// (<see cref="NinoTypes.RegisterTop{T,TFormatter,TTop}"/>), whose regular top-level calls go through
+    /// <typeparamref name="TTop"/>, which creates their writer and reader (see <see cref="INinoTopFormatter{T}"/>).
     /// </summary>
     internal sealed class TopStructFormatter<T, TFormatter, TTop> : StructFormatterBase<T, TFormatter>
         where TFormatter : struct, INinoFormatter<T>
@@ -826,8 +804,26 @@ namespace Nino.Core
         // which generated code names directly, and a block's hooks are called per value.
         bool INinoFormatter.HasRunLoop => NinoTopFormatter<T>.Formatter.HasRunLoop;
 
-        void INinoFormatter.WriteRun(NinoRun run, ref Writer writer) =>
-            NinoTopFormatter<T>.Formatter.WriteRun(run, ref writer);
+        bool INinoFormatter.HasKeyedRunLoop => NinoTopFormatter<T>.Formatter.HasKeyedRunLoop;
+
+        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
+            NinoTopFormatter<T>.Formatter.WriteRun(in run, ref writer);
+
+        // A single value as one: a loop's entry on top of the forward wrote one flat class in up to 1.19 times the time
+        // of its virtual call (local, alternated). A read of one is told apart before the run is built
+        // (NinoRuns.UseReadRun).
+        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer)
+        {
+            if (count != 1)
+            {
+                NinoTopFormatter<T>.Formatter.WriteRow(ref first, count, counted, ref writer);
+                return;
+            }
+
+            if (counted)
+                writer.WriteLength(count);
+            NinoTopFormatter<T>.Formatter.Serialize(Unsafe.As<byte, T>(ref first), ref writer);
+        }
 
         bool INinoFormatter.HasReadRun => NinoTopFormatter<T>.Formatter.HasReadRun;
 
@@ -835,21 +831,5 @@ namespace Nino.Core
             NinoTopFormatter<T>.Formatter.ReadRun(in run, ref reader);
 
         bool INinoFormatter.HasFlat => NinoTopFormatter<T>.Formatter.HasFlat;
-
-        bool INinoFormatter.HasStridedFlat => NinoTopFormatter<T>.Formatter.HasStridedFlat;
-
-        // A single value as one: the kernels' entry on top of the forward wrote one flat class in up to 1.19 times the
-        // time of its virtual call (local, alternated). A read of one is told apart before the run is built
-        // (NinoRuns.ReadClasses, NinoKind.Forwards).
-        void INinoFormatter.WriteFlat(in NinoRun run, ref Writer writer)
-        {
-            if (run.Count == 1)
-                NinoTopFormatter<T>.Formatter.Serialize(Unsafe.As<byte, T>(ref run.First), ref writer);
-            else
-                NinoTopFormatter<T>.Formatter.WriteFlat(in run, ref writer);
-        }
-
-        void INinoFormatter.ReadFlat(in NinoRun run, ref Reader reader) =>
-            NinoTopFormatter<T>.Formatter.ReadFlat(in run, ref reader);
     }
 }

@@ -421,6 +421,12 @@ export class NinoReader {
     return new type(numbersBuffer, to, length);
   }
 
+  /** Fills `values` with the numbers at `at` (taken), copied in one block: a field that always holds as many. */
+  numbersAt(at: number, values: NinoNumbers): void {
+    const bytes = new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
+    bytes.set(this.data.subarray(at, at + bytes.length));
+    if (!littleEndian) swapBytes(bytes, 0, bytes.length, values.BYTES_PER_ELEMENT);
+  }
 
   /**
    * How many of `length` elements (a length checked against the bytes left) a collection allocates before reading

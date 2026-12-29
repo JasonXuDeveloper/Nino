@@ -11,7 +11,7 @@ namespace Nino.Core.Internal
     internal static class NinoCursor
     {
         /// <summary>
-        /// Whether <typeparamref name="TFormatter"/>'s values are moved by the string run kernels: strings, or a
+        /// Whether <typeparamref name="TFormatter"/>'s values are moved by the item loops: strings, or a
         /// composite whose items are (<see cref="INinoFormatter.HasCursorRun"/>, <see cref="NinoKind{TFormatter}.Cursor"/>:
         /// a pair, <see cref="KeyValuePairFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>). A JIT-time
         /// constant everywhere. The member is internal, so of the formatters of classes only Nino.Core's two string
@@ -36,10 +36,11 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Reads into <paramref name="value"/> (a string, or a value read as one) the value at
         /// <paramref name="source"/> (<paramref name="available"/> bytes) through its run item, the one cursor read of
-        /// an item (<see cref="INinoItem.ReadAt"/>: <see cref="NinoValueItem{T,TFormatter}"/>,
-        /// <see cref="NinoSlotItem{T,TFormatter,TSize}"/>, <see cref="NinoUtf8Item"/>, <see cref="NinoUtf16Item"/>), with its checks: too few bytes and values no write
-        /// makes are invalid data; an unchanged string is kept. Returns the bytes read. An item of a pair merged into an
-        /// existing dictionary (NinoDictionary.Refill), read apart.
+        /// an item (<see cref="INinoReadItem.UnsafeRead"/>: <see cref="NinoValueItem{T,TFormatter}"/>,
+        /// <see cref="NinoSlotItem{T,TFormatter,TSize}"/>, <see cref="NinoUtf8Item"/>, <see cref="NinoUtf16Item"/>),
+        /// with its checks: too few bytes and values no write makes are invalid data; an unchanged string is kept.
+        /// Returns the bytes read. An item of a pair merged into an existing dictionary (NinoDictionary.Refill), read
+        /// apart.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int ReadAt<T, TFormatter>(ref byte source, int available, ref T value)
@@ -60,48 +61,41 @@ namespace Nino.Core.Internal
             if (typeof(TFormatter) == typeof(StringFormatter))
                 return NinoUtf16Item.ReadAt(ref source, available, ref item, fresh: false, inlineReuse: true);
             if (!typeof(T).IsValueType || FormatterItem<TFormatter>())
-                return default(TFormatter).ReadAt(ref source, available, ref item, fresh: false);
-            return default(NinoScalarCursor<T, TFormatter>).ReadAt(ref source, available, ref item, fresh: false);
+                return NinoReadCursor.ReadAt<TFormatter>(ref source, available, ref item, fresh: false);
+            return NinoReadCursor.ReadAt<NinoScalarCursor<T, TFormatter>>(ref source, available, ref item,
+                fresh: false);
         }
 
-        /// <summary>
-        /// The most bytes <paramref name="value"/> takes at a cursor: an item held as a value (an object's, read through
-        /// its property) rather than in a slot. A constant but for strings and what holds them.
-        /// </summary>
+        /// <summary>The room a value's write at a cursor needs (<see cref="INinoWriteItem.WriteSpace"/>, a
+        /// constant).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static long MaxSize<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
-        {
-            // The formatter's type, which the JIT folds as it imports the call, before it inlines the other branches;
-            // a cast, not a view of the parameter's slot, which would keep the string on the stack.
-            if (typeof(TFormatter) == typeof(StringFormatter))
-                return NinoStrings.MaxSize(Unsafe.As<string>((object)value));
-            if (FormatterItem<TFormatter>())
-                return default(TFormatter).MaxSize(ref Unsafe.As<T, byte>(ref value));
-            return default(NinoScalarCursor<T, TFormatter>).RequiredWriteSpace;
-        }
+        public static int WriteSpace<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+            FormatterItem<TFormatter>()
+                ? default(TFormatter).WriteSpace
+                : default(NinoScalarCursor<T, TFormatter>).WriteSpace;
 
         /// <summary>
-        /// Writes <paramref name="value"/>, no string (its caller writes one with
-        /// <see cref="NinoStrings.WriteNonNull"/>, a call less deep), at <paramref name="destination"/>, as
-        /// <see cref="ReadAt{T,TFormatter}"/> reads one: <paramref name="available"/> bytes, at least
-        /// <see cref="MaxSize{T,TFormatter}"/>. Returns the bytes written.
+        /// Writes <paramref name="value"/>, held as a value (an object's, read through its property) rather than in a
+        /// slot, as <see cref="INinoWriteItem.UnsafeWrite"/> writes an item. No UTF-16 string: its caller writes one
+        /// with <see cref="NinoUtf16Item.WriteText"/>, a call less deep.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int WriteAt<T, TFormatter>(ref byte destination, int available, T value)
+        public static int Write<T, TFormatter>(T value, scoped ref NinoWriteCursor cursor, int at, int space,
+            ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
             // What NinoScalarCursor writes for a raw value, with two calls less to inline.
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && typeof(T) != typeof(bool) &&
                 NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw)
             {
-                NinoUnsafe.WriteValue(ref destination, 0, value);
-                return Unsafe.SizeOf<T>();
+                NinoUnsafe.WriteValue(ref cursor.Peek(out _), at, value);
+                return at + Unsafe.SizeOf<T>();
             }
 
             ref byte item = ref Unsafe.As<T, byte>(ref value);
-            if (FormatterItem<TFormatter>())
-                return default(TFormatter).WriteAt(ref destination, available, ref item);
-            return default(NinoScalarCursor<T, TFormatter>).WriteAt(ref destination, available, ref item);
+            return FormatterItem<TFormatter>()
+                ? default(TFormatter).UnsafeWrite(ref item, ref cursor, at, space, 0, ref writer)
+                : default(NinoScalarCursor<T, TFormatter>).UnsafeWrite(ref item, ref cursor, at, space, 0, ref writer);
         }
 
         /// <summary>Whether <see cref="Write{T,TFormatter}"/> takes it: a string, or a raw value, a block or a slot. A
@@ -116,23 +110,11 @@ namespace Nino.Core.Internal
         public static void Write<T, TFormatter>(ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (typeof(TFormatter) == typeof(StringFormatter))
-            {
-                default(NinoUtf16Item).WriteCursor(ref item, ref cursor, ref writer);
-            }
-            else if (typeof(TFormatter) == typeof(Utf8StringFormatter))
-            {
-                // Taken once: it is measured and then encoded, and a concurrent dictionary may replace it in between.
-                string text = Unsafe.As<byte, string>(ref item);
-                int size = Writer.Utf8MaxSize(text);
-                cursor.Advance(Writer.WriteUtf8At(ref cursor.Room(size, ref writer), size, text));
-            }
-            else
-            {
-                int size = default(NinoScalarCursor<T, TFormatter>).RequiredWriteSpace;
-                cursor.Advance(default(NinoScalarCursor<T, TFormatter>).WriteAt(ref cursor.Room(size, ref writer), size,
-                    ref item));
-            }
+            int space = WriteSpace<T, TFormatter>();
+            cursor.Room(space, ref writer);
+            cursor.Advance(FormatterItem<TFormatter>()
+                ? default(TFormatter).UnsafeWrite(ref item, ref cursor, 0, space, 0, ref writer)
+                : default(NinoScalarCursor<T, TFormatter>).UnsafeWrite(ref item, ref cursor, 0, space, 0, ref writer));
         }
 
         // The known formatter shapes fold even in a loop instantiated over a class. The optional capability
@@ -149,7 +131,7 @@ namespace Nino.Core.Internal
             typeof(T).IsValueType && NinoKind<TFormatter>.CursorItem;
 
         /// <summary>
-        /// Whether a value is an item the string run kernels move beside a string without a string of its own: a value
+        /// Whether a value is an item the item loops move beside a string without a string of its own: a value
         /// read as one (<see cref="NinoRuns.ScattersItems{T,TFormatter}"/>: <see cref="NinoValueItem{T,TFormatter}"/>)
         /// or a slot's value (a raw <c>T?</c>, <see cref="NinoSlotItem{T,TFormatter,TSize}"/>), so a dictionary of
         /// <c>int?</c> values beside string keys is a run of the kernels too. A JIT-time constant, in code shared over
@@ -168,52 +150,55 @@ namespace Nino.Core.Internal
     internal readonly struct NinoScalarCursor<T, TFormatter> : INinoItem
         where TFormatter : struct, INinoFormatter<T>
     {
-        public bool Leaves
+        public int FixedBytes
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => false;
+            get => NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot ? 0 : WriteSpace;
         }
 
-        public int RequiredWriteSpace
+        public NinoLeaves Leaves => NinoLeaves.None;
+
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get => NinoKind.Of<T, TFormatter>() == NinoElementKind.Block
-                ? default(NinoValueItem<T, TFormatter>).RequiredWriteSpace
+                ? default(NinoValueItem<T, TFormatter>).WriteSpace
                 : Unsafe.SizeOf<T>();
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) => RequiredWriteSpace;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item)
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer)
         {
             switch (NinoKind.Of<T, TFormatter>())
             {
                 case NinoElementKind.Block:
-                    return default(NinoValueItem<T, TFormatter>).WriteAt(ref destination, available, ref item);
+                    return default(NinoValueItem<T, TFormatter>).UnsafeWrite(ref item, ref cursor, at, space, open,
+                        ref writer);
                 case NinoElementKind.Slot:
-                    return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).WriteAt(ref destination, available, ref item);
+                    return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).UnsafeWrite(ref item, ref cursor, at,
+                        space, open, ref writer);
                 default:
                     return typeof(T) == typeof(bool)
-                        ? default(NinoBoolItem).WriteAt(ref destination, available, ref item)
-                        : default(NinoStructItem<T>).WriteAt(ref destination, available, ref item);
+                        ? default(NinoBoolItem).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer)
+                        : default(NinoStructItem<T>).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
             }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
             switch (NinoKind.Of<T, TFormatter>())
             {
                 case NinoElementKind.Block:
-                    return default(NinoValueItem<T, TFormatter>).ReadAt(ref source, available, ref item, fresh);
+                    return default(NinoValueItem<T, TFormatter>).UnsafeRead(ref cursor, ref item, fresh);
                 case NinoElementKind.Slot:
-                    return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).ReadAt(ref source, available, ref item, fresh);
+                    return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).UnsafeRead(ref cursor, ref item,
+                        fresh);
                 default:
                     return typeof(T) == typeof(bool)
-                        ? default(NinoBoolItem).ReadAt(ref source, available, ref item, fresh)
-                        : default(NinoStructItem<T>).ReadAt(ref source, available, ref item, fresh);
+                        ? default(NinoBoolItem).UnsafeRead(ref cursor, ref item, fresh)
+                        : default(NinoStructItem<T>).UnsafeRead(ref cursor, ref item, fresh);
             }
         }
     }

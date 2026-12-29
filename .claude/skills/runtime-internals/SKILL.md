@@ -3,6 +3,7 @@ name: runtime-internals
 description: "How Nino reads and builds a runtime's own objects through their fields instead of the public API - CollectionViews (List, HashSet, Dictionary layouts per runtime), mirror classes and ObjectTypes.Retype, ImmutableDictionary/ImmutableHashSet trees (HashTrees), ImmutableStack/ImmutableQueue nodes (StackNodes), SortedSet red-black trees, LinkedList rings, ConcurrentDictionary buckets - with startup checks, public-API fallbacks and the FastPaths tests. Use when adding or changing such a path, when a collection reads or writes wrong on Mono, IL2CPP or 32-bit, or when a startup check fails. Triggers: CollectionViews, HashTrees, SortedSetNodes, ReadLinked, ConcurrentTables, Retype, mirror class, startup check, FastPaths, runtimes/csharp/tests/Nino.RuntimeTests, Mono abort, SortedSet, ConcurrentDictionary, 读错, 启动检查, 运行时内部, 镜像类, 字段布局, 红黑树."
 metadata:
   internal: true
+  triggers: "建表, 快速建表, 逐个添加, 树结构, 树的读写, 哈希表, 字典读写, 链表, LinkedList, bulk build"
 ---
 
 # Runtime internals

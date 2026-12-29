@@ -14,82 +14,50 @@ namespace Nino.Core.CompilerServices
     /// <see cref="NinoBlockAt{TMember,TCheck}"/>, <see cref="NinoPropertyAt{TProperty,TValue,TItem}"/>), so the levels
     /// of inlining it takes grow with the logarithm of its items, not with their count (the JIT inlines at most 20
     /// deep: a right-nested chain of a class nesting two classes went past it). A part that may leave the element
-    /// (<see cref="INinoItem.Leaves"/>) ends the read there, as <see cref="NinoItemAt{TMember,TItem,TNext}"/> does.
+    /// (<see cref="INinoReadItem.Leaves"/>) ends the read or the write there.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoGroup<T1, T2> : INinoItem
         where T1 : struct, INinoItem
         where T2 : struct, INinoItem
     {
-        public bool SupportsCursorWrite
+        /// <inheritdoc/>
+        public int FixedBytes
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite;
-        }
-
-        public int MaxCursorSize
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get
-            {
-                int s1 = default(T1).MaxCursorSize;
-                int s2 = default(T2).MaxCursorSize;
-                return s1 == 0 || s2 == 0 ? 0 : s1 + s2;
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
-        {
-            int size = MaxCursorSize;
-            if (size != 0)
-            {
-                ref byte destination = ref cursor.Room(size, ref writer);
-                cursor.Advance(WriteAt(ref destination, size, ref item));
-                return;
-            }
-
-            default(T1).WriteCursor(ref item, ref cursor, ref writer);
-            default(T2).WriteCursor(ref item, ref cursor, ref writer);
+            get => default(T1).FixedBytes + default(T2).FixedBytes;
         }
 
         /// <inheritdoc/>
-        public bool Leaves
+        public NinoLeaves Leaves
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).Leaves || default(T2).Leaves;
+            get => default(T1).Leaves | default(T2).Leaves;
         }
 
         /// <inheritdoc/>
-        public int RequiredWriteSpace
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).RequiredWriteSpace + default(T2).RequiredWriteSpace;
+            get => default(T1).WriteSpace + default(T2).WriteSpace;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) => default(T1).MaxSize(ref item) + default(T2).MaxSize(ref item);
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item)
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer)
         {
-            int size = default(T1).WriteAt(ref destination,
-                available - default(T2).RequiredWriteSpace, ref item);
-            return size + default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
-                available - size, ref item);
+            at = default(T1).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
+            return default(T2).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
-            int size = default(T1).ReadAt(ref source, available, ref item, fresh);
-            if (size < 0 && default(T1).Leaves)
-                return size;
-            return size + default(T2).ReadAt(ref Unsafe.Add(ref source, (nint)(uint)size), available - size, ref item,
-                fresh);
+            if (!default(T1).UnsafeRead(ref cursor, ref item, fresh) && (default(T1).Leaves & NinoLeaves.Read) != 0)
+                return false;
+            return default(T2).UnsafeRead(ref cursor, ref item, fresh);
         }
     }
 
@@ -100,91 +68,46 @@ namespace Nino.Core.CompilerServices
         where T2 : struct, INinoItem
         where T3 : struct, INinoItem
     {
-        public bool SupportsCursorWrite
+        /// <inheritdoc/>
+        public int FixedBytes
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite && default(T3).SupportsCursorWrite;
-        }
-
-        public int MaxCursorSize
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get
-            {
-                int s1 = default(T1).MaxCursorSize;
-                int s2 = default(T2).MaxCursorSize;
-                int s3 = default(T3).MaxCursorSize;
-                return s1 == 0 || s2 == 0 || s3 == 0 ? 0 : s1 + s2 + s3;
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
-        {
-            int size = MaxCursorSize;
-            if (size != 0)
-            {
-                ref byte destination = ref cursor.Room(size, ref writer);
-                cursor.Advance(WriteAt(ref destination, size, ref item));
-                return;
-            }
-
-            default(T1).WriteCursor(ref item, ref cursor, ref writer);
-            default(T2).WriteCursor(ref item, ref cursor, ref writer);
-            default(T3).WriteCursor(ref item, ref cursor, ref writer);
+            get => default(T1).FixedBytes + default(T2).FixedBytes + default(T3).FixedBytes;
         }
 
         /// <inheritdoc/>
-        public bool Leaves
+        public NinoLeaves Leaves
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).Leaves || default(T2).Leaves || default(T3).Leaves;
+            get => default(T1).Leaves | default(T2).Leaves | default(T3).Leaves;
         }
 
         /// <inheritdoc/>
-        public int RequiredWriteSpace
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).RequiredWriteSpace + default(T2).RequiredWriteSpace + default(T3).RequiredWriteSpace;
+            get => default(T1).WriteSpace + default(T2).WriteSpace + default(T3).WriteSpace;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) =>
-            default(T1).MaxSize(ref item) + default(T2).MaxSize(ref item) +
-            default(T3).MaxSize(ref item);
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item)
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer)
         {
-            int size = default(T1).WriteAt(ref destination,
-                available - default(T2).RequiredWriteSpace - default(T3).RequiredWriteSpace, ref item);
-            size += default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
-                available - size - default(T3).RequiredWriteSpace, ref item);
-            return size + default(T3).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
-                available - size, ref item);
+            at = default(T1).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
+            at = default(T2).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
+            return default(T3).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
-            // The position moves in place, so no part adds up its start again. The second part of a group of two keeps
-            // only the size across its calls and would keep two values this way: that group adds the sizes.
-            int left = available;
-            int size = default(T1).ReadAt(ref source, left, ref item, fresh);
-            if (size < 0 && default(T1).Leaves)
-                return size;
-            source = ref Unsafe.Add(ref source, (nint)(uint)size);
-            left -= size;
-            size = default(T2).ReadAt(ref source, left, ref item, fresh);
-            if (size < 0 && default(T2).Leaves)
-                return size;
-            source = ref Unsafe.Add(ref source, (nint)(uint)size);
-            left -= size;
-            size = default(T3).ReadAt(ref source, left, ref item, fresh);
-            return available - left + size;
+            if (!default(T1).UnsafeRead(ref cursor, ref item, fresh) && (default(T1).Leaves & NinoLeaves.Read) != 0)
+                return false;
+            if (!default(T2).UnsafeRead(ref cursor, ref item, fresh) && (default(T2).Leaves & NinoLeaves.Read) != 0)
+                return false;
+            return default(T3).UnsafeRead(ref cursor, ref item, fresh);
         }
     }
 
@@ -196,100 +119,49 @@ namespace Nino.Core.CompilerServices
         where T3 : struct, INinoItem
         where T4 : struct, INinoItem
     {
-        public bool SupportsCursorWrite
+        /// <inheritdoc/>
+        public int FixedBytes
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).SupportsCursorWrite && default(T2).SupportsCursorWrite && default(T3).SupportsCursorWrite && default(T4).SupportsCursorWrite;
-        }
-
-        public int MaxCursorSize
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get
-            {
-                int s1 = default(T1).MaxCursorSize;
-                int s2 = default(T2).MaxCursorSize;
-                int s3 = default(T3).MaxCursorSize;
-                int s4 = default(T4).MaxCursorSize;
-                return s1 == 0 || s2 == 0 || s3 == 0 || s4 == 0 ? 0 : s1 + s2 + s3 + s4;
-            }
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void WriteCursor(scoped ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
-        {
-            int size = MaxCursorSize;
-            if (size != 0)
-            {
-                ref byte destination = ref cursor.Room(size, ref writer);
-                cursor.Advance(WriteAt(ref destination, size, ref item));
-                return;
-            }
-
-            default(T1).WriteCursor(ref item, ref cursor, ref writer);
-            default(T2).WriteCursor(ref item, ref cursor, ref writer);
-            default(T3).WriteCursor(ref item, ref cursor, ref writer);
-            default(T4).WriteCursor(ref item, ref cursor, ref writer);
+            get => default(T1).FixedBytes + default(T2).FixedBytes + default(T3).FixedBytes + default(T4).FixedBytes;
         }
 
         /// <inheritdoc/>
-        public bool Leaves
+        public NinoLeaves Leaves
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).Leaves || default(T2).Leaves || default(T3).Leaves || default(T4).Leaves;
+            get => default(T1).Leaves | default(T2).Leaves | default(T3).Leaves | default(T4).Leaves;
         }
 
         /// <inheritdoc/>
-        public int RequiredWriteSpace
+        public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(T1).RequiredWriteSpace + default(T2).RequiredWriteSpace +
-                   default(T3).RequiredWriteSpace + default(T4).RequiredWriteSpace;
+            get => default(T1).WriteSpace + default(T2).WriteSpace + default(T3).WriteSpace + default(T4).WriteSpace;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public long MaxSize(ref byte item) =>
-            default(T1).MaxSize(ref item) + default(T2).MaxSize(ref item) +
-            default(T3).MaxSize(ref item) + default(T4).MaxSize(ref item);
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int WriteAt(ref byte destination, int available, ref byte item)
+        public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+            ref Writer writer)
         {
-            int size = default(T1).WriteAt(ref destination,
-                available - default(T2).RequiredWriteSpace - default(T3).RequiredWriteSpace - default(T4).RequiredWriteSpace, ref item);
-            size += default(T2).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
-                available - size - default(T3).RequiredWriteSpace - default(T4).RequiredWriteSpace, ref item);
-            size += default(T3).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
-                available - size - default(T4).RequiredWriteSpace, ref item);
-            return size + default(T4).WriteAt(ref Unsafe.Add(ref destination, (nint)(uint)size),
-                available - size, ref item);
+            at = default(T1).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
+            at = default(T2).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
+            at = default(T3).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
+            return default(T4).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+        public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
-            // As the group of three.
-            int left = available;
-            int size = default(T1).ReadAt(ref source, left, ref item, fresh);
-            if (size < 0 && default(T1).Leaves)
-                return size;
-            source = ref Unsafe.Add(ref source, (nint)(uint)size);
-            left -= size;
-            size = default(T2).ReadAt(ref source, left, ref item, fresh);
-            if (size < 0 && default(T2).Leaves)
-                return size;
-            source = ref Unsafe.Add(ref source, (nint)(uint)size);
-            left -= size;
-            size = default(T3).ReadAt(ref source, left, ref item, fresh);
-            if (size < 0 && default(T3).Leaves)
-                return size;
-            source = ref Unsafe.Add(ref source, (nint)(uint)size);
-            left -= size;
-            size = default(T4).ReadAt(ref source, left, ref item, fresh);
-            return available - left + size;
+            if (!default(T1).UnsafeRead(ref cursor, ref item, fresh) && (default(T1).Leaves & NinoLeaves.Read) != 0)
+                return false;
+            if (!default(T2).UnsafeRead(ref cursor, ref item, fresh) && (default(T2).Leaves & NinoLeaves.Read) != 0)
+                return false;
+            if (!default(T3).UnsafeRead(ref cursor, ref item, fresh) && (default(T3).Leaves & NinoLeaves.Read) != 0)
+                return false;
+            return default(T4).UnsafeRead(ref cursor, ref item, fresh);
         }
     }
 }

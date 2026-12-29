@@ -7,7 +7,7 @@ namespace Nino.Generator.Analysis;
 
 /// <summary>
 /// Every diagnostic Nino reports, shared by the analyzer, the model builder and the code fixes. Ids are grouped:
-/// the type (001-003), how it is constructed (004-006, 021, 025), its members (007-013, 022-023, 028-031, 033), features (014-017, 024, 026-027, 032), pooling
+/// the type (001-003), how it is constructed (004-006, 021, 025), its members (007-013, 022-023, 028-031, 033, 047), features (014-017, 024, 026-027, 032), pooling
 /// (018-019), formatter registrations (020), the layout baseline (034-037).
 /// </summary>
 internal static class NinoDiagnostics
@@ -32,7 +32,7 @@ internal static class NinoDiagnostics
         "NinoType '{0}' cannot be serialized: it must be a non-static class, struct or interface, and it and every type containing it must be public or internal");
 
     public static readonly DiagnosticDescriptor NotPartial = Error("NINO002", "Type must be partial",
-        "'{0}' serializes non-public members that generated code reaches through an accessor inside the type (before .NET 8, and for generic types before .NET 9), or is [NinoPooled], so it (and every type containing it) must be declared partial");
+        "'{0}' serializes non-public members that generated code reaches through an accessor inside the type (before .NET 8, for generic types before .NET 9, and for fixed-size buffers), or is [NinoPooled], so it (and every type containing it) must be declared partial");
 
     public static readonly DiagnosticDescriptor SubtypeWithoutNinoType = Warning("NINO003",
         "Subtype of a NinoType without [NinoType]",
@@ -94,6 +94,10 @@ internal static class NinoDiagnostics
     public static readonly DiagnosticDescriptor InterfaceMemberAttribute = Warning("NINO033",
         "Attribute on an interface member has no effect",
         "[{0}] on member '{1}' of interface '{2}' has no effect: implementing types write their own member, with its own attributes; put it on the implementing member instead (an explicit implementation writes the interface's member, with these attributes)");
+
+    /// <summary>The <c>{0}</c> of <see cref="HostSizedVector"/> and <see cref="UnwrittenElements"/> for a member.</summary>
+    public static string MemberOf(INamedTypeSymbol type, ISymbol member) =>
+        $"Member '{member.Name}' of NinoType '{type.ToDisplayString()}'";
 
     /// <summary>The <c>{2}</c> of <see cref="HostSizedVector"/>: what <paramref name="type"/> is or holds.</summary>
     public static string HoldsVector(ITypeSymbol type, ITypeSymbol vector) =>
@@ -233,6 +237,14 @@ internal static class NinoDiagnostics
     public static readonly DiagnosticDescriptor DictionaryValueView = Warning("NINO046",
         "A dictionary value view cannot be deserialized",
         "Member '{0}' of NinoType '{1}' contains a dictionary value view that cannot be deserialized. Use List<TValue> or the dictionary itself");
+
+    public static readonly DiagnosticDescriptor UnwrittenElements = Error("NINO047",
+        "Inline array or fixed-size buffer cannot be serialized", "{0} cannot be serialized: {1}");
+
+    /// <summary>The <c>{1}</c> of <see cref="UnwrittenElements"/> for an inline array of managed values (or of a type
+    /// parameter that takes them).</summary>
+    public static string ManagedElements(ITypeSymbol array) =>
+        $"'{array.ToDisplayString()}' is an inline array, and Nino writes only those of unmanaged values; use an array, or declare a formatter for it";
 
     /// <summary>Every descriptor above, which the analyzer reports. Last: static fields initialize in order.</summary>
     public static readonly ImmutableArray<DiagnosticDescriptor> All = typeof(NinoDiagnostics)

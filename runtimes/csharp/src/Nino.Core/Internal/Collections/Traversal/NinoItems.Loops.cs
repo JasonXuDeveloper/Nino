@@ -4,7 +4,7 @@ using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
-    // The loops of a composite of two items where the run kernels do not move it: one item's own loop with the other as
+    // The loops of a composite of two items where the item loops do not move it: one item's own loop with the other as
     // its key, and pair by pair with each formatter bound once.
     internal static partial class NinoItems
     {
@@ -33,21 +33,23 @@ namespace Nino.Core.Internal
             NinoRuns.KeyOf<TA, TFormatterA>() != NinoRun.NoKey && a >= 0 && b >= 0;
 
         /// <summary>
-        /// Writes a run of composites of two items (the count is the caller's): in the cursor form, a run with a key in
-        /// front of each, the key one more item of the chain (without keys the form has
-        /// <see cref="Write{TA,TB,TFormatterA,TFormatterB}"/>, a method of its own: in one that takes both, a process
-        /// that wrote dictionaries first got the other loop compiled as cold code, 40 % more cycles for an array of
-        /// 1,000 tuples); else by <see cref="WriteRunLoop{TA,TB,TFormatterA,TFormatterB}"/>.
+        /// Writes a run of composites of two items (the count is the caller's): in the cursor form where they have it,
+        /// a key in front of each one more item of the chain; else by
+        /// <see cref="WriteRunLoop{TA,TB,TFormatterA,TFormatterB}"/>. Without keys the form is a method of its own: in
+        /// one that takes both, a process that wrote dictionaries first got the other loop compiled as cold code, 40 %
+        /// more cycles for an array of 1,000 tuples.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun<TA, TB, TFormatterA, TFormatterB>(NinoRun run, int a, int b, ref Writer writer)
+        public static void WriteRun<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b, ref Writer writer)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
-            if (Cursor<TA, TB, TFormatterA, TFormatterB>(a, b))
-                WriteFirst<TA, TB, TFormatterA, TFormatterB>(run, a, b, true, ref writer);
-            else
+            if (!Cursor<TA, TB, TFormatterA, TFormatterB>(a, b))
                 WriteRunLoop<TA, TB, TFormatterA, TFormatterB>(run, a, b, ref writer);
+            else if (run.Key == NinoRun.NoKey)
+                Write<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref writer);
+            else
+                WriteFirst<TA, TB, TFormatterA, TFormatterB>(run, a, b, true, ref writer);
         }
 
         /// <summary>
@@ -80,7 +82,7 @@ namespace Nino.Core.Internal
                         typeof(TA).IsValueType && Nullables<TA>.Is || typeof(TB).IsValueType && Nullables<TB>.Is);
             }
 
-            /// <summary>The second item is a class the run kernels move as an item, the first an item beside it.</summary>
+            /// <summary>The second item is a class the item loops move as an item, the first an item beside it.</summary>
             public static bool InlineSealedValue
             {
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -209,7 +211,7 @@ namespace Nino.Core.Internal
                     ref byte destination = ref writer.FreeSpace(out int available);
                     if ((uint)available < (uint)size)
                     {
-                        writer.UnsafeGrowAt(ref destination, available, size);
+                        writer.UnsafeGrowAt(available, 0, size);
                         destination = ref writer.FreeSpace(out available);
                     }
                     NinoBlocks.WriteItem<TB, TFormatterB>(
@@ -246,10 +248,10 @@ namespace Nino.Core.Internal
 
                 var items = run.Items(a);
                 int read = NinoCursor.FormatterItem<TFormatterA>()
-                    ? NinoStringRuns.Read(items, From<TFormatterA, TFormatterB>(b - a), ref reader.Peek(),
-                        reader.Remaining, default(NinoStringRuns.InPlace))
-                    : NinoStringRuns.Read(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a),
-                        ref reader.Peek(), reader.Remaining, default(NinoStringRuns.InPlace));
+                    ? NinoItemRuns.Read(items, From<TFormatterA, TFormatterB>(b - a), ref reader.Peek(),
+                        reader.Remaining, default(NinoItemRuns.InPlace))
+                    : NinoItemRuns.Read(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a),
+                        ref reader.Peek(), reader.Remaining, default(NinoItemRuns.InPlace));
                 reader.UnsafeAdvance(read);
                 return;
             }
@@ -261,7 +263,7 @@ namespace Nino.Core.Internal
                 (NinoKind<TB, TFormatterB>.Kind is NinoElementKind.Raw or NinoElementKind.Slot);
             if (cursorOnly && NinoCursor.Item<TA, TFormatterA>() && NinoCursor.Item<TB, TFormatterB>())
             {
-                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoStringRuns.InPlace>(
+                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(
                     in run, a, b, ref reader.Peek(), reader.Remaining, default));
                 return;
             }
@@ -291,9 +293,9 @@ namespace Nino.Core.Internal
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter =>
             NinoCursor.FormatterItem<TFormatterA>()
-                ? ReadPair<TFormatterA, TFormatterB, NinoStringRuns.FreshEntries>(
+                ? ReadPair<TFormatterA, TFormatterB, NinoItemRuns.FreshEntries>(
                     in run, a, b, ref data, end, default)
-                : ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, NinoStringRuns.FreshEntries>(
+                : ReadPair<NinoScalarCursor<TA, TFormatterA>, TFormatterB, NinoItemRuns.FreshEntries>(
                     in run, a, b, ref data, end, default);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -335,7 +337,7 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
         {
             if (Cursor<TA, TB, TFormatterA, TFormatterB>(a, b))
-                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoStringRuns.InPlace>(
+                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(
                     run, a, b, ref reader.Peek(), reader.Remaining, default, keyed: true));
             else
                 ReadRunLoop<TA, TFormatterA, TFormatterB>(in run, a, b, ref reader);

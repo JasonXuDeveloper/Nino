@@ -61,6 +61,17 @@ namespace RawRules
     [NinoType, StructLayout(LayoutKind.Explicit)] public struct Union { [FieldOffset(0)] public int A; [FieldOffset(0)] public float B; }
     [NinoType, StructLayout(LayoutKind.Auto)] public struct Auto { public int A; public long B; }
     [NinoType] public struct WithString { public int A; public string S; }
+    [NinoType] public unsafe struct WithBuffer { public fixed int X[3]; public byte B; }
+    [NinoType] public unsafe struct WithIgnoredBuffer { [NinoIgnore] public fixed int X[3]; public byte B; }
+    [NinoType] public unsafe struct WithPrivateBuffer { private fixed int _x[3]; public byte B; }
+    [NinoType(includeNonPublicMembers: true)] public unsafe struct WithPrivateBufferCollected { private fixed int _x[3]; public byte B; }
+    [NinoType] public unsafe struct WithBufferAndString { public fixed int X[3]; public string S; }
+    [NinoType(format: NinoFormat.Keyed)] public unsafe struct KeyedBuffer { public fixed int X[3]; }
+#if NET8_0_OR_GREATER
+    [System.Runtime.CompilerServices.InlineArray(3)] public struct PlainInline<T> { private T _item; }
+    [NinoType, System.Runtime.CompilerServices.InlineArray(3)] public struct RawInline { public int Item; }
+    [NinoType, System.Runtime.CompilerServices.InlineArray(3)] public struct InlineOfNullable { public int? Item; }
+#endif
 
     [NinoType] public interface IShape { }
     public struct Inherited : IShape { public int A; }
@@ -86,7 +97,12 @@ namespace RawRules
         public WithString F54; public Inherited F55; public InheritedWithTuple F56; public NotInherited F57;
         public RawGeneric<nint> F58; public RawGeneric<int?> F59; public KeyValuePair<Raw, int> F60;
         public PlainGeneric<Raw> F61; public PlainGeneric<WithTuple> F62;
+        public WithBuffer F71; public WithIgnoredBuffer F72; public WithPrivateBuffer F73;
+        public WithPrivateBufferCollected F74; public WithBufferAndString F75; public KeyedBuffer F76;
 #if NET8_0_OR_GREATER
+        public PlainInline<int> F77; public PlainInline<nint> F78; public PlainInline<(int, int)> F79;
+        public PlainInline<int?> F80; public PlainInline<DateTimeOffset> F81; public PlainInline<string> F82;
+        public PlainInline<PlainFixed> F83; public RawInline F84; public InlineOfNullable F85;
         public Half F63; public Int128 F64; public UInt128 F65; public System.Text.Rune F66; public DateOnly F67;
         public TimeOnly F68; public System.Numerics.Complex F69; public System.Numerics.Vector2 F70;
 #endif

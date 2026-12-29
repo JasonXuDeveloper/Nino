@@ -503,6 +503,13 @@ pub struct TreeNode {
     pub children: Option<Vec<Option<Box<TreeNode>>>>,
 }
 
+/// A class in a grid of itself.
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+pub struct Cave {
+    pub id: i32,
+    pub rooms: Option<Grid<Option<Box<Cave>>, 2>>,
+}
+
 /// The abstract `Link`: one of its sealed subtypes, by type id.
 #[derive(Debug, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
 pub enum LinkRef {
@@ -660,6 +667,174 @@ pub struct VersionSlot {
     pub value: Option<Version>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct ThreeInts {
+    pub item: [i32; 3],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct OneLong {
+    pub item: [i64; 1],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct TwoPadded {
+    pub item: [Padded; 2],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct TwoThrees {
+    pub item: [ThreeInts; 2],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct Flagged {
+    pub id: i16,
+    pub on: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct ThreeFlagged {
+    pub item: [Flagged; 3],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct ThreeMaybe {
+    pub item: [Option<i32>; 3],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct TwoPrices {
+    pub item: [Decimal; 2],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct TwoKinds {
+    pub item: [u8; 2],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0x20125FBD; deferrable=false; members=raw(7){A:int@0:raw(4)}", size = 7)]
+pub struct Seven {
+    pub a: i32,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0x110A5802; deferrable=false; members=raw(40){Item:Conformance.Seven@0:raw(7){A:int@0:raw(4)}*5}", size = 40)]
+pub struct FiveSevens {
+    pub item: [Seven; 5],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0x9AF26487; deferrable=false; members=raw(16){Item:float@0:raw(4)*4}")]
+pub struct Quad {
+    pub item: [f32; 4],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0x5DB12B13; deferrable=false; members=raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)}")]
+pub struct HoldsInline {
+    pub before: u8,
+    pub values: ThreeInts,
+    pub after: i32,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x289F720D; deferrable=true; members=Ints:Conformance.ThreeInts:raw(12){Item:int@0:raw(4)*3};One:Conformance.OneLong:raw(8){Item:long@0:raw(8)*1};Padded:Conformance.TwoPadded:raw(32){Item:Conformance.Padded@0:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}*2};Nested:Conformance.TwoThrees:raw(24){Item:Conformance.ThreeInts@0:raw(12){Item:int@0:raw(4)*3}*2};Flagged:Conformance.ThreeFlagged:raw(12){Item:Conformance.Flagged@0:raw(4){Id:short@0:raw(2),On:bool@2:raw(1)}*3};Maybe:Conformance.ThreeMaybe:raw(24){Item:System.Nullable<int>@0:raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}*3};Prices:Conformance.TwoPrices:raw(32){Item:decimal@0:raw(16)*2};Kinds:Conformance.TwoKinds:raw(2){Item:Conformance.EU8@0:raw(1)*2};Sevens:Conformance.FiveSevens:raw(40){Item:Conformance.Seven@0:raw(7){A:int@0:raw(4)}*5};Quad:Conformance.Quad:raw(16){Item:float@0:raw(4)*4};Holds:Conformance.HoldsInline:raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)};IntsArray:Conformance.ThreeInts[]:seq(raw(12){Item:int@0:raw(4)*3});FlaggedArray:Conformance.ThreeFlagged[]:seq(raw(12){Item:Conformance.Flagged@0:raw(4){Id:short@0:raw(2),On:bool@2:raw(1)}*3});PaddedList:System.Collections.Generic.List<Conformance.TwoPadded>:seq(raw(32){Item:Conformance.Padded@0:raw(16){A:byte@0:raw(1),B:long@8:raw(8)}*2});Quads:Conformance.Quad[]:seq(raw(16){Item:float@0:raw(4)*4});HoldsList:System.Collections.Generic.List<Conformance.HoldsInline>:seq(raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)});MaybeArray:System.Nullable<Conformance.ThreeInts>[]:seq(raw(16){hasValue:bool@0:raw(1),value:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3}});ByKey:System.Collections.Generic.Dictionary<int, Conformance.HoldsInline>:map(raw(4),raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)})")]
+pub struct InlineArrays {
+    pub ints: ThreeInts,
+    pub one: OneLong,
+    pub padded: TwoPadded,
+    pub nested: TwoThrees,
+    pub flagged: ThreeFlagged,
+    pub maybe: ThreeMaybe,
+    pub prices: TwoPrices,
+    pub kinds: TwoKinds,
+    pub sevens: FiveSevens,
+    pub quad: Quad,
+    pub holds: HoldsInline,
+    pub ints_array: Option<Vec<ThreeInts>>,
+    pub flagged_array: Option<Vec<ThreeFlagged>>,
+    pub padded_list: Option<Vec<TwoPadded>>,
+    pub quads: Option<Vec<Quad>>,
+    pub holds_list: Option<Vec<HoldsInline>>,
+    pub maybe_array: Option<Vec<NullableSlot<ThreeInts>>>,
+    pub by_key: Option<IndexMap<i32, HoldsInline>>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0x883D0CC9; deferrable=false; members=raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)}")]
+pub struct HoldsBuffers {
+    pub before: u8,
+    pub values: [i16; 3],
+    pub flags: [bool; 2],
+    pub after: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct LongBuffers {
+    /// Four C# chars.
+    pub text: [u16; 4],
+    /// Longer than the 32 values `Default` and serde take.
+    #[cfg_attr(feature = "serde", serde(with = "nino::serde_array"))]
+    pub hash: [u8; 80],
+    pub weights: [f64; 2],
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(kind = "raw")]
+pub struct HoldsBoth {
+    pub tag: u8,
+    pub buffers: HoldsBuffers,
+    pub inline: HoldsInline,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=None; trackReferences=false; raw=false; id=0x51F80B89; deferrable=false; members=Id:byte:raw(1);Values:short:raw(2)*3;Name:string:string;Flags:bool:raw(1)*2")]
+pub struct BufferedLabel {
+    pub id: u8,
+    pub values: [i16; 3],
+    pub name: Option<String>,
+    pub flags: [bool; 2],
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Keyed; header=None; trackReferences=false; raw=false; id=0x1DC7A67B; deferrable=false; members=Values:int:raw(4)*3:key=0xBDA62C95;Name:string:string:key=0x3085B3E2")]
+pub struct KeyedBuffers {
+    pub values: [i32; 3],
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x251FF91B; deferrable=true; members=Raw:Conformance.HoldsBuffers:raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)};Long:Conformance.LongBuffers:raw(104){Text:char@0:raw(2)*4,Hash:byte@8:raw(1)*80,Weights:double@88:raw(8)*2};Both:Conformance.HoldsBoth:raw(56){Tag:byte@0:raw(1),Buffers:Conformance.HoldsBuffers@8:raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)},Inline:Conformance.HoldsInline@32:raw(20){Before:byte@0:raw(1),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3},After:int@16:raw(4)}};Label:Conformance.BufferedLabel:type(Conformance.BufferedLabel);Keyed:Conformance.KeyedBuffers:type(Conformance.KeyedBuffers);RawArray:Conformance.HoldsBuffers[]:seq(raw(24){Before:byte@0:raw(1),Values:short@2:raw(2)*3,Flags:bool@8:raw(1)*2,After:long@16:raw(8)});LongList:System.Collections.Generic.List<Conformance.LongBuffers>:seq(raw(104){Text:char@0:raw(2)*4,Hash:byte@8:raw(1)*80,Weights:double@88:raw(8)*2});Labels:Conformance.BufferedLabel[]:seq(type(Conformance.BufferedLabel));KeyedList:System.Collections.Generic.List<Conformance.KeyedBuffers>:seq(type(Conformance.KeyedBuffers))")]
+pub struct FixedBuffers {
+    pub raw: HoldsBuffers,
+    pub long: LongBuffers,
+    pub both: HoldsBoth,
+    pub label: BufferedLabel,
+    pub keyed: KeyedBuffers,
+    pub raw_array: Option<Vec<HoldsBuffers>>,
+    pub long_list: Option<Vec<LongBuffers>>,
+    pub labels: Option<Vec<BufferedLabel>>,
+    pub keyed_list: Option<Vec<KeyedBuffers>>,
+}
+
+}
+
+impl Default for LongBuffers {
+    fn default() -> Self {
+        Self { text: [0; 4], hash: [0; 80], weights: [0.0; 2] }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------- the test
@@ -738,6 +913,13 @@ fn case_type(name: &str) -> Option<Box<dyn Case>> {
         "Conformance.Targets.MaybeIntGrid" => of::<Option<Box<MaybeIntGrid>>>(),
         "Conformance.Targets.BigSlot" => of::<Option<Box<BigSlot>>>(),
         "Conformance.Targets.VersionSlot" => of::<Option<Box<VersionSlot>>>(),
+        "Conformance.Quad" => of::<Quad>(),
+        "Conformance.HoldsInline" => of::<HoldsInline>(),
+        "Conformance.InlineArrays" => of::<Option<Box<InlineArrays>>>(),
+        "Conformance.HoldsBuffers" => of::<HoldsBuffers>(),
+        "Conformance.BufferedLabel" => of::<BufferedLabel>(),
+        "Conformance.KeyedBuffers" => of::<KeyedBuffers>(),
+        "Conformance.FixedBuffers" => of::<Option<Box<FixedBuffers>>>(),
         _ => return None,
     })
 }
@@ -860,6 +1042,21 @@ fn derived_values() {
     assert_eq!(nino::serialize(&back).unwrap(), bytes);
     std::mem::forget(back);
     std::mem::forget(chain);
+}
+
+#[test]
+fn grids_hold_deferred_bodies() {
+    // Bodies past the inline depth are put into the grid's elements after it is built, each beside its siblings.
+    let mut cave = None;
+    for id in (1..=400).rev() {
+        let row = vec![None, cave, Some(Box::new(Cave { id: -id, rooms: None }))];
+        cave = Some(Box::new(Cave { id, rooms: Grid::new([1, 3], row) }));
+    }
+    let bytes = nino::serialize(&cave).unwrap();
+    let mut back: Option<Box<Cave>> = nino::deserialize_exact(&bytes).unwrap();
+    assert_eq!(nino::serialize(&back).unwrap(), bytes);
+    nino::deserialize_into(&bytes, &mut back).unwrap();
+    assert_eq!(nino::serialize(&back).unwrap(), bytes);
 }
 
 #[test]
@@ -1087,6 +1284,51 @@ fn plain_fixed_structs() {
         (0..50).map(|i| (i, FixedGeneric { value: i * 3, note: String::new(), count: i as u8 })).collect();
     let bytes = nino::serialize(&map).unwrap();
     assert_eq!(nino::deserialize_exact::<std::collections::HashMap<i32, FixedGeneric<i32>>>(&bytes).unwrap(), map);
+}
+
+/// A raw struct whose last field ends in a count, which is that field's own and not this one's.
+#[derive(Debug, Default, Clone, Copy, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(
+    layout = "format=Positional; header=None; trackReferences=false; raw=true; id=0x00000001; deferrable=false; members=raw(16){Id:int@0:raw(4),Values:Conformance.ThreeInts@4:raw(12){Item:int@0:raw(4)*3}}"
+)]
+struct EndsInAnArray {
+    id: i32,
+    values: ThreeInts,
+}
+
+#[test]
+fn arrays_are_their_values() {
+    let value = EndsInAnArray { id: 1, values: ThreeInts { item: [2, 3, 4] } };
+    let bytes = nino::serialize(&value).unwrap();
+    assert_eq!(bytes, [1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0]);
+    assert_eq!(nino::deserialize_exact::<EndsInAnArray>(&bytes).unwrap(), value);
+    // No length on its own either, and no fewer values than the type has.
+    assert_eq!(nino::serialize(&[7i16, 8]).unwrap(), [7, 0, 8, 0]);
+    assert_eq!(nino::deserialize_exact::<[i16; 2]>(&[7, 0, 8, 0]).unwrap(), [7, 8]);
+    assert!(nino::deserialize::<[i16; 3]>(&[7, 0, 8, 0]).is_err());
+
+    // Padding is checked in every element (3 bytes at 4, 11, ...) and past the last one (35 to 39).
+    let good = nino::serialize(&FiveSevens { item: [Seven { a: -1 }; 5] }).unwrap();
+    assert_eq!(good.len(), 40);
+    for at in [4, 11, 18, 25, 32, 34, 35, 39] {
+        let mut bad = good.clone();
+        bad[at] = 1;
+        assert!(nino::deserialize::<FiveSevens>(&bad).is_err(), "padding byte {at}");
+    }
+}
+
+/// Arrays past the 32 values serde takes itself: a sequence of exactly as many values.
+#[test]
+#[cfg(feature = "serde")]
+fn long_arrays_through_serde() {
+    let mut long = LongBuffers { text: [65; 4], ..Default::default() };
+    long.hash[79] = 9;
+    let text = serde_json::to_string(&long).unwrap();
+    assert_eq!(serde_json::from_str::<LongBuffers>(&text).unwrap(), long);
+    let short = text.replace("0,9]", "9]");
+    assert_ne!(short, text);
+    let error = serde_json::from_str::<LongBuffers>(&short).unwrap_err().to_string();
+    assert!(error.contains("an array of 79 values, not 80"), "{error}");
 }
 
 #[test]

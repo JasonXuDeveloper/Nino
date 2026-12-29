@@ -9,7 +9,8 @@ namespace Nino.Codegen.Targets
 {
     /// <summary>
     /// How a value is written in Go (<see cref="Kind"/>: <c>prim</c>, <c>enum</c>, <c>rawstruct</c>,
-    /// <c>emptystruct</c>, <c>rawnullable</c>, <c>rawtuple</c>, <c>string</c>, <c>utf8</c>, <c>keystring</c>,
+    /// <c>emptystruct</c>, <c>rawnullable</c>, <c>rawtuple</c>, <c>rawarray</c>: a <c>[N]T</c> of raw values,
+    /// <c>string</c>, <c>utf8</c>, <c>keystring</c>,
     /// <c>keyutf8</c>, <c>object</c>, <c>struct</c>, <c>class</c>, <c>slot</c>, <c>named</c>, <c>nullable</c>,
     /// <c>seq</c>, <c>map</c>, <c>tuple</c>, <c>grid</c>, <c>bigint</c>, <c>version</c>, <c>datetimeoffset</c>,
     /// <c>param</c>: a type parameter, <c>generic</c>: a generic type with its arguments in <see cref="Items"/>).
@@ -71,7 +72,7 @@ namespace Nino.Codegen.Targets
 
         public TypeModel? Type { get; internal set; }
 
-        public GoNamed? Named { get; internal set; }
+        public NamedCollection? Named { get; internal set; }
 
         public GoShape? Inner { get; internal set; }
 
@@ -139,6 +140,12 @@ namespace Nino.Codegen.Targets
         public string? Holder => Clean ? "nino.NinoNullable" : SlotElement ? "nino.NullableSlot" : null;
 
         public int Rank { get; internal set; }
+
+        /// <summary>The length of a <c>rawarray</c>.</summary>
+        public int Count { get; internal set; }
+
+        /// <summary>Whether a <c>rawarray</c> is so short that its elements are written out, not looped over.</summary>
+        public bool Unrolled => Count <= 4;
 
         internal string Identity => _key ??= Kind + "(" + string.Join(",", Parts()) + ")";
 
