@@ -214,7 +214,8 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   read.
 - In a loop over an allocation (x64: five callee-saved registers) return the rest in a register instead of an `out`,
   take the chars' address after the allocation, and allocate text that needs a call inside that call (#587):
-  `NinoStringRuns` went from 4 stores and 5 loads of the stack per string to none and from 50 to 45 instructions; M4
+  the read of a string run went from 4 stores and 5 loads of the stack per string to none and from 50 to 45
+  instructions; M4
   `SimpleClasses` 1.04, `TolerantClasses` 1.03, runs of 33 to 63 ASCII chars 1.08, the rest level.
 
 ## Narrowing (writes)
@@ -265,8 +266,8 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   string of up to 16 chars inline as one path: `fixed` + `MaskLoad` of exactly the chars (mask from
   `Vector256.LessThan(Indices, n)`, one `vpcmpuw` into k1; the load suppresses faults past the string), a `vptest`
   against 0xFF00, and one plain `vpmovwb` 16-byte store after the header, into a reservation `MaxSize` widens by 12
-  bytes on that CPU only (no wire change). UTF-16 up to 16 chars calls `WriteUtf16`; longer text calls one entry
-  (`WriteOver16`: 17-31 chars as two overlapping 16-char halves, no mask needed; 32-63 the 256-bit writer; longer
+  bytes on that CPU only (no wire change). UTF-16 up to 16 chars and longer text call one entry
+  (`Writer.WriteText`: 17-31 chars as two overlapping 16-char halves, no mask needed; 32-63 the 256-bit writer; longer
   the long writer). Why: generated bodies inline the string writer at every member, and the shared form was three
   inline paths (loop, words, two 128-bit vectors) plus three calls. Evidence (local Emerald Rapids, x64 Tier1,
   base and head processes alternated, 3 s alternating warmup): LuminPack's `RelicItem.__WriteBody` 2,619 to 1,471
@@ -295,6 +296,10 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   `Narrow`, two 4-byte stores) instead of two shift-and-mask packs: AVX2, local Emerald Rapids, `RelicItem.__WriteBody`
   2,579 to 2,338 bytes, 5 and 7 chars in 0.8 of the time, the rest and the mixed `CharacterSaveData` write on par
   (`bd37cb27`).
+- Keep 128-bit vectors for text of 33 to 63 chars on x64 (`NinoSimd.NarrowMedium`). 256-bit ones for the same two halves
+  (`NarrowWidth256.TryStore`, one line) were a wash on six runners (#587, four processes a side): `LogBatch` 0.97 to 0.99
+  on EPYC 7763, 9V74 and Xeon 8370C and 1.01 on Xeon 6975P, `EventStream` 1.00 to 1.02, `TolerantClasses` and
+  `SimpleClass` within 2 % either way.
 - Pack the same 4- to 7-character Latin-1 words with Arm64 `UZP1` after the shared range check. Zoos' generated
   dispatch uses the cursor's flat body and reaches this string item for short names. Two local Arm64 repeats
   took LuminPack/Nino from 1.33–1.35 to 1.40–1.42 with matching exported bytes.
@@ -302,8 +307,8 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   and storing its halves gave Zoos 53.8 and 57.1 µs in two alternated local probes against 55.5 and 55.4 µs on the
   base. The vector form did not deliver a repeatable whole-read gain (#355). On x64 `NinoStrings.Spread4` widens each
   word with `vpmovzxbw` (#587): 8 instructions for the pair against about 26 and four 64-bit constants, and
-  `NinoStringRuns.ReadDense` went from 1,503 to 1,288 bytes, `NinoUtf16Item.ReadAt` from 853 to 713. Both forms agree
-  on all 2^32 words. The x64 timing is still to be measured.
+  the read loop of a string run went from 1,503 to 1,288 bytes, the read of one string item from 853 to 713. Both forms
+  agree on all 2^32 words. The x64 timing is still to be measured.
 - Keep the mask-based range check in the narrowing loop. A direct unsigned vector comparison emitted `cmhi` on Arm64
   and slowed the 64-character probe. An Arm64-only maximum reduction emitted `umaxv` and shrank the hot writer from
   836 to 824 bytes, but the ASCII control was slower in all four reversed-order rounds. Its x64 composite helper also

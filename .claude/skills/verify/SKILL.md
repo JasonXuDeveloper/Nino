@@ -16,6 +16,11 @@ at its time limit while it still waits for the lock (round 103 lost a fuzz serie
 
 ## .NET
 
+- A gate passed only when its own last line says so ("Passed! ... Total", "0 failures", "no findings") and its exit code
+  is 0: write both into the log. A wrong option or path ends at once and looks like a quick pass or a failed check: a
+  20-minute fuzz run was over in seconds on an unknown `--workers` (exit 2), and a corpus check failed on a mistyped
+  project path (#587).
+
 ```bash
 dotnet build -c Release                                    # 0 warnings
 dotnet test runtimes/csharp/tests/Nino.UnitTests -c Release                # split in two if memory is short:
@@ -33,6 +38,7 @@ for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests
   OR filter can pass while one branch matches nothing: `RefTrack` does not match `ReferenceTrackingTests`.
   Use the exact `ReferenceTrackingTests` and `DeepNestingTests` names for reference and deferred-body coverage.
 - Read or security change: `dotnet run -c Release -f net10.0 --project runtimes/csharp/tests/Nino.Fuzz -- selftest`, then a timed `fuzz`
+  (`-- fuzz --seconds 900 --seed <n> --findings <dir>`; the workers are its own)
   with and without `DOTNET_EnableHWIntrinsic=0` (`audit-security`).
 - Read or write path: `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main`, every listed method explained (`optimize`).
 - Bytes: `dotnet run --project runtimes/csharp/tests/Nino.Conformance -c Release -- --verify tests/conformance/corpus` (`wire-format`).

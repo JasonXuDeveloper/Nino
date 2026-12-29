@@ -38,7 +38,7 @@ what you learn"), and its one-line rule here.
   formatters go through the same rule (`__NinoF0`...; round 128 removed `FormatterNames`' own rule, any name over 48
   characters, used once or not); a non-generic formatter stays its type name, which is what a reader wants. The
   generated types lose `global::NinoGen.` there (every body is in that namespace), and a formatter names its own
-  twins `__Top` / `__Shallow`. A text-based alias matches whole names at both ends: the struct's own declaration
+  twin `__Shallow`. A text-based alias matches whole names at both ends: the struct's own declaration
   once became `struct __NinoF0` when a self-holding type's formatter was a candidate. Member formatters are numbered in member order and
   declared without `global::NinoGen.` (alias declarations are inside the namespace too). Share the inlining flags as
   constants in the assembly's generated registry file: `[__MI(__IL.Inline)]` and
@@ -173,8 +173,8 @@ read its [emit-text.md](../audit-generator/references/emit-text.md),
   - Keyed members: one copy of each member's read, reached in order and out of order (`optimize`,
     references/jit.md); `EndMember` only when not at EOF; the constant header and raw value checked together (bools as
     validated bytes).
-  - Give a single-use read body one method (the instance method, or the twin's no-inline `Read` with an early return
-    on an absent value); keep the unchanged-string check at the field assignment.
+  - Give a single-use read body one method (the instance method, or a whole payload's static `__ReadTop` behind the
+    inlined test for an absent value); keep the unchanged-string check at the field assignment.
   - Dispatch reads: inline a subtype's read into the base's switch only when its body opens no class body
     (`DispatchEntry.Flat`), and the switch into its caller; nesting subtypes stay out of line (98518d32, 3dd9df2b;
     the numbers in `DispatchEmitter.EmitBase` and #305).
@@ -209,11 +209,16 @@ read its [emit-text.md](../audit-generator/references/emit-text.md),
   Both compile to the plain field load and store of an implicit member (Release JitDisasm of
   `ExplicitMembersStructFormatter` and `ExplicitMembersFormatter`, round 129: `mov esi, dword ptr [rbx+0x0C]`, no call,
   no box). Accessors take the struct by `ref`, which an `in` parameter cannot give: `WriteFixed` of a struct with any
-  member that is not `Direct` delegates to a by-value `__WriteFixed` as a sealed class's does (an
-  `Unsafe.AsRef(in o)` getter needs C# 12 against .NET 8+'s `ref readonly` signature: CS9058 in the C# 11 test
-  project).
+  member that is not `Direct` delegates to a by-value `__WriteFixed` as a sealed class's does.
+- **Never pass `in` to a BCL method in generated text; go through a helper of Nino.Core with an `in` parameter**
+  (`NinoMemberAccess.Bytes(in field)`). Why: from .NET 8 on `Unsafe.AsRef`'s parameter is `ref readonly`, and C# 11
+  refuses `in` for one (CS9058), so a project on C# 11 with .NET 8 does not compile. Evidence: the accessor of a flat
+  class's readonly field was `Unsafe.AsRef(in ...)`, and every C# 11 project with such a field failed until a test
+  type had one (#587). The unit test project is on C# 11 and proves it; the shape matrix compiles with a newer version
+  and does not.
 - **A flat class's formatter names its members once, as data for Nino.Core's kernels** (`FlatEmitter`): one-line
-  accessor structs (`__F_<Member>`, `__B_<First>`), `__Layout`, the chain as `__Flat`'s base class, and `__Check` /
+  accessor structs (`__F_<Member>`, `__B_<First>`), `INinoFlatLayout`'s members on the formatter itself, the chain as
+  `__Flat`'s base class, and `__Check` /
   `__Fields` only where a block or struct member needs the startup check; no member-by-member body. Check that a new
   member kind keeps the accessor form (a field reached through `Ref(object)`, a literal `Size`) and no static read per
   element: `optimize`, the rule on accessor structs, has the evidence (v1's statics: 3,708 bytes, 165 stack operands).

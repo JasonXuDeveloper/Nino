@@ -58,7 +58,8 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
   can discard unsupported widths. Keep each kernel’s length, alignment, exact ISA requirements and tail beside its
   loop. Unity and WebGL register function pointers through `NinoKernels`; `Internal/Simd/NinoKernelHook.cs` owns their
   dispatch. Generated formatters call Core entry points and leave ISA selection to the runtime. Keep the complete text
-  SIMD entry and loop in `NinoSimd.Text.cs` or `NinoSimd.Text.Legacy.cs`, so the exact ISA guard can fold in Tier 0.
+  SIMD entry and loop in `NinoSimd.Latin1.cs`, `NinoSimd.Latin1.Legacy.cs` or `NinoSimd.Utf8.cs`, so the exact ISA guard
+  can fold in Tier 0.
   Leave string headers, scalar handling and the legacy native hook ordering in `NinoStrings`. Moving the guarded
   methods preserved the sampled Arm64 code sizes and the aligned fallback timings (`2a596daf`).
 - Audit the dispatch and every reachable loop together: a 128-bit tail, mask seed or Arm64-only helper does not

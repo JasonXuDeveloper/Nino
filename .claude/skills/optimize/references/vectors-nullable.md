@@ -753,6 +753,14 @@ The top-level `T?`, a nullable member and a nullable element of a formatted coll
 - Time a single value new and into a slot, present, null, random, and null until Tier1 and present after
   ([jit.md](jit.md#tests-that-must-fold)), over six to eight processes, with a type the change does not touch as the
   control: identical code moved by whole cycles between processes, so read the instruction count first.
+- Write a nullable member with its presence byte at the body's constant offset and let only a present value move the
+  cursor (`Writer.WriteCursorNullableRaw(ref cursor, at, in value)`, which every generated bounded body and the run
+  loop's `NinoSlotItem` call): a null costs the byte and a branch. Evidence (.NET 11): an array of a class with eight
+  `T?` 9,780 → 8,380 instructions and 1,275 → 1,025 cycles. A form without the branch (the value stored always, the
+  cursor moved by its size or 0) is right only where presence does not predict. Cycles an object at 0, 10, 50, 90 and
+  100 % present: with the branch 9.1, 9.5, 22.5, 16.9 and 18.8, without 14.2, 15.3, 17.9, 19.9 and 18.4 (1,000 objects,
+  whose pattern the predictor learns); at 40,000 objects 11.9 against 21.3 at 10 %, 97.4 against 32.1 at 50 %, 62.5
+  against 48.0 at 80 % (#587).
 - Raw `T?` arrays written from about 800 bytes on take the time of a bare copy of the same bytes (800 bytes 41.6
   against 41.7, 1,600 bytes 81.3 against 81.0), with 22 % fewer instructions than main's loop at the same cycles: the
   only thing left to win there is runs of a few slots (256 bytes 14.8 against main's 17.2 and a copy's 14.5).
