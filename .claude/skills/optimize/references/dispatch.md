@@ -847,6 +847,12 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
   for short runs beside the table for long ones (`DirectForShortRuns`) was slower than the tests alone on all of them,
   1.05 to 1.19. (#587, three CPUs, six runners, `.github/workflows/chain.yml` on `bench/ab`: no benchmark has such a base.)
   On .NET 8, out of support, 64 types are past what the JIT inlines into the loop: one call a value, 6 to 10 % (M4).
+- Bring a base's loop into the collection's write only where every raw body has a constant size (`IsSmall`,
+  `DispatchEntry.CopyPlan`). A size that formatters add up (`NinoBlocks.ItemSize<(int, long), ...>`) comes with generic
+  helpers that write it, and past the budget they stay calls with the cursor in memory: `GenericUnmanagedTupleBase` wrote
+  at 3.0 to 3.9 times the time on EPYC 9V45, 9V74 and Neoverse-N2, `AoiUpdate` at 1.07 to 1.11 (run 52436957791); in a loop
+  of their own 1.04 and 0.83 (M4). Found only by the A/B over every write: the one before had the twelve cases near the
+  change. Ask a change to a shared loop's inlining for all of them (`*Test.NinoSerialize*`).
 - Count the stack of one level of a tree when a layer is added to a recursive path: in code that is not optimized (Debug,
   Tier0) nothing inlines, and each helper is a frame. One item loop took a tree of lists from 440 to more than 512 KB for
   its 128 inline levels (`DeepNestingTests`, #631). What brought it back: evaluate a call's arguments into locals first (an
