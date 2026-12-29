@@ -79,7 +79,9 @@ namespace Nino.Core.CompilerServices
 
             // Found from its end: a growth inside the body moved its start.
             int length = cursor.PositionIn(ref writer) + at - start;
-            NinoUnsafe.Write(ref Unsafe.Add(ref cursor.Peek(out _), at - length - NinoWire.LengthSize), length);
+            // Before the cursor where a part moved it: as an nint, since Mono adds a negative int without its sign.
+            NinoUnsafe.Write(ref Unsafe.AddByteOffset(ref cursor.Peek(out _), (nint)at - length - NinoWire.LengthSize),
+                length);
             return at;
         }
 

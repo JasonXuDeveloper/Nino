@@ -71,6 +71,11 @@ public sealed class RtFlatBlocks
 public sealed class RtFlatBadge { public long W; public int X; public short Y; }
 [NinoType]
 public sealed class RtFlatUser { public int? Id; public RtFlatBadge Badge; public string Name; public int W; public RtFlatBadge Other; }
+// Regions: their length is written in front of them once a part that calls out (a string) has moved the cursor (#631).
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class RtTolerant { public int Id; public string Name; public RtFlatBadge Badge; public List<string> Tags; }
+[NinoType(format: NinoFormat.Keyed)]
+public sealed class RtKeyed { public int Id; public Padded At; public float Speed; public string Tag; public int? N; }
 [NinoType]
 public class EventLog { public HoldsDateTime First; public List<HoldsDateTimes> Rest; public StampedEvent Last; }
 
@@ -551,6 +556,17 @@ public static class Program
         };
         Case("RtFlatUser[]", Enumerable.Range(0, 40).Select(User).ToArray());
         Case("List<RtFlatUser>", Enumerable.Range(0, 40).Select(User).ToList());
+        RtTolerant Tolerant(int i) => i % 7 == 6 ? null : new RtTolerant
+        {
+            Id = i, Name = strs[i], Badge = i % 3 == 0 ? null : new RtFlatBadge { W = i, X = -i, Y = 3 },
+            Tags = i % 4 == 0 ? null : strs.Take(i % 4).ToList()
+        };
+        RtKeyed Keyed(int i) => i % 7 == 6 ? null
+            : new RtKeyed { Id = i, At = padded[i], Speed = i / 4f, Tag = strs[i], N = i % 2 == 0 ? (int?)null : i };
+        Case("Tolerant", Tolerant(1));
+        Case("List<Tolerant>", Enumerable.Range(0, 50).Select(Tolerant).ToList());
+        Case("Keyed", Keyed(1));
+        Case("Keyed[]", Enumerable.Range(0, 50).Select(Keyed).ToArray());
         Case("List<Shape>", Enumerable.Range(0, 50).Select(Shape).ToList());
         Case("Dictionary<int,Shape>", Enumerable.Range(0, 50).ToDictionary(i => i * 3, Shape));
         Case("Dictionary<str,Shape>", Enumerable.Range(0, 50).ToDictionary(i => "k" + i, Shape));
