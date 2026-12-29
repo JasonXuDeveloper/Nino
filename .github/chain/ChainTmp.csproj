@@ -1,0 +1,2 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFrameworks>net8.0;net11.0</TargetFrameworks><LangVersion>preview</LangVersion><Optimize>true</Optimize><IsPackable>false</IsPackable></PropertyGroup>
+<ItemGroup><ProjectReference Include="..\..\src\Nino.Core\Nino.Core.csproj"/></ItemGroup><Import Project="..\..\tools\UseNinoGenerator.props"/></Project>

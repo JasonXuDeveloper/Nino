@@ -1,0 +1,52 @@
+name: Many subtypes probe (test branch)
+
+# Development only, on the test branch: never merge this file into main. Times lists of a base with 16 to 64 subtypes of a
+# string and an int? (.github/chain), which no benchmark has, on two commits (#587).
+on:
+  push:
+    branches: [bench/ab]
+    paths: [.github/workflows/chain.yml, '.github/chain/**']
+
+permissions:
+  contents: read
+
+env:
+  SIDES: tests=3b190776311ac49976e818cebaf280fcada0e474 table=96a3c9d87a2976030bd1b687d16fb2a668312582 mixed=9e548380b3455283880a9fb7c772b166d825f884
+
+jobs:
+  chain:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm]
+        slot: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install .NET
+        run: |
+          lscpu | grep 'Model name'
+          curl -sSfL --retry 3 https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          for channel in 11.0 10.0 8.0; do
+            bash "$RUNNER_TEMP/dotnet-install.sh" --channel "$channel" --install-dir "$HOME/.dotnet" > /dev/null
+          done
+          echo "$HOME/.dotnet" >> "$GITHUB_PATH"
+          echo "DOTNET_ROOT=$HOME/.dotnet" >> "$GITHUB_ENV"
+      - name: Build and time
+        run: |
+          set -euo pipefail
+          for side in $SIDES; do
+            d="$RUNNER_TEMP/${side%%=*}"
+            git worktree add -q --detach "$d" "${side#*=}"
+            cp -R .github/chain "$d/runtimes/csharp/tests/ChainTmp"
+            dotnet build -c Release -v q -nologo "$d/runtimes/csharp/tests/ChainTmp" | tail -2
+          done
+          for tfm in net11.0 net8.0; do
+            for _ in 1 2 3 4; do
+              for side in $SIDES; do s=${side%%=*}; echo "CHAIN $tfm $s $(dotnet "$RUNNER_TEMP/$s/runtimes/csharp/tests/ChainTmp/bin/Release/$tfm/ChainTmp.dll")"; done
+            done
+          done
