@@ -136,7 +136,7 @@ then LuminPack 2.0.0-rc.3 where it was timed. x64 sizes and stack accesses are l
   `ConcurrentDictionary` of 4 strings 105 to 93 cycles, of 4 `int`s 71 to 69.
 - Write a chain that is stored newest first without copying its elements: save the nodes, not the values. Classes,
   strings and structs with references put 32 nodes into each frame of a recursion, and the deepest frame writes them all
-  in one loop (`NinoNodes.WriteChainReversed`); up to 512 nodes stay on the stack, then rented arrays. Values without
+  in one loop (`NinoNodes.WriteChainReversed`); up to 128 stay on the stack, the rest is gathered. Values without
   references are counted and written from the last place up to 32, and gathered from the end of their chunk beyond.
 - Write a slot in place, its value a few bytes ahead of its flag, and settle the bytes in one pass after
   (`NinoGather.Lead`, `Settle`): 100 `int?` of an `ImmutableList` 474 from a chunk, 332 so.
@@ -178,3 +178,12 @@ then LuminPack 2.0.0-rc.3 where it was timed. x64 sizes and stack accesses are l
   cycles, LuminPack 20,400. The four write barriers of a `LinkedListNode` are in both.
 - A `PriorityQueue` reads straight into its heap; what LuminPack saves on classes (2,140 against 2,494 for 100) is the
   check that the data is in heap order, which hostile data needs.
+- **Keep a node's reference, not the node, for a walk back, and only as many on the stack as pay for it.** Why: once a
+  chain no longer fits the L1 cache, reading each node a second time is a miss a node, and copying what was saved into a
+  rented array and clearing it costs more than a gather. Evidence: strings of a `ConcurrentStack` against the gather
+  (local M4): with 512 nodes on the stack and rented arrays after them 1.16 for 1,000 and 1.40 for 4,000 (1.30 for 1,000
+  on Neoverse-N2, run 52549312082); with 128 references on the stack and a gather for the rest 1.00 and 0.99, 4 to 100
+  still 0.68 to 0.95. Time a chain at 1,000 and 4,000 elements as well as at 4 and 100: the loss only shows there.
+- **Copy an item of eight bytes as one `long`**, not as its struct (`NinoFixedItem.Write`). Why: the JIT takes a struct of
+  two fields apart, a load and a store for each. Evidence: the `int` pairs of a `SortedDictionary` took 1.06 to 1.14 of
+  the time on three EPYCs and 1.01 on Neoverse-N2 (run 52549312082), where a load of two registers hides it.
