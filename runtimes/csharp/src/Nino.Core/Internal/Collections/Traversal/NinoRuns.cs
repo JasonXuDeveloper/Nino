@@ -72,8 +72,8 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Writes <paramref name="length"/> (not <see cref="NoLength"/>: the elements in use), then the elements of
         /// <paramref name="run"/>, a run of any stride whose free entries are skipped: a set's or a dictionary's
-        /// entries, each the element (a storage element, <see cref="NinoSetEntryFormatter{T,TFormatter}"/>: its items
-        /// at their offsets, the rest of its stride skipped), or the values of a set's entries
+        /// entries, each the element (a storage element, <see cref="NinoEntryFormatter{TEntry,T,TFormatter}"/>: its
+        /// items at their offsets, the rest of its stride skipped), or the values of a set's entries
         /// at the entries' stride (values with references). Never empty: the caller writes an empty collection itself.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
