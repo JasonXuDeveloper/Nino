@@ -118,29 +118,53 @@ namespace Nino.UnitTests
             Assert.AreSame(previous, immutable);
         }
 
+        /// <summary>
+        /// Values the keys' loop writes in front of the next key and values it does not, in runs on each side of the
+        /// length from which it does, without and with free entries. The calls are made where the types are known: a
+        /// type parameter's keys go through <see cref="CachedFormatter{T}"/>, which writes them pair by pair.
+        /// </summary>
         [TestMethod]
-        public void PolymorphicKeysAndRawValuesKeepTheirWireOrderWithFreeEntries()
+        public void PolymorphicKeysAndTheirValuesKeepTheirWireOrder()
         {
-            var keys = Enumerable.Range(0, 40).Select(Root).Where(key => key != null).ToArray();
-            var map = keys.ToDictionary(key => key, key => -key.A);
+            Check(i => -i, pairs => NinoSerializer.Serialize(pairs), map => NinoSerializer.Serialize(map));
+            Check(i => (long)i << 33, pairs => NinoSerializer.Serialize(pairs), map => NinoSerializer.Serialize(map));
+            Check(i => new Guid(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10), pairs => NinoSerializer.Serialize(pairs),
+                map => NinoSerializer.Serialize(map));
+            Check(i => i % 3 == 0 ? null : new string('v', i), pairs => NinoSerializer.Serialize(pairs),
+                map => NinoSerializer.Serialize(map));
 
-            CheckBytes();
-            Assert.IsTrue(map.Remove(keys[1]));
-            Assert.IsTrue(map.Remove(keys[^2]));
-            CheckBytes();
+            static void Check<TValue>(Func<int, TValue> value, Func<KeyValuePair<DispatchRoot, TValue>[], byte[]> writePairs,
+                Func<Dictionary<DispatchRoot, TValue>, byte[]> writeMap)
+            {
+                foreach (int count in new[] { 1, 7, 8, 9, 10, 11, 40 })
+                {
+                    var pairs = Enumerable.Range(0, count)
+                        .Select(i => new KeyValuePair<DispatchRoot, TValue>(Root(i), value(i))).ToArray();
+                    CheckBytes(pairs, writePairs(pairs));
 
-            void CheckBytes()
+                    var keyed = pairs.Where(pair => pair.Key != null).ToArray();
+                    var map = keyed.ToDictionary(pair => pair.Key, pair => pair.Value);
+                    CheckBytes(map, writeMap(map));
+                    if (keyed.Length < 4)
+                        continue;
+                    Assert.IsTrue(map.Remove(keyed[1].Key));
+                    Assert.IsTrue(map.Remove(keyed[^2].Key));
+                    CheckBytes(map, writeMap(map));
+                }
+            }
+
+            static void CheckBytes<TValue>(ICollection<KeyValuePair<DispatchRoot, TValue>> pairs, byte[] bytes)
             {
                 using var buffer = new NinoArrayBufferWriter();
                 var writer = new Writer(buffer);
-                writer.WriteLength(map.Count);
-                foreach (var pair in map)
+                writer.WriteLength(pairs.Count);
+                foreach (var pair in pairs)
                 {
                     NinoSerializer.Serialize(pair.Key, ref writer);
-                    writer.WriteValue(pair.Value);
+                    NinoSerializer.Serialize(pair.Value, ref writer);
                 }
                 writer.Flush();
-                CollectionAssert.AreEqual(buffer.ToArray(), NinoSerializer.Serialize(map));
+                CollectionAssert.AreEqual(buffer.ToArray(), bytes, $"{typeof(TValue)}, {pairs.Count} pairs");
             }
         }
 
@@ -334,6 +358,9 @@ namespace Nino.UnitTests
             Each(i => new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.FromMinutes(i % 60)).AddTicks(i), sorted: true);
             Each(i => new GenericBlock<long> { A = i, Item = -i, B = i % 2 == 0 }, sorted: false);
             Each(i => i % 7 == 0 ? null : "s" + i, sorted: true);                     // strings
+            Each(i => (i, i % 7 == 0 ? null : "s" + i), sorted: true);                // pairs and tuples with strings
+            Each(i => ("s" + i % 100, i % 7 == 0 ? null : "t" + i), sorted: false);
+            Each(i => new KeyValuePair<int, string>(i, "v" + i), sorted: false);
             Each(Root, sorted: false);                                                // a polymorphic base
         }
 
@@ -401,7 +428,7 @@ namespace Nino.UnitTests
         private static int[] Counts<T>()
         {
             int length = NinoGather<T>.Length;
-            return new[] { 0, 1, 5, 8, 9, length - 1, length, length + 1, 2 * length + 3 };
+            return new[] { 0, 1, 5, 8, 9, 31, 32, length - 1, length, length + 1, 2 * length + 3 };
         }
 
         private static IEnumerable<T> Yield<T>(IEnumerable<T> items)
@@ -462,7 +489,7 @@ namespace Nino.UnitTests
             // and kept (its nodes), then dequeued past its front.
             var grown = items.Aggregate(ImmutableQueue<T>.Empty, (queue, item) => queue.Enqueue(item));
             if (items.Length > 1)
-                Assert.IsFalse(StackNode<T>.TryItems(grown, out _), name);
+                Assert.IsFalse(QueueView<T>.TryChains(grown, out _, out _), name);
             Same(NinoSerializer.Serialize(items), grown, name + " grown", reads: false);
             Same(NinoSerializer.Serialize(items), grown, name + " grown, reversed", reads: false);
             if (items.Length > 1)
@@ -618,6 +645,12 @@ namespace Nino.UnitTests
                 Same(NinoSerializer.Serialize(byString),
                     new SortedList<string, T>(byString.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal),
                     name + " by string", reads: false);
+                Same(NinoSerializer.Serialize(byString),
+                    new SortedDictionary<string, T>(byString.ToDictionary(p => p.Key, p => p.Value), StringComparer.Ordinal),
+                    name + " by string", reads: false);
+                var concurrentByString = new ConcurrentDictionary<string, T>(byString);
+                Same(NinoSerializer.Serialize(concurrentByString.ToArray()), concurrentByString, name + " by string",
+                    reads: false);
             }
         }
 
@@ -762,6 +795,8 @@ namespace Nino.UnitTests
             Rejected(new LinkedList<int>(Enumerable.Range(0, 9000)), new LinkedList<int>(new[] { 1, 2 }), l => l.Count);
             Rejected(new LinkedList<string>(Enumerable.Range(0, 5000).Select(i => "s" + i)),
                 new LinkedList<string>(new[] { "a" }), l => l.Count);
+            Rejected(new LinkedList<(int, string)>(Enumerable.Range(0, 5000).Select(i => (i, "s" + i))),
+                new LinkedList<(int, string)>(new[] { (1, "a") }), l => l.Count);
             Rejected(new SortedList<int, long>(Enumerable.Range(0, 5000).ToDictionary(i => i, i => (long)i)),
                 new SortedList<int, long> { [1] = 1 }, l => l.Count);
             Rejected(new SortedList<int, string>(Enumerable.Range(0, 5000).ToDictionary(i => i, i => "v" + i)),

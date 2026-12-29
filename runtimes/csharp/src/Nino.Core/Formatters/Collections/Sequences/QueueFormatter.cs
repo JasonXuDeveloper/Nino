@@ -79,6 +79,7 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
 
+            bool created = value is null && typeof(TQueue) == typeof(Queue<T>);
             var queue = value ??= typeof(TQueue) == typeof(Queue<T>)
                 ? (TQueue)new Queue<T>(Unsafe.SizeOf<T>() > NinoElements.Amplification &&
                     NinoKind<T, TFormatter>.Heavy
@@ -93,7 +94,7 @@ namespace Nino.Core
                 // Read in place from the start of the backing array (a block for raw elements), then the ring set
                 // around them: no capacity check and version bump per element.
                 var ring = NinoCollectionViews.ReadInto<T, TFormatter>(ref CollectionFields.Array<T>(queue), length,
-                    ref reader);
+                    ref reader, created);
                 CollectionFields.Head<T>(queue) = 0;
                 CollectionFields.Tail<T>(queue) = length == ring.Length ? 0 : length;
                 CollectionFields.Size<T>(queue) = length;
@@ -101,7 +102,7 @@ namespace Nino.Core
                 return;
             }
 
-            NinoCollections.AddInWireOrder<TQueue, T, TFormatter, Adder>(queue, length, ref reader);
+            NinoCollections.AddAll<TQueue, T, TFormatter, Adder>(queue, length, ref reader);
         }
 
         private struct Adder : INinoAdder<TQueue, T>

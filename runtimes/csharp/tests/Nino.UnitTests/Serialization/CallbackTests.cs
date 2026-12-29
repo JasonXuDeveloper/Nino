@@ -155,7 +155,7 @@ public class CallbackBox<T>
     internal void Deserialized() => CallbackLog.Add($"Box<{typeof(T).Name}>.Deserialized {Value}");
 }
 
-// A sealed class read by its __Top twin at the top level, its new instances by a body of their own (FreshRead).
+// A sealed class whose formatter reads a whole payload itself, its new instances by a body of their own (FreshRead).
 [NinoType(format: NinoFormat.VersionTolerant)]
 public sealed class CallbackSealed
 {
@@ -377,8 +377,8 @@ public class CallbackTests
     [TestMethod]
     public void SealedClassesCallThemOnEveryPath()
     {
-        // Top level (the __Top twin and its new-instance read), into an existing instance, and held by another
-        // sealed class (its __Shallow twin), in a list.
+        // Top level (the whole-payload read of a new instance), into an existing instance, and held by another
+        // sealed class (whose __Shallow twin reads it), in a list.
         var bytes = NinoSerializer.Serialize(new CallbackSealed { A = 1, Values = new[] { 1, 2 } });
         var read = NinoDeserializer.Deserialize<CallbackSealed>(bytes);
         Assert.AreEqual(2, read.Values.Length);

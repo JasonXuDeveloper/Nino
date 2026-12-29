@@ -15,7 +15,7 @@ namespace Nino.Core
         internal static int ReadNewCursor(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int available)
         {
-            if (HashTables.GuardsStringMaps && NinoKind<TKeyFormatter>.Strings)
+            if (HashTables.GuardsStrings && NinoKind<TKeyFormatter>.Strings)
             {
                 ref var map = ref Unsafe.As<Dictionary<TKey, TValue>, Dictionary<string, TValue>>(ref dictionary);
                 return NinoKind<TKeyFormatter>.IsString
@@ -55,7 +55,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int ReadCursor(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
         {
-            if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStringMaps)
+            if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStrings)
             {
                 var map = Unsafe.As<Dictionary<string, TValue>>(dictionary);
                 if (HashTables.CanRefillStringMap(map, length))
@@ -123,7 +123,7 @@ namespace Nino.Core
         internal static int ReadCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
         {
             var run = CollectionFields.Run(HashTables.Entries(dictionary), length);
-            return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+            return NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoItemRuns.FreshEntries>(
                 in run, KeyOffset, ValueOffset, ref data, end, default);
         }
 
@@ -131,7 +131,7 @@ namespace Nino.Core
         internal static int AddCursorEntries(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
         {
             // Keys the dictionary guards itself, beside a string or a raw value, stay in the cursor.
-            if (HashTables.GuardsStringMaps && NinoKind<TKeyFormatter>.IsString)
+            if (HashTables.GuardsStrings && NinoKind<TKeyFormatter>.IsString)
             {
                 if (NinoKind<TValueFormatter>.IsString)
                     return NinoItems.ReadGuardedPairs<string, StringFormatter>(

@@ -86,9 +86,16 @@ claim still needs runner numbers (`benchmark`).
   a string beside 8,192 or 65,536 ints was within 2% in either order. The unrestricted three-sequence
   Meshes candidate measured 9.33 µs versus 9.13 µs on the branch base. The shorter run limits the live
   snapshots and keeps separate reservations for the remaining arrays.
-- **Include the type id in the same bounded write as a dispatch target's entire positional body.** Share the
-  bounded body with its concrete writer. The cursor stays local on the fitting path and the cold path
-  keeps ordinary growth. Leave a partial bounded body on the regular member path.
+- **Write the type id and the whole positional body of a base's case as one window, by one method that takes the
+  loop's cursor and returns the bytes written (`__WriteWindow`), and emit it only for a type with a Nino base.** The
+  cursor stays in the loop's registers; where the room is short, `NinoDispatch.WriteOutOfRoom` writes the value
+  through the writer, out of line, and the method returns -1. A type without a base keeps the window in its body
+  (`BodyEmitter.EmitBoundedRun`). Do not share one bounded body between the two: with the loop's cursor and the
+  header's size as parameters it took four methods a type, and an array of events kept 451 x64 instructions in its loop
+  (a sealed class's own body does take its header's size, below). Evidence for
+  the split, with the deep values in a loop of their own (`NinoRun.WriteEach`) and the new cursor set before the stores
+  where the size is exact: 283 x64 instructions, `Events` 6,726 -> 6,285 cycles (local Arm64, .NET 11), 26 lines
+  of the generator fewer. Leave a partial bounded body on the regular member path.
 
 ## The presence byte
 
@@ -107,6 +114,23 @@ claim still needs runner numbers (`benchmark`).
 
 ## The write body's methods
 
+- **Emit a class body that is out of line once, as the inlined `WriteOutlined(object, ref Writer)`, and leave the
+  methods that hold it to `NinoOutlined`** (a value behind its presence byte, the body behind a type id, a whole
+  payload). Why: each class had the text three times, with a local writer, a presence byte and a depth test around
+  each. Evidence: with the `__Top` twin gone and the read body written once (`read-paths.md`), the benchmark's 337
+  generated files went from 4.36 to 3.36 MB; 347 writes took 1.000 times the instructions and 1.010 times the cycles
+  (local Arm64, .NET 11; the cycles are where the data lay). What it took to keep the speed:
+  - Write the presence byte at the body's own cursor, not at the caller's, which is in memory for the call: an element
+    of `SimpleClass[]` took 25 x64 instructions outside its body, and 10 since.
+  - Give a method that a loop calls for every element the object, never the class as a type argument: the loop is shared
+    code, and looks such a method up in a dictionary for every element.
+- **Put the presence byte of a sealed class into the first reservation of its body (`INinoHeadedBody.WriteHeaded`): the
+  body takes the header's size (1, or 0 behind another header), adds it to the reservation and moves its start once.**
+  Why: a write of its own took 3.5 instructions an element, and on x64 its call for room kept the loop's element on the
+  stack. Evidence (local Arm64, .NET 11, medians over 16 placements of the data): `LockstepFrames` 1,782 -> 1,547
+  cycles, `StateSnapshot` 1,820 -> 1,759. The header added to every store's offset took the same instructions and more
+  text. Only a body that starts with raw members or a window gains; one held by `NinoOutlined` writes the byte at its
+  own cursor already.
 - **Keep every out-of-line write body a static `[NoInline]` method behind the inlined instance forwarder; do not
   merge it into the instance `WriteBody`** (as the read body is, `read-paths.md`). Why: the instance method takes the
   address of a dummy byte as `this`, so every call stores that byte and passes one more argument, and a subtype

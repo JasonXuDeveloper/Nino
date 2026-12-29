@@ -8,6 +8,7 @@ using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 using Nino.UnitTests.Et;
 using Nino.UnitTests.Subset.Blocks;
+using static Nino.UnitTests.Rt;
 using RootFormatter = NinoGen.Nino_UnitTests_DispatchRootFormatter;
 
 namespace Nino.UnitTests
@@ -59,10 +60,18 @@ namespace Nino.UnitTests
 
         public bool HasRunLoop => true;
 
-        public void WriteRun(NinoRun run, ref Writer writer)
+        public bool HasKeyedRunLoop => true;
+
+        public void WriteRun(in NinoRun run, ref Writer writer)
         {
             RunCalls++;
-            RunTests.WriteRun<RootFormatter>(run, ref writer);
+            RunTests.WriteRun<RootFormatter>(in run, ref writer);
+        }
+
+        public void WriteRow(ref byte first, int count, bool counted, ref Writer writer)
+        {
+            RunCalls++;
+            RunTests.WriteRow<RootFormatter>(ref first, count, counted, ref writer);
         }
     }
 
@@ -80,31 +89,29 @@ namespace Nino.UnitTests
 
             public bool HasCursorItem => true;
             public bool HasRunLoop => true;
-            public bool Leaves => false;
-            public int RequiredWriteSpace => default(NinoUtf16Item).RequiredWriteSpace;
-            public long MaxSize(ref byte item) => default(NinoUtf16Item).MaxSize(ref item);
+            public int FixedBytes => default(NinoUtf16Item).FixedBytes;
+            public NinoLeaves Leaves => default(NinoUtf16Item).Leaves;
+            public int WriteSpace => default(NinoUtf16Item).WriteSpace;
             public void Serialize(string value, ref Writer writer) => default(StringFormatter).Serialize(value, ref writer);
             public void Deserialize(ref Reader reader, ref string value) =>
                 default(StringFormatter).Deserialize(ref reader, ref value);
 
-            public void WriteRun(NinoRun run, ref Writer writer)
-            {
-                if (run.Key == NinoRun.NoKey)
-                    NinoStringRuns.Write(run, this, ref writer);
-                else
-                    NinoRun.WriteEach<string, ReferenceCursorFormatter>(run, ref writer);
-            }
+            public void WriteRun(in NinoRun run, ref Writer writer) => NinoItemRuns.Write(in run, this, ref writer);
 
-            public int WriteAt(ref byte destination, int available, ref byte item)
+            public void WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
+                NinoRun.WriteRow<ReferenceCursorFormatter>(ref first, count, counted, IntPtr.Size, ref writer);
+
+            public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+                ref Writer writer)
             {
                 Writes++;
-                return default(NinoUtf16Item).WriteAt(ref destination, available, ref item);
+                return default(NinoUtf16Item).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
             }
 
-            public int ReadAt(ref byte source, int available, ref byte item, bool fresh)
+            public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
             {
                 Reads++;
-                return default(NinoUtf16Item).ReadAt(ref source, available, ref item, fresh);
+                return default(NinoUtf16Item).UnsafeRead(ref cursor, ref item, fresh);
             }
         }
 
@@ -126,9 +133,13 @@ namespace Nino.UnitTests
         }
 
         /// <summary>The generated run loop of <typeparamref name="TFormatter"/>, reached as Nino.Core reaches it.</summary>
-        internal static void WriteRun<TFormatter>(NinoRun run, ref Writer writer)
+        internal static void WriteRun<TFormatter>(in NinoRun run, ref Writer writer)
             where TFormatter : struct, INinoFormatter =>
-            default(TFormatter).WriteRun(run, ref writer);
+            default(TFormatter).WriteRun(in run, ref writer);
+
+        internal static void WriteRow<TFormatter>(ref byte first, int count, bool counted, ref Writer writer)
+            where TFormatter : struct, INinoFormatter =>
+            default(TFormatter).WriteRow(ref first, count, counted, ref writer);
 
         private static DispatchRoot Root(int i) => (i % 5) switch
         {
@@ -456,7 +467,7 @@ namespace Nino.UnitTests
             CollectionAssert.AreEqual(ExpectedPairs(pairs), NinoSerializer.Serialize(
                 NinoDeserializer.Deserialize<List<KeyValuePair<int, DispatchRoot>>>(NinoSerializer.Serialize(pairs))));
 
-            // Strings: the string run kernels, in a row (the pair's items at their offsets in it) and in a
+            // Strings: the item loops, in a row (the pair's items at their offsets in it) and in a
             // dictionary's entries (the key and value at their offsets in the entry).
             Assert.IsTrue(NinoCursor.Own<KeyValuePair<string, string>,
                 KeyValuePairFormatter<string, string, StringFormatter, StringFormatter>>());
@@ -480,15 +491,6 @@ namespace Nino.UnitTests
             // Pairs with references: the entry is the element too, value by value (CoreCLR moves references first).
             Assert.AreEqual(NinoElementKind.PerValue, NinoKind.Of<CollectionFields.MapEntry<string, int>,
                 NinoMapEntryFormatter<string, int, StringFormatter, UnmanagedFormatter<int>>>());
-        }
-
-        private static byte[] Write<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
-        {
-            using var buffer = new NinoArrayBufferWriter();
-            var writer = new Writer(buffer);
-            default(TFormatter).Serialize(value, ref writer);
-            writer.Flush();
-            return buffer.WrittenSpan.ToArray();
         }
 
         [TestMethod]

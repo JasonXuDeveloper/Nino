@@ -105,11 +105,6 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Where the fields of <see cref="HashSet{T}"/> and <see cref="Dictionary{TKey,TValue}"/> are: the entries, the
-        /// bound (the entries in use, live or free) and the version; for <see cref="HashTables"/>, the buckets, the
-        /// fast-mod multiplier (-1: none, the bucket is the hash modulo the bucket count) and the live count.
-        /// </summary>
-        /// <summary>
         /// How a set or a dictionary tells a free entry from one in use, which a run of its entries skips
         /// (<see cref="NinoRun.InUse"/>): its next index below -1 (.NET 5 and later: the free list is encoded below
         /// -1), or its hash code below 0 (.NET Framework's and Mono's class library: -1), or not known (the entries are
@@ -122,6 +117,11 @@ namespace Nino.Core.Internal
             HashCode,
         }
 
+        /// <summary>
+        /// Where the fields of <see cref="HashSet{T}"/> and <see cref="Dictionary{TKey,TValue}"/> are: the entries, the
+        /// bound (the entries in use, live or free) and the version; for <see cref="HashTables"/>, the buckets, the
+        /// fast-mod multiplier (-1: none, the bucket is the hash modulo the bucket count) and the live count.
+        /// </summary>
         internal readonly struct HashOffsets
         {
             public readonly int Entries, Bound, Version, Buckets, FastMod, Count, Comparer;
@@ -169,8 +169,10 @@ namespace Nino.Core.Internal
         public static readonly bool List = ListLayout.HasValue;
         public static readonly int ListItems = ListLayout?.Items ?? 0;
         public static readonly int ListSize = ListLayout?.Size ?? 0;
+        public static readonly int ListVersion = ListLayout?.Version ?? 0;
 
-        // Collection<T>: the IList<T> it wraps (CollectionFields.List: the List<T> it is, most of the time).
+        // Collection<T> and ReadOnlyCollection<T>: the IList<T> they wrap (CollectionFields.List: the List<T> it is,
+        // most of the time).
         private static readonly CollectionOffsets? CollectionLayout = Find(CheckCollection, new Func<CollectionOffsets>[]
         {
             () =>

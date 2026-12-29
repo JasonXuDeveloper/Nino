@@ -63,12 +63,9 @@ namespace Nino.Core
         public void Serialize(TInterface value, ref Writer writer)
         {
             if (value is HashSet<T> set)
-            {
                 default(HashSetFormatter<HashSet<T>, T, TFormatter>).Serialize(set, ref writer);
-                return;
-            }
-
-            NinoCollections.WriteInterface<T, TFormatter>(value, ref writer);
+            else if (!writer.TryWriteNullLength(value))
+                NinoCollections.WriteEnumerable<T, TFormatter>(value, ref writer);
         }
 
         public void Deserialize(ref Reader reader, ref TInterface value)

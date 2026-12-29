@@ -1,6 +1,9 @@
 #if NET8_0_OR_GREATER
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -141,6 +144,10 @@ public class UntrustedModeTests
         SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedEntries));
 
     [TestMethod]
+    public void ValuesReadOneAfterAnotherAreChecked() =>
+        SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedSingleValues));
+
+    [TestMethod]
     public void NestedBlocksAreChecked() => SettingsTests.RunProbe(nameof(SettingsProbes.UntrustedNestedBlocks));
 
     [TestMethod]
@@ -200,7 +207,7 @@ public static partial class SettingsProbes
         var names = NinoDeserializer.Deserialize<Dictionary<string, int>>(
             NinoSerializer.Serialize(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }));
         var guids = NinoDeserializer.Deserialize<HashSet<Guid>>(NinoSerializer.Serialize(new HashSet<Guid> { Guid.Empty }));
-        // Strings, read by the string run kernels: into tables with the seeded comparer too.
+        // Strings, read by the item loops: into tables with the seeded comparer too.
         var tags = NinoDeserializer.Deserialize<HashSet<string>>(
             NinoSerializer.Serialize(new HashSet<string> { "a", "b", "c", "d", "e" }));
         var texts = NinoDeserializer.Deserialize<Dictionary<string, string>>(
@@ -602,6 +609,46 @@ public static partial class SettingsProbes
         }
 
         return "ok";
+    }
+
+    /// <summary>
+    /// The collections that take each value from the data themselves, after one check that it holds all of them: an
+    /// invalid first, middle or last value fails, raw or in a block, and so does data a byte short.
+    /// </summary>
+    public static string UntrustedSingleValues(byte[] _)
+    {
+        NinoSettings.Untrusted = true;
+        const int count = 9;
+        var times = Enumerable.Range(0, count).Select(i => new DateTime(2024, 5, 6).AddDays(i)).ToArray();
+        var pairs = times.Select((time, i) => KeyValuePair.Create(i, time)).ToArray();
+        return Each(times, sizeof(long)) ?? Each(pairs, sizeof(int) + sizeof(long)) ??
+               Check<SortedList<int, DateTime>, KeyValuePair<int, DateTime>>(new(new Dictionary<int, DateTime>(pairs)), 12) ??
+               Check<ConcurrentDictionary<int, DateTime>, KeyValuePair<int, DateTime>>(new(pairs), 12) ?? "ok";
+
+        static string Each<T>(T[] values, int size) =>
+            Check<LinkedList<T>, T>(new(values), size) ??
+            Check<Collection<T>, T>(new(values), size) ??
+            Check<ConcurrentQueue<T>, T>(new(values), size) ??
+            Check<ConcurrentStack<T>, T>(new(values), size) ??
+            Check<ConcurrentBag<T>, T>(new(values), size) ??
+            Check<ImmutableQueue<T>, T>(ImmutableQueue.Create(values), size) ??
+            Check<ImmutableStack<T>, T>(ImmutableStack.Create(values), size);
+
+        // Each value ends with its time.
+        static string Check<TCollection, T>(TCollection value, int size) where TCollection : IEnumerable<T>
+        {
+            var data = NinoSerializer.Serialize(value);
+            string what = typeof(TCollection).ToString();
+            if (data.Length != sizeof(int) + count * size)
+                return what + ": layout";
+            if (!NinoDeserializer.Deserialize<TCollection>(data).ToHashSet().SetEquals(value))
+                return what + ": valid values";
+            foreach (int i in new[] { 0, count / 2, count - 1 })
+                if (Fails<TCollection>(With(data, sizeof(int) + (i + 1) * size - sizeof(long), BitConverter.GetBytes(BadTicks)),
+                        what + " at " + i) is { } failure)
+                    return failure;
+            return Fails<TCollection>(data[..^1], what + " a byte short");
+        }
     }
 
     public static string UntrustedNestedBlocks(byte[] _)

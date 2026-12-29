@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
+using static Nino.UnitTests.Rt;
 
 #nullable disable
 namespace Nino.UnitTests;
@@ -28,7 +29,7 @@ public class EntryBlockTests
     {
         Assert.IsTrue(CollectionFields.EntryBlocks.Mapped);
         Assert.AreEqual(NinoElementKind.Block, NinoKind.Of<CollectionFields.SetEntry<int>,
-            NinoSetEntryFormatter<int, UnmanagedFormatter<int>>>());
+            NinoEntryFormatter<CollectionFields.SetEntry<int>, int, UnmanagedFormatter<int>>>());
         // A block item (a tuple) inside a dictionary's entry: still one block of the entry.
         Assert.AreEqual(NinoElementKind.Block, NinoKind.Of<CollectionFields.MapEntry<int, (int, long)>,
             NinoMapEntryFormatter<int, (int, long), UnmanagedFormatter<int>,
@@ -232,6 +233,64 @@ public class EntryBlockTests
         var copy = (byte[])data.Clone();
         bytes.CopyTo(copy, at);
         return copy;
+    }
+
+    /// <summary>
+    /// A formatter of a user's may write a key's block otherwise than the key lies in memory: the table is linked by the
+    /// key read, not by its bytes in the data. A key that is null there is invalid, as in every map.
+    /// </summary>
+    [TestMethod]
+    public void KeysOfOtherBlocksAreLinkedAsRead()
+    {
+        foreach (int n in new[] { 1, 2, 3, 8, 9, 100 })
+        {
+            var map = Enumerable.Range(0, n).ToDictionary(i => i * 7 - 20, i => (long)i);
+            var data = Write<Dictionary<int, long>,
+                DictionaryFormatter<int, long, SwappedFormatter, UnmanagedFormatter<long>>>(map);
+            Assert.AreEqual(4 + 12 * n, data.Length);
+            var read = Read<Dictionary<int, long>,
+                DictionaryFormatter<int, long, SwappedFormatter, UnmanagedFormatter<long>>>(data);
+            CollectionAssert.AreEqual(map.ToList(), read.ToList());
+            var set = Read<HashSet<int>, HashSetFormatter<HashSet<int>, int, SwappedFormatter>>(
+                Write<HashSet<int>, HashSetFormatter<HashSet<int>, int, SwappedFormatter>>(new HashSet<int>(map.Keys)));
+            Assert.IsTrue(map.Keys.All(key => read.ContainsKey(key) && set.Contains(key)), $"{n}");
+
+            var optional = map.ToDictionary(p => (int?)p.Key, p => p.Value);
+            data = Write<Dictionary<int?, long>,
+                DictionaryFormatter<int?, long, FlaggedFormatter, UnmanagedFormatter<long>>>(optional);
+            Assert.AreEqual(4 + 16 * n, data.Length);
+            CollectionAssert.AreEqual(optional.ToList(), Read<Dictionary<int?, long>,
+                DictionaryFormatter<int?, long, FlaggedFormatter, UnmanagedFormatter<long>>>(data).ToList());
+            var hostile = With(data, 4 + 16 * (n - 1), 0);
+            StringAssert.Contains(Assert.ThrowsExactly<NinoDataException>(() => Read<Dictionary<int?, long>,
+                DictionaryFormatter<int?, long, FlaggedFormatter, UnmanagedFormatter<long>>>(hostile)).Message, "null key");
+        }
+    }
+
+    // An int with its halves swapped on the wire.
+    private struct SwappedFormatter : INinoFormatter<int>
+    {
+        public int FixedSize => 4;
+        public NinoBlockMap BlockMap() => new NinoBlockMap()
+            .Item<short, UnmanagedFormatter<short>>(2).Item<short, UnmanagedFormatter<short>>(0);
+        public void Serialize(int value, ref Writer writer) => writer.Write(Swap(value));
+        public void WriteFixed(in int value, ref byte destination) => NinoUnsafe.Write(ref destination, Swap(value));
+        public void Deserialize(ref Reader reader, ref int value) => value = Swap(reader.Read<int>());
+        public void ReadBlock(ref int value, ref byte source) => value = Swap(NinoUnsafe.Read<int>(ref source));
+        private static int Swap(int value) => value << 16 | (int)((uint)value >> 16);
+    }
+
+    // An int? as it lies in memory: a key of a fixed size, which Nino's own formatter does not write.
+    private struct FlaggedFormatter : INinoFormatter<int?>
+    {
+        public int FixedSize => 8;
+        public NinoBlockMap BlockMap() => new NinoBlockMap().Item<long, UnmanagedFormatter<long>>(0);
+        public void Serialize(int? value, ref Writer writer) => writer.Write(Bits(value));
+        public void WriteFixed(in int? value, ref byte destination) => NinoUnsafe.Write(ref destination, Bits(value));
+        public void Deserialize(ref Reader reader, ref int? value) => value = Value(reader.Read<long>());
+        public void ReadBlock(ref int? value, ref byte source) => value = Value(NinoUnsafe.Read<long>(ref source));
+        private static long Bits(int? value) => value.HasValue ? (long)value.Value << 32 | 1 : 0;
+        private static int? Value(long bits) => (byte)bits == 0 ? null : (int)(bits >> 32);
     }
 
     /// <summary>

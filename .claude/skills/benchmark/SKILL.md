@@ -55,6 +55,10 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   controls reproduce it: the string-miss probe timed a seven-char ASCII hit at 29–44 ns after 100 ms per case, and
   near 3.7 ns on both builds after an isolated one-second warmup (Tier1 listings). The fixture that held validates
   first, warms every case path and its wrapper for two seconds, then alternates complete processes over four rounds.
+- Look at the build's result before timing it: a failed build leaves the last binary where it was, and the comparison is
+  then the old code with itself, called "new" (#587: an interface member missing in one struct, four cases of plausible
+  ratios). Stop the script on the error (`set -o pipefail`; a `grep` behind the build hides its exit code), or check that
+  the DLL is newer than the sources.
 - Never read a gap off a hand-timed loop that calls one method over and over (a Stopwatch around `b.NinoX()`) until
   the same loop, run after other calls, agrees: the method can stay on its on-stack-replacement code (`Tier1-OSR` in
   `DOTNET_JitDisasmSummary`) for the whole process. LuminPack's `ActiveBuff[]` serialize measured 985 to 1,097 ns
@@ -67,6 +71,20 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   fewer from build to build. 1,000 orders read new marked 177, 427 and 226 KB a collection in three builds, a false gap
   of up to 6 % in cycles; once collected, 119, 119 and 125 KB (#587). BenchmarkDotNet collects between its iterations;
   `asm/loop/Program.cs` does not yet.
+- Where a case moves at the same instruction count, time it over many placements of its data before reading its code:
+  allocate a pad of 0 to 16 KB, in steps, before the fixture is made, a process each, and compare the medians. One
+  16-byte load that crosses a page (16 KB on a Mac, 4 KB on x64) costs about 30 cycles, and where it lies differs from
+  build to build. IdleSave's dictionary of 100 entries took 104 or 135 cycles in byte-identical code, 7 % of the whole
+  write; over 16 placements the builds were level (#587).
+- Where one build is slower at the same instructions in every placement of its data, rebuild the harness, or compile
+  other methods of the class first, before reading its code: the addresses of the code decide which random branches
+  the predictor tells apart. `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
+  place, with one build of the harness and in 28,800 with the next, for the same builds of Nino and in 13 loading
+  orders (Apple M4).
+- On Arm64, compare the listings before blaming a base's run for 2 to 5 % more instructions: the loop compares method
+  tables, and the JIT forms an address from its neighbour's with one `add` where they lie within 4 KB and with three
+  moves where not. One more interface on each formatter moved the tables from 2,700 to 3,040 bytes apart, and
+  `PolymorphicFooArray` took 71,965 instead of 69,310 instructions in the same code. x64 has one `mov` either way.
 - Time a loop whose round count comes from the data in two processes: one that reads only that size, and one that
   reads 1 to 8 elements first. .NET compiles what the first calls skipped as cold (`optimize`, references/jit.md, "Give
   a loop that small collections skip"), and the two can disagree about which build is faster: the same build read a
@@ -75,6 +93,11 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   lengths): with a few thousand the M4 learned them, runs of 4 took 100 cycles instead of 230 to 275 and the variants
   ranked the other way round. A branch on how many elements are left won at every fixed length and lost 20 to 30 % of a
   short read at random ones (#587).
+- **Time reads of strings with payloads that change, with one that repeats and with equal lengths before believing a
+  loss**: the predictor learns one payload read again and again, and learns less of it in a loop with more branches per
+  element. 1,000 `(int, string)` into a `LinkedList` read one at a time instead of through a chunk: +19 % on one
+  repeated payload, -2 % on 32 in turn, -3 % with equal lengths; the chunk that "cured" it ran 5 to 12 % more
+  instructions and made `(string, string)` 5 to 13 %, a `ConcurrentQueue` 3 to 8 % and 4 elements 25 to 40 % slower.
 - On a Mac that other work shares, count instead of timing: `proc_pid_rusage(getpid(), 4, buffer)` from
   `libSystem.dylib` gives the process's instructions and cycles without privileges (`ulong` 31 and 32 of the buffer).
   Sleep 2 ms before each query, which brings the counters up to date, and take the least of 8 to 10 stretches. Both
@@ -124,6 +147,17 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      "repos/JasonXuDeveloper/Nino/actions/runs?head_sha=<sha>"`. A push can take minutes to start its run, so a
      script that took the newest run a minute after pushing waited on the previous, finished one and reported its
      numbers as the new A/B (#506's recheck); a second push to "retrigger" then started two runs for one request.
+   - **Find the step and the method that got slower on one machine, not across an A/B's.** `.github/workflows/probe.yml`
+     on `bench/ab` (set `SIDES` and `CASES`, push) builds every step of a branch on one x64 runner, times them in turn,
+     samples each with perf and uploads its Tier1 listings: two jobs of 40 minutes. A line per step in dotnet-ab puts
+     each on whatever CPU it draws, 27 jobs, and tells neither the method nor why. Evidence (#587): the probe showed the
+     shared loop's call with a third of `LockstepFrames`' time, and that `Events` was fastest at the third of six steps,
+     which the comparison of the branch's two ends could not show. Its samples come with the instructions they
+     fell on (`.github/probe_hot.py` there), and `CPUS` keeps it to the models that were slower. Turn shares into time
+     before comparing two sides (share times that side's ns per call): the shares of a slower write shift for every
+     method. That is how `TolerantClasses` (1.08 on EPYC 7763, level on others, nothing to see in the listing) turned out
+     to be 1 to 4 ns each in four layers of calls, not one place. Read the listings on a Mac first (`optimize`, Reading
+     the listings).
    - **Compare a series of steps with the previous main, not only each step with its base.** Every #355 step was
      judged against the step before it, mostly on large collections, and each added a little fixed cost per collection;
      the A/B of the whole branch against main then found SimpleClass serialize 1.44-1.60, AppData Players 1.75-2.5 and
@@ -180,8 +214,9 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      `/workspace/agent-notes/ab-queue.txt` under `flock`, not /tmp, which a container restart wipes) and wait; whoever
      pushes next takes every queued line in one commit and tells their owners the run id. Request only lines that
      decide a question (narrow filters, one floor per base shared by everyone, repeats only for a verdict). The
-     workflows cap themselves (`max-parallel` 10 runtime, 8 .NET jobs); cancelling and re-running from a session
-     returns 403, so a run started is a run spent: 8 queued runtime runs of 25 lines (250 jobs each) once blocked every
+     workflows cap themselves (`max-parallel` 10 runtime, 8 .NET jobs); cancelling and re-running from a cloud
+     session returns 403, so there a run started is a run spent (with the owner's `gh`, `gh run cancel <id>` a run of your
+     own once its question is answered): 8 queued runtime runs of 25 lines (250 jobs each) once blocked every
      other workflow for hours. The whole .NET suite in one line, `*Test.Nino*`, took about 24 minutes a round at 128
      cases (5 rounds 2 hours a job; an A/B line, its floor and a second Neoverse line 6 h 17 min, run 41364890698); at
      326 cases (rc.11) one side of a round takes about 33 minutes on an EPYC 9V74, so 3 rounds are 3 h 20 min a job, and
@@ -227,6 +262,10 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
    identical listing, or IL identical to main) is not counted against the branch, whatever its number (the owner's
    rule): show the listings side by side in the report (the gen/dedupe landing, 61747f6, had cases up to 1.2 % past a
    one-job floor with IL identical to main). Pool rounds of the same code before judging; a single round is not n.
+   Print every round before looking for a cause in the code: where the base alone jumps between two times by as much
+   as the gap, the gap is where the data or the code landed until more processes say otherwise (`PolymorphicClass`
+   write on EPYC 7763: the base took 3,280 ns in two rounds and 3,475 in two, the head 3,480 in all four; with four
+   processes a side the medians read as 3 to 7 % slower, and the listings had nothing to explain it, #587).
    Read the rounds of a surprising median: a case can take one of a few times per process on both sides (Xeon
    8370C, `NinoSerializeKeyValuePairs` 105, 151 or 212 ns on identical code), and its median then follows the draw.
    Which time a side draws can follow the filter, so a confirmation line can turn a case it did not touch: with

@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -40,55 +39,21 @@ namespace Nino.Core
             if (writer.TryWriteNullLength(value))
                 return;
 
-            int count = value.Count;
             if (CollectionViews.Stack)
             {
                 // The backing array is bottom to top already (a block for raw elements).
-                NinoCollections.WriteSpan<T, TFormatter>(new ReadOnlySpan<T>(CollectionFields.Array<T>(value), 0, count),
-                    ref writer);
+                NinoCollections.WriteSpan<T, TFormatter>(
+                    new ReadOnlySpan<T>(CollectionFields.Array<T>(value), 0, value.Count), ref writer);
                 return;
             }
 
-            if (count == 0)
-                writer.WriteLength(0);
-            else
-                WriteReversed(value, count, ref writer);
+            WriteReversed(value, ref writer);
         }
 
-        /// <summary>
-        /// The public stack API exposes top-to-bottom order. Copy a short stack once, or gather it into capped
-        /// chunks, then write the runs from bottom to top.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void WriteReversed(TStack value, int count, ref Writer writer)
-        {
-            if (count > NinoGather<T>.Length)
-            {
-                var source = new NinoGathered.Enumerated<T, Stack<T>.Enumerator>(value.GetEnumerator());
-                int stride = NinoKind.Stride<T, TFormatter>();
-                if (stride > 0)
-                    NinoGather.WriteReversedFixed<T, TFormatter, NinoGathered.Enumerated<T, Stack<T>.Enumerator>>(
-                        source, count, stride, ref writer);
-                else
-                    NinoGather.WriteReversed<T, TFormatter, NinoGathered.Enumerated<T, Stack<T>.Enumerator>>(
-                        source, ref writer);
-                return;
-            }
-
-            var buffer = ArrayPool<T>.Shared.Rent(count);
-            try
-            {
-                value.CopyTo(buffer, 0);
-                var items = new Span<T>(buffer, 0, count);
-                items.Reverse();
-                NinoCollections.WriteSpan<T, TFormatter>(items, ref writer);
-            }
-            finally
-            {
-                NinoCollections.ReturnRented(buffer);
-            }
-
-        }
+        /// <summary>Without its array: its enumerator gives the elements from the top.</summary>
+        internal static void WriteReversed(TStack value, ref Writer writer) =>
+            NinoGather.WriteReversed<T, TFormatter, NinoGathered.Enumerated<T, Stack<T>.Enumerator>>(
+                new(value.GetEnumerator()), ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref TStack value) =>
@@ -101,6 +66,7 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, NinoElements.MinWireSize<T, TFormatter>(), out int length))
                 return;
 
+            bool created = value is null && typeof(TStack) == typeof(Stack<T>);
             var stack = value ??= typeof(TStack) == typeof(Stack<T>)
                 ? (TStack)new Stack<T>(Unsafe.SizeOf<T>() > NinoElements.Amplification &&
                     NinoKind<T, TFormatter>.Heavy
@@ -113,13 +79,14 @@ namespace Nino.Core
             if (useBackingArray)
             {
                 // Bottom to top is the backing array's order: read in place, then set the count.
-                NinoCollectionViews.ReadInto<T, TFormatter>(ref CollectionFields.Array<T>(stack), length, ref reader);
+                NinoCollectionViews.ReadInto<T, TFormatter>(ref CollectionFields.Array<T>(stack), length, ref reader,
+                    created);
                 CollectionFields.Size<T>(stack) = length;
                 CollectionFields.Version<T>(stack)++;
                 return;
             }
 
-            NinoCollections.AddInWireOrder<TStack, T, TFormatter, Adder>(stack, length, ref reader);
+            NinoCollections.AddAll<TStack, T, TFormatter, Adder>(stack, length, ref reader);
         }
 
         private struct Adder : INinoAdder<TStack, T>

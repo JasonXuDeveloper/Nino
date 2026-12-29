@@ -1,4 +1,5 @@
 #if NET10_0_OR_GREATER
+#pragma warning disable CS8500
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
@@ -12,131 +13,239 @@ using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
-    /// <summary>Writes the segments preserved by CoreLib's own queue snapshot operation.</summary>
-    internal static class ConcurrentQueueSegments<T>
+    /// <summary>
+    /// The slots of the segments CoreLib's own snapshot of a queue preserved, in order. The walk itself knows only the row
+    /// of slots it is in; the snapshot, a local of the caller, says where the next one lies.
+    /// </summary>
+    internal unsafe struct QueueSlotWalk : INinoNodeWalk
     {
-        private readonly record struct Snapshot(object Head, int Start, object Tail, int End);
-        private readonly record struct Segment(Array Slots, object Next, int Tail);
+        // Slots are read twice, for their sequence numbers and for their items: a few pages at a time.
+        private const int RowSlots = 256;
+
+        /// <summary>Byte offsets: in a segment its slots, the next segment and the end of its queue; in the slots the
+        /// first item and its sequence number.</summary>
+        internal readonly record struct Layout(int Slots, int Next, int Tail, int Item, int Sequence, int Size);
+
+        internal struct Snapshot
+        {
+            /// <summary>What CoreLib captures: the first segment and the index of its first item, the last one and the
+            /// index after its last item.</summary>
+            public object Segment, Tail;
+            public int Start, End;
+            public Layout Fields;
+            /// <summary>The slots in a row <see cref="NextRow"/> found: the first and how many.</summary>
+            public int First, Row;
+            private int _left;
+
+            /// <summary>The number of items, before the walk.</summary>
+            public int Count()
+            {
+                object segment = Segment;
+                int count = _left = Length(segment, Start);
+                while (segment != Tail)
+                {
+                    segment = ObjectFields.At<object>(segment, Fields.Next);
+                    count = checked(count + Length(segment, 0));
+                }
+
+                return count;
+            }
+
+            private readonly int Length(object segment, int first)
+            {
+                int slots = ObjectFields.At<Array>(segment, Fields.Slots).Length;
+                int last = segment == Tail ? End : Volatile.Read(ref ObjectFields.At<int>(segment, Fields.Tail));
+                // Freezing a segment moved its end by twice its slots.
+                int length = unchecked(last - 2 * slots - first);
+                if ((uint)length > (uint)slots)
+                    NinoThrow.ModifiedDuringWrite();
+                return length;
+            }
+
+            /// <summary>Goes to the next slots in a row, every item stored: the array they lie in, or null at the end.</summary>
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public object NextRow()
+            {
+                while (_left == 0)
+                {
+                    if (Segment == Tail)
+                        return null;
+                    Segment = ObjectFields.At<object>(Segment, Fields.Next);
+                    Start = 0;
+                    _left = Length(Segment, 0);
+                }
+
+                var slots = ObjectFields.At<Array>(Segment, Fields.Slots);
+                int mask = slots.Length - 1, first = Start & mask;
+                int count = Math.Min(Math.Min(_left, slots.Length - first), RowSlots);
+                (First, Row) = (first, count);
+                Start = first + count;
+                _left -= count;
+                nint size = Fields.Size, at = first * size + Fields.Sequence;
+                int stored = first + 1, differs = 0;
+                // Two at a time: a round costs a cycle at least.
+                for (; count > 1; count -= 2, stored += 2, at += 2 * size)
+                    differs |= (ObjectFields.At<int>(slots, at) - stored) | (ObjectFields.At<int>(slots, at + size) - stored - 1);
+                if (count != 0)
+                    differs |= ObjectFields.At<int>(slots, at) - stored;
+                // The items are read after their sequence numbers.
+                Volatile.ReadBarrier();
+                if ((differs & mask) != 0)
+                    Wait(slots, mask);
+                return slots;
+            }
+
+            // An enqueue may have claimed a slot before the snapshot froze its segment.
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private readonly void Wait(Array slots, int mask)
+            {
+                SpinWait spinner = default;
+                for (int index = First; index != Start; index++)
+                    while (((Volatile.Read(ref ObjectFields.At<int>(slots, index * (nint)Fields.Size + Fields.Sequence)) -
+                             index - 1) & mask) != 0)
+                        spinner.SpinOnce();
+            }
+        }
+
+        private readonly Snapshot* _snapshot;
+        private readonly nint _size;
+        private object _slots;
+        private nint _at, _end;
+
+        public QueueSlotWalk(Snapshot* snapshot)
+        {
+            _snapshot = snapshot;
+            _size = snapshot->Fields.Size;
+            _slots = null;
+            _at = _end = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte TakeValue()
+        {
+            nint at = _at;
+            if (at == _end)
+            {
+                object slots = _snapshot->NextRow();
+                if (slots == null)
+                    return ref Unsafe.NullRef<byte>();
+                _slots = slots;
+                at = _snapshot->First * _size + _snapshot->Fields.Item;
+                _end = at + _snapshot->Row * _size;
+            }
+
+            _at = at + _size;
+            return ref ObjectFields.At<byte>(_slots, at);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+    }
+
+    /// <summary>A queue's segments: written from CoreLib's own snapshot of them, and read into.</summary>
+    internal static unsafe class ConcurrentQueueSegments<T>
+    {
         [StructLayout(LayoutKind.Auto)]
-        private struct Slot
+        private struct Slot : INinoEntry<Slot, T>
         {
 #pragma warning disable CS0649
             public T Item;
             public int Sequence;
 #pragma warning restore CS0649
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            readonly ref T INinoEntry<Slot, T>.Value(ref Slot slot) => ref slot.Item;
         }
 
-        private static Func<ConcurrentQueue<T>, Snapshot> _capture;
-        private static Func<object, Segment> _segment;
+        private delegate void Snap(ConcurrentQueue<T> queue, ref object head, ref int start, ref object tail, ref int end);
+
+        private static Snap _snap;
         private static Func<int, object> _create;
-        private static Action<object, int> _publishTail;
+        private static QueueSlotWalk.Layout _layout;
         private static int _queueHead, _queueTail;
         internal static readonly bool Usable = ObjectTypes.Passes(Check);
 
+        /// <summary>
+        /// A new queue of the elements that follow, read into the slots of its one segment, or null where the layout is
+        /// another or the slots would take far more memory than the data. The segment is empty until the last is read.
+        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static ConcurrentQueue<T> TryReadNative(int length, ref Reader reader)
+        internal static ConcurrentQueue<T> TryRead<TFormatter>(int length, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
         {
-            if (!Usable || _create == null || length > 1 << 30)
+            if (!Usable || _create == null || length > 1 << 30 ||
+                !NinoElements.FitsRented(length, Unsafe.SizeOf<Slot>(), reader.Remaining))
                 return null;
-            ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
             var queue = new ConcurrentQueue<T>();
             object segment = ObjectFields.At<object>(queue, _queueHead);
-            var slots = Unsafe.As<Slot[]>(_segment(segment).Slots);
+            var slots = ObjectFields.At<Slot[]>(segment, _layout.Slots);
             if (length > slots.Length)
             {
                 segment = _create((int)BitOperations.RoundUpToPowerOf2((uint)length));
-                slots = Unsafe.As<Slot[]>(_segment(segment).Slots);
+                slots = ObjectFields.At<Slot[]>(segment, _layout.Slots);
                 ObjectFields.At<object>(queue, _queueHead) = ObjectFields.At<object>(queue, _queueTail) = segment;
             }
 
-            var target = new NativeSlots(slots);
-            NinoGather.ReadNative<T, NativeSlots>(ref target, length, ref source);
-            _publishTail(segment, length);
-            return queue;
-        }
-
-        private struct NativeSlots : NinoGather.INativeTarget<T>
-        {
-            private readonly Slot[] _slots;
-            private int _at;
-
-            internal NativeSlots(Slot[] slots) => _slots = slots;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(T item)
+            var items = new NinoReads<T, TFormatter>(length, ref reader);
+            for (int i = 0; i < length;)
             {
-                ref Slot slot = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_slots), _at);
-                slot.Item = item;
-                slot.Sequence = ++_at;
+                ref Slot slot = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(slots), i);
+                items.Next(i, ref slot.Item);
+                slot.Sequence = ++i;
             }
+            items.Close(ref reader);
+            ObjectFields.At<int>(segment, _layout.Tail) = length;
+            return queue;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool TryWrite<TFormatter>(ConcurrentQueue<T> queue, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            int size = NinoGather.FixedSize<T, TFormatter>();
-            if (size == 0 || !Usable)
+            if (!Usable)
                 return false;
+            Capture(queue, out var snapshot);
+            int count = snapshot.Count();
+            if (NinoGather.InPlace<T, TFormatter>())
+                WriteBlocks<TFormatter, NinoMemoryItem<T>>(ref snapshot, count, ref writer);
+            else if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoGather.FixedSize<T, TFormatter>() > 0)
+                WriteBlocks<TFormatter, TFormatter>(ref snapshot, count, ref writer);
+            else
+                NinoNodes.Write<T, TFormatter, QueueSlotWalk>(new QueueSlotWalk(&snapshot), count, ref writer);
+            return true;
+        }
 
-            var snapshot = _capture(queue);
-            int count = Count(snapshot);
-            ref byte destination = ref writer.ReserveCounted(count, size);
-            object current = snapshot.Head;
-            int start = snapshot.Start;
-            while (true)
+        /// <summary>The count and the items of a fixed size, a row of slots at a time by the kernels of a set's entries;
+        /// <typeparamref name="TItem"/> moves one.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteBlocks<TFormatter, TItem>(ref QueueSlotWalk.Snapshot snapshot, int count, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+            where TItem : struct, INinoFormatter<T>
+        {
+            int size = NinoKind.Stride<T, TFormatter>(), lead = NinoGather.Lead<T, TFormatter>(count), left = count;
+            ref byte elements = ref NinoGather.Reserve(count, size, lead, ref writer);
+            ref byte at = ref Unsafe.Add(ref elements, lead);
+            while (left != 0)
             {
-                var segment = _segment(current);
-                int length = Length(segment, start, current == snapshot.Tail ? snapshot.End : segment.Tail);
-                var slots = Unsafe.As<Slot[]>(segment.Slots);
-                int mask = slots.Length - 1;
-                ref Slot first = ref NinoUnsafe.GetArrayDataReference(slots);
-                for (int i = 0; i < length; i++)
-                {
-                    int index = (start + i) & mask;
-                    ref Slot slot = ref Unsafe.Add(ref first, index);
-                    // An enqueue may have claimed this slot before the snapshot froze its segment.
-                    if ((Volatile.Read(ref slot.Sequence) & mask) != ((index + 1) & mask))
-                        Wait(ref slot.Sequence, mask, (index + 1) & mask);
-                    destination = ref NinoGather.WriteFixedNext<T, TFormatter>(in slot.Item, ref destination, size);
-                }
-                if (current == snapshot.Tail)
-                    return true;
-                current = segment.Next;
-                start = 0;
+                var slots = Unsafe.As<Slot[]>(snapshot.NextRow());
+                int row = snapshot.Row;
+                if (slots == null || row > left)
+                    NinoThrow.ModifiedDuringWrite();
+                NinoBlockCollections.WriteAll<Slot, NinoEntryFormatter<Slot, T, TItem>>(ref at,
+                    ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(slots), snapshot.First), row, size);
+                at = ref Unsafe.Add(ref at, row * size);
+                left -= row;
             }
+
+            NinoGather.Settle<T, TFormatter>(ref elements, lead, count);
         }
 
-        private static int Count(Snapshot snapshot)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Capture(ConcurrentQueue<T> queue, out QueueSlotWalk.Snapshot snapshot)
         {
-            int count = 0;
-            object current = snapshot.Head;
-            int start = snapshot.Start;
-            while (true)
-            {
-                var segment = _segment(current);
-                count = checked(count + Length(segment, start, current == snapshot.Tail ? snapshot.End : segment.Tail));
-                if (current == snapshot.Tail)
-                    return count;
-                current = segment.Next;
-                start = 0;
-            }
-        }
-
-        private static int Length(Segment segment, int start, int frozenTail)
-        {
-            int length = unchecked(frozenTail - 2 * segment.Slots.Length - start);
-            if ((uint)length > (uint)segment.Slots.Length)
-                NinoThrow.ModifiedDuringWrite();
-            return length;
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Wait(ref int sequence, int mask, int expected)
-        {
-            SpinWait spinner = default;
-            while ((Volatile.Read(ref sequence) & mask) != expected)
-                spinner.SpinOnce();
+            snapshot = default;
+            _snap(queue, ref snapshot.Segment, ref snapshot.Start, ref snapshot.Tail, ref snapshot.End);
+            snapshot.Fields = _layout;
         }
 
         private const BindingFlags Fields = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -169,35 +278,16 @@ namespace Nino.Core.Internal
                 !slots.FieldType.IsSZArray || item?.FieldType != typeof(T) || sequence?.FieldType != typeof(int))
                 return false;
 
-            var readSnapshot = new DynamicMethod("CaptureQueue", typeof(Snapshot), new[] { type }, typeof(Slot), true);
-            var il = readSnapshot.GetILGenerator();
-            il.Emit(OpCodes.Ldarg_0);
-            foreach (var parameter in parameters)
-                il.Emit(OpCodes.Ldloca, il.DeclareLocal(parameter.ParameterType.GetElementType()!));
-            il.Emit(OpCodes.Call, snap);
-            for (int i = 0; i < parameters.Length; i++)
-                il.Emit(OpCodes.Ldloc, (short)i);
-            il.Emit(OpCodes.Newobj, typeof(Snapshot).GetConstructors()[0]);
-            il.Emit(OpCodes.Ret);
-            _capture = readSnapshot.CreateDelegate<Func<ConcurrentQueue<T>, Snapshot>>();
-
-            var readSegment = new DynamicMethod("ReadQueueSegment", typeof(Segment), new[] { typeof(object) },
+            // The segments' type is private: a reference to an object field stands for one to a segment.
+            var arguments = typeof(Snap).GetMethod("Invoke")!.GetParameters();
+            var call = new DynamicMethod("SnapQueue", typeof(void), Array.ConvertAll(arguments, argument => argument.ParameterType),
                 typeof(Slot), true);
-            il = readSegment.GetILGenerator();
-            il.Emit(OpCodes.Ldarg_0);
-            il.Emit(OpCodes.Castclass, segmentType);
-            il.Emit(OpCodes.Ldfld, slots);
-            il.Emit(OpCodes.Ldarg_0);
-            il.Emit(OpCodes.Castclass, segmentType);
-            il.Emit(OpCodes.Ldfld, next);
-            il.Emit(OpCodes.Ldarg_0);
-            il.Emit(OpCodes.Castclass, segmentType);
-            il.Emit(OpCodes.Ldflda, indices!);
-            il.Emit(OpCodes.Volatile);
-            il.Emit(OpCodes.Ldfld, tail!);
-            il.Emit(OpCodes.Newobj, typeof(Segment).GetConstructors()[0]);
+            var il = call.GetILGenerator();
+            for (int i = 0; i < arguments.Length; i++)
+                il.Emit(OpCodes.Ldarg, (short)i);
+            il.Emit(OpCodes.Call, snap);
             il.Emit(OpCodes.Ret);
-            _segment = readSegment.CreateDelegate<Func<object, Segment>>();
+            _snap = call.CreateDelegate<Snap>();
 
             var queue = new ConcurrentQueue<T>();
             var constructor = segmentType.GetConstructor(Fields, binder: null, new[] { typeof(int) }, modifiers: null);
@@ -211,15 +301,6 @@ namespace Nino.Core.Internal
                 il.Emit(OpCodes.Newobj, constructor);
                 il.Emit(OpCodes.Ret);
                 _create = make.CreateDelegate<Func<int, object>>();
-                var publish = new DynamicMethod("SetQueueTail", null, new[] { typeof(object), typeof(int) }, typeof(Slot), true);
-                il = publish.GetILGenerator();
-                il.Emit(OpCodes.Ldarg_0);
-                il.Emit(OpCodes.Castclass, segmentType);
-                il.Emit(OpCodes.Ldflda, indices!);
-                il.Emit(OpCodes.Ldarg_1);
-                il.Emit(OpCodes.Stfld, tail!);
-                il.Emit(OpCodes.Ret);
-                _publishTail = publish.CreateDelegate<Action<object, int>>();
                 _queueHead = ObjectFields.OffsetOfField<object>(queue, headField);
                 _queueTail = ObjectFields.OffsetOfField<object>(queue, tailField);
             }
@@ -228,37 +309,43 @@ namespace Nino.Core.Internal
                 queue.Enqueue(default);
             for (int i = 0; i < 11; i++)
                 queue.TryDequeue(out _);
-            var snapshot = _capture(queue);
-            var sample = _segment(snapshot.Head).Slots;
-            Slot mirror = default;
-            ref byte first = ref Unsafe.As<Slot, byte>(ref mirror);
-            return snapshot.Head != snapshot.Tail && Count(snapshot) == queue.Count && Count(snapshot) == 126 &&
-                   Offset(sample, slotType!, item, 0) == Unsafe.ByteOffset(ref first, ref Unsafe.As<T, byte>(ref mirror.Item)) &&
-                   Offset(sample, slotType!, sequence, 0) == Unsafe.ByteOffset(ref first, ref Unsafe.As<int, byte>(ref mirror.Sequence)) &&
-                   Offset(sample, slotType!, null, 1) == Unsafe.SizeOf<Slot>();
+            Capture(queue, out var snapshot);
+            object head = snapshot.Segment;
+            int slotsAt = ObjectFields.OffsetOfField<object>(head, slots);
+            var sample = ObjectFields.At<Slot[]>(head, slotsAt);
+            ref Slot mirror = ref NinoUnsafe.GetArrayDataReference(sample);
+            _layout = new QueueSlotWalk.Layout(slotsAt, ObjectFields.OffsetOfField<object>(head, next),
+                OffsetOf(head, 0, indices, tail), ObjectFields.OffsetOf(sample, ref mirror.Item),
+                ObjectFields.OffsetOf(sample, ref mirror.Sequence), Unsafe.SizeOf<Slot>());
+            Capture(queue, out snapshot);
+            return OffsetOf(sample, 0, item) == _layout.Item && OffsetOf(sample, 0, sequence) == _layout.Sequence &&
+                   OffsetOf(sample, 1, item) == _layout.Item + _layout.Size &&
+                   snapshot.Segment != snapshot.Tail && queue.Count == 126 && snapshot.Count() == 126;
         }
 
+        private delegate int Measure(object instance, ref byte field);
+
+        /// <summary>The offset of a field, by the fields that hold it, in an object or in an array's item.</summary>
         [UnconditionalSuppressMessage("Aot", "IL3050", Justification = "Only the optional dynamic layout probe calls this.")]
-        private static nint Offset(Array array, Type slot, FieldInfo field, int index)
+        private static int OffsetOf(object instance, int index, params FieldInfo[] path)
         {
-            var method = new DynamicMethod("QueueSlotOffset", typeof(nint), new[] { typeof(Array) }, typeof(Slot), true);
+            var type = instance.GetType();
+            var method = new DynamicMethod("QueueOffset", typeof(int), new[] { typeof(object) }, typeof(Slot), true);
             var il = method.GetILGenerator();
             il.Emit(OpCodes.Ldarg_0);
-            il.Emit(OpCodes.Call, typeof(MemoryMarshal).GetMethod(nameof(MemoryMarshal.GetArrayDataReference),
-                new[] { typeof(Array) })!);
             il.Emit(OpCodes.Ldarg_0);
-            il.Emit(OpCodes.Castclass, array.GetType());
-            il.Emit(OpCodes.Ldc_I4, index);
-            il.Emit(OpCodes.Ldelema, slot);
-            if (field != null)
+            il.Emit(OpCodes.Castclass, type);
+            if (type.IsArray)
+            {
+                il.Emit(OpCodes.Ldc_I4, index);
+                il.Emit(OpCodes.Ldelema, type.GetElementType()!);
+            }
+            foreach (var field in path)
                 il.Emit(OpCodes.Ldflda, field);
-            il.Emit(OpCodes.Call, typeof(ConcurrentQueueSegments<T>).GetMethod(nameof(Distance),
-                BindingFlags.NonPublic | BindingFlags.Static)!);
+            il.Emit(OpCodes.Call, ((Measure)ObjectFields.OffsetOf).Method);
             il.Emit(OpCodes.Ret);
-            return method.CreateDelegate<Func<Array, nint>>()(array);
+            return method.CreateDelegate<Func<object, int>>()(instance);
         }
-
-        private static nint Distance(ref byte first, ref byte field) => Unsafe.ByteOffset(ref first, ref field);
     }
 }
 #endif

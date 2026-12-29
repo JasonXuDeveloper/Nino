@@ -75,6 +75,9 @@ What held over the many tasks of #355, whichever agent or CLI does the work:
   second round. A skill that is not in that list is read as a file.
 - **A delegated agent never commits, pushes or posts.** The session that wrote the brief reads the whole diff against
   the skills, runs the gates itself, measures on runners (`benchmark`) and commits; a report is a claim until then.
+  Read the lines the diff removes as well: a comment with a number that goes is a rule somebody measured
+  (`audit-redundancy`, "Carry over the measured reasons"). Keep the patch of every step until the work has landed; a
+  slowdown is found by comparing them (`benchmark`, "Find the step and the method").
 - **Do not take a merge that is slower.** The task goes on until the unified path is level (`optimize`, "Fix a slower
   unified path"), with every trial that lost written down.
 - **Change the scope early**: stop the task and resume it with a second brief that says which sentences of the first no

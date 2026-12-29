@@ -76,13 +76,13 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              runs every contiguous collection writes through (RunTests: every collection with every
                              element kind, free entries, the polymorphic run loop's keys and bytes, composites'
                              dispatch bit, pairs in lists and arrays taking a dictionary's paths, hostile pairs on every
-                             dictionary read), the string run kernels over strings and pairs holding them
+                             dictionary read), the item loops over strings and pairs holding them
                              (CursorTests: every string, UTF-8, raw and block pairing, [NinoUtf8] members, sorted and
                              concurrent dictionaries, merges, hostile pairs, and hostile runs: bad lengths at any string
                              rejected before one is read, invalid UTF-8, repeated keys; tuple objects, alone and in runs,
-                             against their items' own writes and reads), the flat kernels of classes
+                             against their items' own writes and reads), the item loops of classes
                              whose body is flat (FlatTests, with Subset's FlatTypes.cs: bytes against the generated
-                             body, which runs take the kernels (their drivers on the stack), subtypes, reuse, sets, runs
+                             body, which runs take the loops (no element-by-element frame), subtypes, reuse, sets, runs
                              past the inline depth, hostile data; FlatTests.Bodies.cs: keyed, version-tolerant and
                              nested bodies, across versions, hostile bytes read alike by the flat and generated reads;
                              FlatTests.Blocks.cs: bools, raw structs and NinoNullable members in blocks, their checks
@@ -98,10 +98,13 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              and lists of scattered objects and the
                              interceptors that route them there (PrefetchTests), the gather of collections that are not
                              one run across its chunks, SortedList and PriorityQueue read into their storage for any pair,
-                             and rejected reads that leave them empty (GatherTests), and BclBindingTests.cs for
+                             and rejected reads that leave them empty (GatherTests), members declared as an interface or
+                             a wrapper of an array or a list (InterfaceCollectionTests), and BclBindingTests.cs for
                              producer/consumer, frozen, read-only, ordered, immutable and collection-view bindings
   FastPaths/                 the collection fast paths (arrays, blocks, dictionaries, linked lists, priority queues,
-                             sorted collections and lists, OrderedDictionary, the immutable builders;
+                             sorted collections and lists, OrderedDictionary, the immutable builders, every collection
+                             of nodes, trees or segments written from them and read into them with every kind of
+                             element: NodeCollectionFastPathTests;
                              CollectionFastPathFixtures), the HashTables fill and the
                              entries of sets and dictionaries as blocks, hostile ones among them (EntryBlockTests)
 Layout/                      raw structs, padding, the vector copies that clear it and absent values at every width
@@ -141,9 +144,10 @@ Generator/                   the generator, the analyzer and the code fixes: inc
                              LayoutAnalyzerTests (NINO034-NINO037, their fixes and the refactoring),
                              LayoutBaselineTests, LayoutMatchesParityTests (LayoutEmitter.Matches against Emit)
   GeneratedCode/             what the emitted code does: regions only patched (PatchOnlyRegionTests), formatters that
-                             keep the read context (ReadContextParityTests), __Top twins (TopLevelInlineTests),
-                             receiver aliases (ReceiverAliasTests), windows that hold raw and variable members at
-                             every buffer capacity (WriteWindowTests)
+                             keep the read context (ReadContextParityTests), whole-payload calls, outlined bodies and
+                             their interceptors (TopLevelInlineTests),
+                             receiver aliases (ReceiverAliasTests), windows that hold raw and variable members, and
+                             a class's header with them, at every buffer capacity (WriteWindowTests)
 Corner/                      corner cases grouped into Api/, Layout/, Modeling/, and ObjectGraphs/;
                              CornerCompiler builds in-memory fixtures, and Modeling/ShapeMatrixTests.cs
                              generates, compiles and round-trips type hierarchies
@@ -178,5 +182,8 @@ Nino.UnitTests.csproj        targets, references (Nino.Core, Immutable, UnityTyp
   share out over the cores.
 - A type of the main suite is `[NinoType(format: NinoFormat.VersionTolerant)]` (keyed where a test needs it); a test
   that needs a positional type (raw, fixed size, block) puts it in `Nino.UnitTests.Subset`.
+- A test of the main suite compiles for netstandard2.1 too: an API that is not there (`BitOperations`) needs an `#if` or
+  a helper. A run with `-f net10.0` or `-f net8.0` does not show it; the solution build and
+  `dotnet build runtimes/csharp/tests/Nino.UnitTests -f netstandard2.1` do.
 - Committed generated files are checked, never edited by hand: `GeneratedFilesTests` (runtimes/), the
   `*FormattersGenerationTests` (Nino.Core's `.g.cs`).

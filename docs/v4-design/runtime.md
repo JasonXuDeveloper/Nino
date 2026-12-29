@@ -69,13 +69,20 @@ public interface INinoFormatter<T> : INinoFormatter
 public interface INinoFormatter                               // what does not depend on T (hidden)
 {
     int BodyTraits => NinoBodyTraits.Nests;                   // a body: opens class bodies? deferrable? dispatches?
-    bool HasRunLoop => false;                                 // a polymorphic base's values in one loop over a run
-    void WriteRun(NinoRun run, ref Writer writer) => ...;     // throws: only when HasRunLoop
+    bool HasRunLoop => false;                                 // a run's values in one loop: a polymorphic base's, a
+                                                              // flat class's, pairs holding strings, arrays in a row
+    bool HasKeyedRunLoop => false;                            // ... which also writes a key in front of each value
+    void WriteRun(in NinoRun run, ref Writer writer) => ...;  // throws: only when one of the two
+    void WriteRow(ref byte first, int count, bool counted, ref Writer writer) => ...; // values in a row, after
+                                                              // their count when counted; only when HasRunLoop
+    bool HasReadRun => false;                                 // the same for a read
+    void ReadRun(in NinoRun run, ref Reader reader) => ...;   // throws: only when HasReadRun
+    bool HasFlat => false;                                    // ... and those loops are over a chain of items
     int PrefetchBytes => 0;                                   // long collections of a class prefetch its objects
     bool HasMemberPrefetch => false;                          // ... and the objects its members point to
     int PrefetchMembers(object value) => ...;                 // throws: only when HasMemberPrefetch
-    // internal: HasSizedWrite, HasExternalWrite (the queries of Size, TryWriteExternal); HasCursorRun, WriteCursorRun,
-    // ReadCursorRun (a run of pairs holding strings through the string run kernels)
+    // internal: HasSizedWrite, HasExternalWrite (the queries of Size, TryWriteExternal); HasCursorRun, ReadCursorRun
+    // (a run of pairs holding strings, read from the data and the bytes left rather than the reader)
 }
 ```
 
@@ -84,35 +91,39 @@ Every contiguous collection (arrays, lists, spans, `Memory<T>`, `ArraySegment<T>
 run (`NinoRun`): the first value, the count, the stride between entries and how a free entry is told apart (a set and a
 dictionary that removed elements; the rule is found at startup). One write of a run of any stride (`NinoRuns.Write`),
 over `<T, TFormatter>` only, takes every one of them: raw elements and blocks as one block (a run of entries too, where
-none is free), slots through the slot kernels, strings and pairs holding them through the string run kernels (below),
-others value by value through the one loop of values (`NinoRuns.WriteLoop`: the step, the in-use test, the key and the
-value, each tested against the constants its caller passes, so a run in a row compiles as a span's); a polymorphic
-base's values through its generated `WriteRun`, the compare chain of its subtypes inline in a loop whose steps, in-use test, key write and deep
-path are Nino.Core's. A root that is a class of its own tests its own type first in that chain, so its own values never
-reach the registry. A class below the root has no loop of its own: its collections go value by value, its own type
-tested inline and the root's dispatch after it, which measured faster than a loop per class (#355). A collection that is not one run is gathered a
-chunk at a time into the same loops; a tree of class elements is walked over a struct holding one reference
+none is free), slots through the slot kernels, strings through the item loops (below), others value by value through the
+one loop of values (`NinoRuns.WriteLoop`: the step, the in-use test, the key and the value, each tested against the
+constants its caller passes, so a run in a row compiles as a span's). A formatter with a loop of its own for a run
+(`HasRunLoop`) gets the whole run in one call: `WriteRow` where the values lie in a row without keys, which is what most
+runs are and takes a reference and a count in registers, and writes that count itself, under the position its loop
+starts from; else `WriteRun`, which takes the run by `in`. A polymorphic
+base's is generated, the compare chain of its subtypes inline in a loop whose steps, in-use test, key write and deep
+path are Nino.Core's; a flat class's or struct's and a pair's or tuple's holding a string is the item loop. A root that
+is a class of its own tests its own type first in that chain, so its own values never reach the registry. A class below
+the root has no loop of its own: its collections go value by value, its own type tested inline and the root's dispatch
+after it, which measured faster than a loop per class (#355). A collection that is not one run is gathered a chunk at a
+time into the same loops; a tree of class elements is walked over a struct holding one reference
 (`NinoTreeWalk.Reference`), so the walk is not code shared over every class, which would take each element through a
-lookup and an indirect call. A ring that wraps (a `Queue<T>`'s) is the same write in two segments, one reservation for both
-where the elements have a fixed size; the run itself stays one segment, since every loop over it would read a second
-segment's fields. A pair (a `KeyValuePair`, a value tuple, a generic struct) is one element whose formatter composes
-its items (block, string items, dispatch bit), never a loop of its own. What a composite of any number of items does on
-a run is written once (`NinoItems`), and a `KeyValuePair`, a value tuple of two to seven and a dictionary's entry forward
-to it with their items' offsets: a run with a string among the items through the string run kernels, and a polymorphic second item
-through its base's `WriteRun`: the run of those items (`NinoRun.Items`, the one way a run of items is made), each first
-item at an offset from its second (`NinoRun.Key`) and written by the loop, the one place an item is written apart from
-the other. The member is not generic, so one serves every collection and every
-key written as its bytes or a string; any other key goes value by value (#355). Beside a string, the string run kernels
-move a raw value, a block read as one, or a slot's value (a raw `T?` in its single value's bytes, a presence byte then
-the value: `Dictionary<string, int?>`), each an item of the element (`NinoCursor.Item`). The element is the one chain of
-items every composite is (`NinoItemAt<TMember, TItem, TNext>` in `Nino.Core.CompilerServices`, a generated flat class's
-too, below): each item's bottom item (`NinoUtf16Item`, `NinoUtf8Item`, `NinoValueItem`, `NinoSlotItem`) is picked by
-JIT-time constants once per run, outside the loop, at its offset (`NinoOffset`: the offset as data, because an accessor
-generic over the composite would make the kernel code shared over a class item, where each call of such an accessor is
+lookup and an indirect call. A ring that wraps (a `Queue<T>`'s) is the same write in two segments, one reservation for
+both where the elements have a fixed size; the run itself stays one segment, since every loop over it would read a
+second segment's fields. A pair (a `KeyValuePair`, a value tuple, a generic struct) is one element whose formatter
+composes its items (block, string items, dispatch bit), never a loop of its own. What a composite of any number of items
+does on a run is written once (`NinoItems`), and a `KeyValuePair`, a value tuple of two to seven and a dictionary's
+entry forward to it with their items' offsets: a run with a string among the items through the item loops, and a
+polymorphic second item through its base's `WriteRun`: the run of those items (`NinoRun.Items`, the one way a run of
+items is made), each first item at an offset from its second (`NinoRun.Key`) and written by the loop, the one place an
+item is written apart from the other. The member is not generic, so one serves every collection and every key written as
+its bytes or a string; any other key goes value by value (#355). Beside a string, the item loops move a raw value, a
+block read as one, or a slot's value (a raw `T?` in its single value's bytes, a presence byte then the value:
+`Dictionary<string, int?>`), each an item of the element (`NinoCursor.Item`). The element is the one chain of items
+every composite is (`NinoItemAt<TMember, TItem, TNext>` in `Nino.Core.CompilerServices`, a generated flat class's too,
+below): each item's bottom item (`NinoUtf16Item`, `NinoUtf8Item`, `NinoValueItem`, `NinoSlotItem`) is picked by JIT-time
+constants once per run, outside the loop, at its offset (`NinoOffset`: the offset as data, because an accessor generic
+over the composite would make the kernel code shared over a class item, where each call of such an accessor is
 indirect). A tuple of three or more is picked through a plan of its items declared last item first (`NinoItemPlan`, each
 node putting its item in front of the chain it is given: one call per node and run where the code is shared over a class
-item); a pair picks both items in static methods (`NinoItems.Write`), which shared code inlines whole. Recycling a dropped
-composite is each item's `NinoRecycler.Recycle`.
+item); a pair picks both items in static methods (`NinoItems.Write`), which shared code inlines whole. Recycling a
+dropped composite is each item's `NinoRecycler.Recycle`.
 
 A collection's storage element is the element of its run, whatever else it holds. A `HashSet<T>`'s and a
 `Dictionary<TKey, TValue>`'s entries are a run of the entries themselves, the stride the entry's size, each written by a
@@ -123,7 +134,7 @@ other byte (the hash code, the link, padding) is skipped. The formatter composes
 where they are raw or blocks the entry is a block whose map (`NinoBlockMap`) names only the items' bytes, and the
 existing block kernels (`NinoBlockPlan`: AVX-512 groups, 16-byte lanes, 64-byte permutes, the netstandard2.1 build's
 registered kernels) pack a run of entries into the wire's bytes and scatter the data back into new entries, with no code
-of their own for entries; strings among the items are moved by the string run kernels at their offsets in the entry;
+of their own for entries; strings among the items are moved by the item loops at their offsets in the entry;
 otherwise it is the items' run loop or formatter, through the entry. The formatter reads the entry's fields as fields,
 never through a struct type parameter that reaches them: in code shared over a class (an entry holding a reference),
 each call of such a struct is an indirect call the JIT does not inline, so one formatter serves entries with and
@@ -133,7 +144,7 @@ one loop per element kind: a run of values in a row (an array, the backing array
 is filled, a ring from its start, a span) through the copy, slot and block kernels or value by value; and the entries of
 a `HashSet<T>` or `Dictionary<TKey, TValue>` that takes them directly (`CanInsert`: empty, default comparer, layout and
 hashing proven) through one read for both (`NinoEntries`): a block scattered into the entries by the block kernels
-(every byte written, the hash code and link 0), the string run kernels or value by value into their places, then linked
+(every byte written, the hash code and link 0), the item loops or value by value into their places, then linked
 (below); into any other, each entry read apart and added through the collection.
 
 A collection that is not one contiguous run (a `SortedSet<T>` or `SortedDictionary<TKey, TValue>` tree, a
@@ -176,31 +187,34 @@ trees (`SortedSet<T>`, `SortedDictionary<TKey, TValue>`, the immutable collectio
 bag, which are built in one go from all their elements, read the whole count (bounded by the bytes left) into an array
 first.
 
-Strings are an element kind of the bottom layer, as raw values are (`NinoStringRuns`, #355): a run of strings in the
-default encoding or UTF-8, or of pairs with a string among their items and a string or a value of a fixed size (raw, or
-a block read as one) as the other, each item at its offset in the element, is moved by kernels of its own that the top
-layers call once per run under a constant test of the formatter's type (`NinoKind<TFormatter>.Strings`). The write
-transcodes each string with the SIMD kernels into the free part of the buffer after one check of its longest form
-against the bytes left, growing the buffer only where one does not fit (a first pass that summed the run's longest forms
-to reserve them once took longer); the read checks each string's lengths against the bytes left (a header out of range
-or not minimal, a length past the data, a UTF-8 string of more chars than bytes) before it allocates the string, so a
-rejected read has allocated in proportion to the bytes it read (the run itself was sized by the data: a byte a string at
-least), then transcodes it into its place (an unchanged one kept, `ReadAt`) or hands the element to a store (a
-dictionary's adds, every element read into the one entry the store hands on, whose fields stay in its home on the stack;
-a set that guards its own buckets adds each string in a loop of its own). A first pass that measured every length of
-the run before reading any took longer (a chain of dependent loads per string). Their items (`NinoUtf16Item`, `NinoUtf8Item`, `NinoValueItem`, composed by
-`NinoItems`) and stores are not generic over a class, so the kernels are never shared code: a collection of strings
-is compiled once for every class (`__Canon`), and there a method of a struct type parameter is an indirect call the JIT
-does not inline and a static of a generic class a helper call, where the kernels pay none per string. A pair kernel is
-generic over its items only, so a `Dictionary<string, int>`'s is exact, a `Dictionary<string, string>`'s not generic at
-all; a dictionary's adds go through a store generic over the side that is not a string. Every collection of strings
-takes them (arrays, lists, gathered chunks, sets with free entries skipped, dictionaries, `KeyValuePair` runs through
-their formatter's `WriteStrings`/`ReadStrings`, the pairs of a sorted or concurrent dictionary), with the per-pair
-checks of the per-value loops: a null or repeated key, hash flooding through `HashTables`. A dictionary read again
-merges in its own layer, each key read before its value's place is known (`NinoCursor.ReadAt`, which reads it through
-the same items: one cursor read per item, #347).
+**The item loops.** Strings, pairs and tuples holding them, and classes and structs whose body is flat are all runs of
+*items*: a value read or written at a cursor (`INinoItem`), or a chain of them, each at its offset in the element. One
+loop writes such a run and one reads it (`NinoItemRuns.WriteItems`, `ReadItems`, #355), whatever the item is and
+whatever collection holds it. What differs is a type argument, so the JIT compiles a loop of its own for each and pays
+for nothing the case lacks: the item; where the elements lie (`INinoRunShape`: in a row of a known size, at a stride, or
+entries with free ones among them); and, for a read, what becomes of an element (`INinoRunStore`: left in place, in new
+memory, or handed to a set's or a dictionary's adds from one local). The loops know bytes and strides only; that a run
+is a list's or a dictionary's is its caller's business.
 
-Classes whose body is flat take a third kind of their own (`NinoFlatRuns`, #355). The generator marks a body flat
+The write keeps one position, in a cursor (`NinoWriteCursor`) the parts of an element move themselves. The room an
+element's fixed parts and short strings need (`WriteSpace`) is checked once per element, and the buffer grows in one
+place, out of line, where that room is not there (a first pass that summed the longest forms of a run's strings to
+reserve them once took longer). The read (`NinoReadCursor`) checks each string's lengths against the bytes left (a
+header out of range or not minimal, a length past the data, a UTF-8 string of more chars than bytes) before it allocates
+the string, so a rejected read has allocated in proportion to the bytes it read: the run itself was sized by the data,
+a byte an element at least. A string that did not change is kept. A first pass that measured every length of the run
+before reading any took longer (a chain of dependent loads per string).
+
+An item, a shape and a store are structs that are not generic over a class, so the loops are never shared code: a
+collection of strings is compiled once for every class (`__Canon`), and there a method of a struct type parameter is an
+indirect call the JIT does not inline and a static of a generic class a helper call, where the loops pay none per
+string. A pair's is generic over its items only: a `Dictionary<string, int>`'s is exact, a `Dictionary<string,
+string>`'s not generic at all. The top layers ask once per run, under a constant test of the formatter's type for
+strings (`NinoKind<TFormatter>.Strings`) and the run hooks for the rest, and keep the checks that are theirs: a null or
+repeated key, hash flooding through `HashTables`. A dictionary read again merges in its own layer, each key read before
+its value's place is known (`NinoCursor.ReadAt`, which reads it through the same items: one cursor read per item, #347).
+
+A class or struct whose body is flat is such a chain, one item per member. The generator marks a body flat
 (`FlatRules`) when it is a class without reference tracking, pooling, callbacks or a factory, made by a
 constructor without arguments, with at least one string, raw `T?` or nested flat body (or, for its runs alone, a sealed
 class of raw fields, #452) and at most twelve levels (each is a level of inlining, and the JIT inlines at most 20
@@ -215,12 +229,12 @@ name or unknown leaves the element to the formatter, which reads entries in any 
 of the outer chain: its element item for a class (`NinoFlat.Sealed`, `.Typed`: presence or type id, the object made or
 reused) or its chain in place for a struct (`NinoFlatValues.Item`); the hooks pass the class bodies one element opens,
 so a run nested near `NinoDepth.Inline` goes element by element. An item that may leave says so as a constant
-(`INinoItem.Leaves`), and the chain stops after it: the items after it would read at its negative size. A property of
-a class type keeps its local copy as `NinoReference`, so no class reaches the chain as a type argument (which would make
-it code shared over classes). A field is reached by reference
+(`INinoItemLeaves.Leaves`), and the read stops there: what follows that element's start goes through its formatter. A
+property of a class type keeps its local copy as `NinoReference`, so no class reaches the chain as a type argument
+(which would make it code shared over classes). A field is reached by reference
 (`NinoItemAt`), a property through its accessors (`NinoPropertyAt`: the bottom item over a local copy, assigned back
 after a read). A non-raw struct of the same members with a string is flat too, for its runs only: each element in place
-(`NinoFlatValues`), as a pair's, reached through the same `HasFlat` hooks from the run kernels' branch. A generic type
+(`NinoFlatValues`), as a pair's, reached through the same run hooks. A generic type
 whose members name no type parameter is flat for its runs where every type argument is a value type (`HasFlat` tests
 `typeof(T).IsValueType`): over a class argument its code is shared and each accessor would be a call. Such a formatter writes no member-by-member body: it names its members once, as a
 chain of items nested in type arguments, the one chain every composite is (`NinoItemAt` with a bottom item per member,
@@ -228,18 +242,16 @@ chain of items nested in type arguments, the one chain every composite is (`Nino
 groups of two to four, `NinoGroup`; `NinoFlat<TLayout, TBody>` names it once), each item reaching its
 field through a one-line accessor struct (`INinoMember.Ref(ref byte item)`: `NinoMemberAccess.As<T>(ref item).Field`, the
 struct in place or, for a class, a reference to the object, which the element item hands the chain from a local; a constant offset into the
-object once inlined, and a literal `Size`) and the layout struct (`INinoFlatLayout`: create, exact type, type id).
-`HasFlat` (read once per formatter into `NinoKind<TFormatter>.Flat`) sends the runs of such elements to
-`WriteFlat`/`ReadFlat` (the run by `in`, the writer or reader by reference), and on .NET 8 and later a sealed class's or
-a struct's values in a row to `WriteDenseRun`, in the caller's loop or one call away. A class's runs are all written so,
-and read so from two elements on: from one where every body has one size (`INinoFixedBody`), from four where the class is
-not sealed (`NinoFlatRuns.MinTypedReadRun`), since below that the set-up costs more than the formatter's own read. A
-flat struct's take the kernels from 16 elements on (`NinoFlatRuns.MinRun`), its `WriteDenseRun` at any count. One loop
-writes and one reads the parts of a chain, the position in registers (`NinoFlatRuns`): the room an element's raw members
-and short strings need is checked once, then every member goes straight into the buffer. Sealed classes of one size move
-as blocks behind one check for the run, and a body that nests another or holds UTF-8 text is written by the string
-kernels' loop. A read goes into the object an element holds (of exactly the type, its strings kept where unchanged) or a
-new one. A subtype, another type id, or
+object once inlined, and a literal `Size`), and says how the object is made and told from a subtype
+(`INinoFlatLayout`: create, exact type, type id).
+`HasFlat` (read once per formatter into `NinoKind<TFormatter>.Flat`) says that a formatter's run hooks are those loops
+(`HasRunLoop`, `HasReadRun`: the same hooks a polymorphic base has, so a collection asks one question). A class's runs
+are all written so, and read so from two elements on: from one where every body has one size (`INinoFixedBody`), from
+four where the class is not sealed (`NinoItemRuns.MinTypedReadRun`), since below that the set-up costs more than the
+formatter's own read. A flat struct's are read by the loop from 16 elements on (`NinoItemRuns.MinRun`), written by it at
+any count. A flat class that is also a base with subtypes has both loops and picks one per run: its items where few of
+the first values are subtypes (`NinoFlat.TakesRun`), else its dispatch. A read goes into the object an element holds (of
+exactly the type, its strings kept where unchanged) or a new one. A subtype, another type id, or
 a run nested past `NinoDepth.Inline` goes through the formatter, out of line (an element holding an object once left
 the run too, and a million shuffled items read into their objects took twice as long). Consecutive raw members the
 class lays out next to each other in wire order are one block, copied at once, and a struct member is copied whole;
@@ -471,8 +483,11 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
     are all raw values, see `INinoRawBodyFormatter<T>`) is written by `NinoWriteCursor.Raw`: one capacity
     check (`Reserve`) for its type id and body together, then constant-offset stores, instead of one check for the
     id and another for the body. The same merge applies where the formatter writes its own subtype (`TryWriteOwnRaw`,
-    `SerializeRaw`, `SerializeSealedRaw`: id or presence byte with the body) and to the top-level twins
-    (`SerializeTopRaw`). The bytes are the same; the deep path (nesting at `NinoDepth.Inline`) is unchanged.
+    `SerializeRaw`, `SerializeSealedRaw`: id or presence byte with the body) and to whole payloads
+    (`NinoDirect.WriteTopRaw`). A sealed class whose body only starts with raw members, or with a window of members of
+    bounded size, takes its presence byte into that first reservation (`INinoHeadedBody<T>.WriteHeaded`, called by
+    `NinoObject.SerializeHeaded`). The bytes are the same; the deep path (nesting at `NinoDepth.Inline`) writes the
+    header, then defers the body.
 * **Serialize (registry)**: other subtypes (other assemblies, generic subtypes, tracked types, more than 64): look up
   the runtime type in a lock-free open-addressing table and call the subtype's body serializer through its
   handler.
@@ -557,7 +572,7 @@ Cache-line reasoning assumes 64-byte lines.
 * Strings are compared, not replaced: a string member, a list or array element, or the value of a key already in a
   dictionary keeps its string when the data holds the same chars, so an unchanged string costs no allocation
   (`Reader.ReadString(string current)` and `ReadUtf8(string current)`, which generated code passes the member's current
-  value; the string run kernels compare each element and each value, and a dictionary's merge each value through
+  value; the item loops compare each element and each value, and a dictionary's merge each value through
   `NinoCursor.ReadAt`). A `[NinoUtf8]` string is compared without decoding, so only ASCII text (as many bytes as chars)
   is kept; other UTF-8 text is decoded into a new string. A `null` slot, a new instance and a dictionary read from empty
   read new strings.
@@ -622,8 +637,8 @@ than a fresh one with no allocation, and a list of 100 pooled elements twice as 
 `[NinoType]` class or struct that the generated formatter calls directly: no delegate, interface or reflection, so they
 work the same under IL2CPP, NativeAOT and HybridCLR. The decisions:
 
-* **Where.** In the type's body (`WriteBody` / `ReadBody`, and every twin of it: `__Top`, `__Shallow`, the
-  new-instance read), which every value of the type goes through: top level, member, collection element, a subtype in
+* **Where.** In the type's body (`WriteBody` / `ReadBody`, and every copy of it: `WriteOutlined`, `__Shallow`,
+  the new-instance read), which every value of the type goes through: top level, member, collection element, a subtype in
   a base or interface slot (the dispatch calls the subtype's body), a body deferred past `NinoDepth.Inline`.
   `OnSerializing` before the first byte of the body (before a region's length), `OnSerialized` after its last;
   `OnDeserializing` before the first member is read, `OnDeserialized` after the last (after the region ends, after a

@@ -517,8 +517,8 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   the source in the next step: in place they lost data (`HashSet<decimal?>` and a 12-byte struct, caught by
   `NullableSlotTests` when the set's values were packed out of its entries and cleaned where they lay).
 - Never read or write slots one at a time through the slot formatter: each goes through its interface and the
-  run's kernel (about 7 ns). A collection that takes elements one by one reads the run into a rented array
-  (`NinoGather.ReadAll`) or, where a slot is its value's memory, moves it as raw elements are
+  run's kernel (about 7 ns). A collection that takes elements one by one reads the run a chunk at a time (`NinoReads`)
+  or, where a slot is its value's memory, moves it as raw elements are
   (`INinoFormatter<T>.SlotsAreMemory`: a `HashSet<int?>` out of and into its entries, write 1,140 -> 225 ns, read
   into a new set 5,848 -> 4,100, local; one at a time it read in 12,174).
 - Not taken: a presence bitmap with dense values in place of the slots. Both tuned (4-way unrolled, aligned,
@@ -748,6 +748,14 @@ The top-level `T?`, a nullable member and a nullable element of a formatted coll
 - Time a single value new and into a slot, present, null, random, and null until Tier1 and present after
   ([jit.md](jit.md#tests-that-must-fold)), over six to eight processes, with a type the change does not touch as the
   control: identical code moved by whole cycles between processes, so read the instruction count first.
+- Write a nullable member with its presence byte at the body's constant offset and let only a present value move the
+  cursor (`Writer.WriteCursorNullableRaw(ref cursor, at, in value)`, which every generated bounded body and the run
+  loop's `NinoSlotItem` call): a null costs the byte and a branch. Evidence (.NET 11): an array of a class with eight
+  `T?` 9,780 → 8,380 instructions and 1,275 → 1,025 cycles. A form without the branch (the value stored always, the
+  cursor moved by its size or 0) is right only where presence does not predict. Cycles an object at 0, 10, 50, 90 and
+  100 % present: with the branch 9.1, 9.5, 22.5, 16.9 and 18.8, without 14.2, 15.3, 17.9, 19.9 and 18.4 (1,000 objects,
+  whose pattern the predictor learns); at 40,000 objects 11.9 against 21.3 at 10 %, 97.4 against 32.1 at 50 %, 62.5
+  against 48.0 at 80 % (#587).
 - Raw `T?` arrays written from about 800 bytes on take the time of a bare copy of the same bytes (800 bytes 41.6
   against 41.7, 1,600 bytes 81.3 against 81.0), with 22 % fewer instructions than main's loop at the same cycles: the
   only thing left to win there is runs of a few slots (256 bytes 14.8 against main's 17.2 and a copy's 14.5).

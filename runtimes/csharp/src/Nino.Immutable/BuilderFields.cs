@@ -35,25 +35,22 @@ namespace Nino.Immutable
             var sortedMap = ImmutableSortedDictionary<string, int>.Empty.AddRange(pairs);
             return Follows(list.ToBuilder(), ListTree<string>.ViewOf(list)._root, VersionOf,
                        (builder, name) => builder.Insert(3, name),
-                       builder => ObjectTypes.MatchesWalk(
-                           ListNode<string>.Items(RootOf(builder), ListTree<string>.End), builder, 22, byReference: true)) &&
+                       builder => ListNode<string>.Matches<ListTree<string>.Nodes>(RootOf(builder), builder, 22)) &&
                    Follows(set.ToBuilder(), SetTree<string>.ViewOf(set)._root, VersionOf,
                        (builder, name) => builder.Add(name),
-                       builder => ObjectTypes.MatchesWalk(SetTree<string>.ItemsOf(RootOf(builder)), builder, 22,
+                       builder => HashTree<string>.Matches<SetTree<string>.Nodes>(RootOf(builder), builder, 22,
                            byReference: true)) &&
                    Follows(sortedSet.ToBuilder(), SortedSetTree<string>.ViewOf(sortedSet)._root, VersionOf,
                        (builder, name) => builder.Add(name),
-                       builder => ObjectTypes.MatchesWalk(
-                           ListNode<string>.Items(RootOf(builder), SortedSetTree<string>.End), builder, 22,
-                           byReference: true)) &&
+                       builder => ListNode<string>.Matches<SortedSetTree<string>.Nodes>(RootOf(builder), builder, 22)) &&
                    Follows(map.ToBuilder(), DictionaryTree<string, int>.ViewOf(map)._root, VersionOf,
                        (builder, name) => builder.Add(name, 7),
-                       builder => ObjectTypes.MatchesWalk(DictionaryTree<string, int>.PairsOf(RootOf(builder)), builder,
-                           22)) &&
+                       builder => HashTree<KeyValuePair<string, int>>.Matches<DictionaryTree<string, int>.Nodes>(
+                           RootOf(builder), builder, 22)) &&
                    Follows(sortedMap.ToBuilder(), SortedDictionaryTree<string, int>.ViewOf(sortedMap)._root, VersionOf,
                        (builder, name) => builder.Add(name, 7),
-                       builder => ObjectTypes.MatchesWalk(
-                           new SortedDictionaryTree<string, int>.Pairs(RootOf(builder)), builder, 22));
+                       builder => SortedDictionaryTree<string, int>.Matches(RootOf(builder), builder.Keys,
+                           builder.Values, 22));
         }
 
         private static bool Follows<TBuilder>(TBuilder builder, object root, Func<TBuilder, int> version,
@@ -160,22 +157,7 @@ namespace Nino.Immutable
         }
 #pragma warning restore CS0649, CS0169
 
-        public static ListNode<T> RootOf<T>(ImmutableList<T>.Builder builder) =>
-            Unsafe.As<ListNode<T>>(Unsafe.As<RootView>(builder)._root);
-
-        public static HashTree<T>.Node RootOf<T>(ImmutableHashSet<T>.Builder builder) =>
-            Unsafe.As<HashTree<T>.Node>(Unsafe.As<RootView>(builder)._root);
-
-        public static ListNode<T> RootOf<T>(ImmutableSortedSet<T>.Builder builder) =>
-            Unsafe.As<ListNode<T>>(Unsafe.As<RootView>(builder)._root);
-
-        public static HashTree<KeyValuePair<TKey, TValue>>.Node RootOf<TKey, TValue>(
-            ImmutableDictionary<TKey, TValue>.Builder builder) =>
-            Unsafe.As<HashTree<KeyValuePair<TKey, TValue>>.Node>(Unsafe.As<RootView>(builder)._root);
-
-        public static SortedDictionaryTree<TKey, TValue>.Node RootOf<TKey, TValue>(
-            ImmutableSortedDictionary<TKey, TValue>.Builder builder) =>
-            Unsafe.As<SortedDictionaryTree<TKey, TValue>.Node>(Unsafe.As<RootView>(builder)._root);
+        public static object RootOf(object builder) => Unsafe.As<RootView>(builder)._root;
 
         public static int VersionOf<T>(ImmutableList<T>.Builder builder) => Unsafe.As<ListView>(builder)._version;
 

@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System;
 using System.Runtime.CompilerServices;
@@ -18,13 +19,16 @@ namespace Nino.Core.Internal
     {
         /// <summary>An entry of <see cref="HashSet{T}"/> (HashCode, Next, Value; hashCode, next, value
         /// elsewhere).</summary>
-        internal struct SetEntry<T>
+        internal struct SetEntry<T> : INinoEntry<SetEntry<T>, T>
         {
 #pragma warning disable CS0649 // read through Unsafe.As
             public int HashCode;
             public int Next;
             public T Value;
 #pragma warning restore CS0649
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            readonly ref T INinoEntry<SetEntry<T>, T>.Value(ref SetEntry<T> entry) => ref entry.Value;
 
             /// <summary>Where an entry keeps its value, in bytes from its start: a JIT-time constant, also in code
             /// shared over a class (its fields' offsets are known there).</summary>
@@ -119,6 +123,16 @@ namespace Nino.Core.Internal
         {
             private static PairMirror<TKey, TValue> s_pair;
 
+            /// <summary>Whether both are known: a JIT-time constant, in code shared over classes too, where the fields
+            /// below are not.</summary>
+            public static bool Known
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>()
+                    ? PairLayout.Mirrors
+                    : (Key | Value) >= 0;
+            }
+
             public static readonly int Key = !RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>()
                 ? FindValueField<TKey>("key", () => new KeyValuePair<TKey, TValue>(NinoBlocks.Marked<TKey>(), default))
                 : PairLayout.Mirrors ? NinoBlocks.Offset(ref s_pair, ref s_pair.Key) : -1;
@@ -159,7 +173,7 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Whether the entries of sets and dictionaries of values are blocks on this runtime: their items mapped at the
-        /// offsets measured in the entries (<see cref="NinoSetEntryFormatter{T,TFormatter}"/>'s and
+        /// offsets measured in the entries (<see cref="NinoEntryFormatter{TEntry,T,TFormatter}"/>'s and
         /// <see cref="NinoMapEntryFormatter{TKey,TValue,TKeyFormatter,TValueFormatter}"/>'s block maps), so the block kernels move a run of them. The startup proof RuntimeTests reads: a runtime that lays an
         /// entry out so that an item overlaps another field, or is not found, moves its entries one at a time.
         /// </summary>
@@ -170,7 +184,7 @@ namespace Nino.Core.Internal
                 Map<short, long>() && Map<byte, long>() && Map<int, Guid>());
 
             private static bool Set<T>() where T : unmanaged =>
-                NinoBlockPlan<SetEntry<T>, NinoSetEntryFormatter<T, UnmanagedFormatter<T>>>.Mapped;
+                NinoBlockPlan<SetEntry<T>, NinoEntryFormatter<SetEntry<T>, T, UnmanagedFormatter<T>>>.Mapped;
 
             private static bool Map<TKey, TValue>() where TKey : unmanaged where TValue : unmanaged =>
                 NinoBlockPlan<MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, UnmanagedFormatter<TKey>,
@@ -216,9 +230,9 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// The run of <paramref name="set"/>'s entries (<paramref name="count"/> of them in use, not 0), each the element
-        /// (<see cref="NinoSetEntryFormatter{T,TFormatter}"/>), in enumeration order, the free ones skipped; false where the runtime's layout,
-        /// or how it frees entries, is not known (enumerate it then). A loop over an array, where the enumerator checks
-        /// the version per element.
+        /// (<see cref="NinoEntryFormatter{TEntry,T,TFormatter}"/>), in enumeration order, the free ones skipped; false
+        /// where the runtime's layout, or how it frees entries, is not known (enumerate it then). A loop over an array,
+        /// where the enumerator checks the version per element.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Run<T>(HashSet<T> set, int count, out NinoRun run)
@@ -292,17 +306,26 @@ namespace Nino.Core.Internal
         /// <see cref="CollectionViews.Collection"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static List<T> List<T>(System.Collections.ObjectModel.Collection<T> collection)
+        public static List<T> List<T>(Collection<T> collection)
         {
-            object items = ObjectFields.At<object>(collection, CollectionViews.CollectionItems);
+            object items = Wrapped(collection);
             return items != null && items.GetType() == typeof(List<T>) ? Unsafe.As<List<T>>(items) : null;
         }
+
+        /// <summary>What a <c>Collection&lt;T&gt;</c> or a <c>ReadOnlyCollection&lt;T&gt;</c> wraps. Call where
+        /// <see cref="CollectionViews.Collection"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static object Wrapped(object collection) =>
+            ObjectFields.At<object>(collection, CollectionViews.CollectionItems);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref T[] Items<T>(List<T> list) => ref ObjectFields.At<T[]>(list, CollectionViews.ListItems);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref int Size<T>(List<T> list) => ref ObjectFields.At<int>(list, CollectionViews.ListSize);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref int Version<T>(List<T> list) => ref ObjectFields.At<int>(list, CollectionViews.ListVersion);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref T[] Array<T>(Stack<T> stack) =>

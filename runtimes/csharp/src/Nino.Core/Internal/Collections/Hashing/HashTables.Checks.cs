@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
+using HashOffsets = Nino.Core.Internal.CollectionViews.HashOffsets;
 
 namespace Nino.Core.Internal
 {
@@ -22,7 +23,22 @@ namespace Nino.Core.Internal
             return values;
         }
 
-        private static bool CheckSet(int mask, int bias)
+        // A table's shape with one of the hashings to try, and no limit to the checks' own keys that share a bucket: a
+        // low MaxHashCollisions failed the checks, and every table was then filled one key at a time.
+        private readonly struct Trial<TShape> : IHashTableShape where TShape : struct, IHashTableShape
+        {
+            private readonly int _hashing;
+
+            public Trial(int hashing) => _hashing = hashing;
+            public ref readonly HashOffsets At => ref default(TShape).At;
+            public bool IsSet => default(TShape).IsSet;
+            public bool LinkFirst => default(TShape).LinkFirst;
+            public int Mask => HashTables.Mask(_hashing);
+            public int Bias => HashTables.Bias(_hashing);
+            public int MaxCollisions => int.MaxValue;
+        }
+
+        private static bool CheckSet(int hashing)
         {
             var values = CheckValues();
             var set = new HashSet<long>();
@@ -33,7 +49,7 @@ namespace Nino.Core.Internal
             var entries = Entries(set);
             for (int i = 0; i < values.Length; i++)
                 entries[i].Value = values[i];
-            Link<long, long>(set, SetFields, true, values.Length, mask, bias);
+            Link<long, long, Trial<SetShape>>(set, new Trial<SetShape>(hashing), values.Length);
             if (set.Count != values.Length)
                 return false;
             if (!ObjectTypes.MatchesOrder<long>(set, values))
@@ -48,7 +64,7 @@ namespace Nino.Core.Internal
             return true;
         }
 
-        private static bool CheckMap(int mask, int bias)
+        private static bool CheckMap(int hashing)
         {
             var keys = CheckValues();
             var dictionary = new Dictionary<long, int>(keys.Length);
@@ -62,7 +78,7 @@ namespace Nino.Core.Internal
                 entries[i].Value = i;
             }
 
-            Link<long, int>(dictionary, MapFields, false, keys.Length, mask, bias);
+            Link<long, int, Trial<MapShape>>(dictionary, new Trial<MapShape>(hashing), keys.Length);
             if (dictionary.Count != keys.Length)
                 return false;
             int index = 0;
@@ -105,7 +121,7 @@ namespace Nino.Core.Internal
         private static IEqualityComparer<string> FindGuardedMapComparer()
         {
             IEqualityComparer<string> comparer = null;
-            return GuardsStringMaps && MapReferences && MapFields.Comparer >= 0 &&
+            return GuardsStrings && MapReferences && MapFields.Comparer >= 0 &&
                    ObjectTypes.Passes(() => CheckGuardedMapStrings(out comparer)) ? comparer : null;
         }
 
@@ -156,7 +172,7 @@ namespace Nino.Core.Internal
                 entries[i].Key = keys[i];
                 entries[i].Value = "v" + i;
             }
-            Link(dictionary, keys.Length);
+            Link<TKey, string, Trial<MapShape>>(dictionary, new Trial<MapShape>(MapHashing), keys.Length);
             return CheckMapFilled(dictionary, keys, i => "v" + i, absent, added);
         }
 
@@ -196,7 +212,7 @@ namespace Nino.Core.Internal
         private static IEqualityComparer<string> FindGuardedSetComparer()
         {
             IEqualityComparer<string> comparer = null;
-            return GuardsStringSets && SetReferenceChains && SetFields.Comparer >= 0 &&
+            return GuardsStrings && SetReferences && SetFields.Comparer >= 0 &&
                    ObjectTypes.Passes(() => CheckGuardedSetStrings(out comparer)) ? comparer : null;
         }
 
@@ -225,12 +241,12 @@ namespace Nino.Core.Internal
             for (int i = 0; i < keys.Length; i++)
             {
                 string key = keys[i];
-                int hash = key == null ? 0 : bclComparer.GetHashCode(key);
+                int hash = (key == null ? 0 : bclComparer.GetHashCode(key)) & SetMask;
                 uint bucket = Bucket((uint)hash, (uint)buckets.Length, multiplier);
                 if (!ReferenceEquals(key, entries[i].Value) || entries[i].HashCode != hash ||
-                    entries[i].Next != expected[bucket] - 1)
+                    entries[i].Next != expected[bucket] - SetBias)
                     return false;
-                expected[bucket] = i + 1;
+                expected[bucket] = i + SetBias;
             }
 
             return expected.AsSpan().SequenceEqual(buckets);
@@ -247,7 +263,7 @@ namespace Nino.Core.Internal
             var entries = Entries(set);
             for (int i = 0; i < items.Length; i++)
                 entries[i].Value = items[i];
-            LinkSetValues(set, items.Length);
+            Link<T, T, Trial<SetShape>>(set, new Trial<SetShape>(SetHashing), items.Length);
             return CheckSetFilled(set, items, absent, added);
         }
 

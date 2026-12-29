@@ -13,6 +13,7 @@ dotnet build runtimes/csharp                                               # the
 dotnet test runtimes/csharp/tests/Nino.UnitTests                           # the unit tests (.github/CONTRIBUTING.md has the matrix)
 QUICK=1 FILTER='*SimpleTest*' runtimes/csharp/benchmarks/run.sh            # benchmarks while developing (`benchmark` skill)
 python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main          # what a change did to the machine code
+runtimes/csharp/benchmarks/asm/rosetta.sh                                  # x64 machine code on a Mac (`optimize`, Reading the listings)
 tools/agents.sh                                                            # refresh the indexes below (--check in CI)
 ```
 
@@ -125,6 +126,11 @@ reusing is written down before the task ends, in the same series of commits as t
   numbers, the commit): "Mark every small helper a read path calls `AggressiveInlining` ... `NinoLanes.Paired` stayed a
   call per load: AVX2 writes took twice as long". Extend the bullet that already covers it rather than adding a second;
   a rule that turned out wrong is corrected or removed, not contradicted further down.
+- **When**: as soon as a trap is understood, before going on with the task, without being asked (the owner's rule,
+  2026-12-29: "遇到坑就应该更新skill之类的"). A trap is anything that cost a second try: a wrong result believed, a rule
+  lost in a refactor, a command that failed quietly, a slowdown and its cause. First check whether a skill already had
+  the rule: if it did and did not run, fix its triggers, and if it was read and missed, make the rule plainer. Then say
+  the words that should have brought it up to the prompt hook and see that they do.
 - **Tell the owner** in the report which skill gained what.
 
 ### Keep the skills consistent
@@ -142,7 +148,9 @@ reusing is written down before the task ends, in the same series of commits as t
   characters: GitHub Copilot's CLI silently leaves out a skill with a longer one, and `optimize` (1,040) was missing
   from every task delegated to it until this was found. That CLI runs the hook too, in a trusted folder, with the
   prompt's skills named at the first command or edit. More trigger words go to `metadata.triggers`, which the
-  hook reads as well; `tools/agents.sh --check` counts.
+  hook reads as well; `tools/agents.sh --check` counts. Try new words with
+  `echo '{"hook_event_name":"UserPromptSubmit","prompt":"...","session_id":"<new>"}' | python3 .claude/hooks/skill-hint.py`:
+  without the event's name, or with a session that saw them, it prints nothing.
 - **Split, never shrink.** A skill that has grown past one concern is split by concern (every line moves, the old
   skill keeps a pointer, `audit` gains the scope, `tools/agents.sh` the index). A SKILL.md is loaded whole each time it
   runs: aim at under 250 lines, never over 500; what one kind of task needs goes to `references/<topic>.md`, and the
@@ -221,7 +229,8 @@ reusing is written down before the task ends, in the same series of commits as t
   Conventional subject whose summary starts with `WIP:`, a body that says what is done, measured and left, and a tree
   that builds. A WIP commit lands on `main` only after the work is finished and its branch passes `verify`.
 - **Shell**: never bare `git stash`, `pkill -f` or `pgrep -f`; heavy commands (builds, tests, benchmarks, cargo) run
-  under `flock -o /tmp/nino-heavy.lock` when agents share the machine; scratch files stay out of the repository.
+  under `flock -o /tmp/nino-heavy.lock` when agents share the machine (macOS has no `flock`: `lockf -k
+  /tmp/nino-heavy.lock <command>`), and none starts while another agent's timing runs, which it would spoil; scratch files stay out of the repository.
   Remove each experiment's worktree and temporary builds once its timing is done (keep uncommitted source changes,
   live processes and inputs other runs still use), then check the paths are gone; branches go when their pull request
   has merged (`housekeeping`). In

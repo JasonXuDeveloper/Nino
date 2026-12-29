@@ -63,11 +63,21 @@ namespace Nino.Core.Internal
             internal static readonly HashOffsets At = Fields<int, int>.Find();
         }
 
+        private readonly struct Shape : IHashTableShape
+        {
+            public ref readonly HashOffsets At => ref Layout.At;
+            public bool IsSet => false;
+            public bool LinkFirst => true;
+            public int Mask => -1;
+            public int Bias => 1;
+            public int MaxCollisions => NinoLimits.MaxHashCollisions;
+        }
+
         /// <summary>
         /// The fields of the map, by name and exact type where they can be named. The runtime's entry holds its link
         /// before its hash code: in the <see cref="CollectionFields.MapEntry{TKey,TValue}"/> it is read through, only
         /// the key and the value are what their names say, and the two integers are each other's
-        /// (<see cref="Table{TKey,TValue}.Link"/>).
+        /// (<see cref="IHashTableShape.LinkFirst"/>).
         /// </summary>
         private static class Fields<TKey, TValue>
         {
@@ -204,7 +214,7 @@ namespace Nino.Core.Internal
 
             using var fill = new NinoFill<Table<TKey, TValue>>(table);
             var run = table.Run(count);
-            int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoStringRuns.FreshEntries>(
+            int read = NinoItems.Read<TKey, TValue, TKeyFormatter, TValueFormatter, NinoItemRuns.FreshEntries>(
                 in run, CollectionFields.MapEntry<TKey, TValue>.KeyOffset,
                 CollectionFields.MapEntry<TKey, TValue>.ValueOffset, ref reader.Peek(), reader.Remaining, default);
             table.Link(count);
@@ -242,15 +252,12 @@ namespace Nino.Core.Internal
             {
                 if (Fields<TKey, TValue>.Version(_map) != _version)
                     NinoThrow.DuplicateKey(_map.GetType());
-                // The map stores no comparer for a value type's default one, and for strings the runtime's own, which
-                // hashes as no public comparer does.
-                var comparer = typeof(TKey).IsValueType ? null : Fields<TKey, TValue>.Comparer(_map);
-                // Strings by their exact type: code shared by reference types looks the link step up for every key.
+                // For strings the map keeps a comparer of the runtime's own.
                 if (typeof(TKey) != typeof(string))
-                    HashTables.Link<TKey, TValue>(_map, in Layout.At, set: false, count, mask: -1, bias: 1, comparer,
-                        linkFirst: true);
-                else if (!HashTables.Link<string, TValue>(_map, in Layout.At, set: false, count, mask: -1, bias: 1,
-                             Unsafe.As<IEqualityComparer<string>>(comparer), retryOnFlood: true, linkFirst: true))
+                    HashTables.Link<TKey, TValue, Shape>(_map, default, count);
+                else if (HashTables.LinkStrings<TValue, Shape>(_map, count,
+                             Unsafe.As<IEqualityComparer<string>>(Fields<TKey, TValue>.Comparer(_map)),
+                             retryOnFlood: true) != count)
                 {
                     NinoEntries.Replay(this, Fields<TKey, TValue>.Entries(_map), count);
                     return;
@@ -259,15 +266,14 @@ namespace Nino.Core.Internal
                 Fields<TKey, TValue>.Version(_map) += count;
             }
 
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void LinkEach(int count) => Link(count);
-
-            public void LinkBlock<TFormatter>(int count, scoped ref byte source, int size)
+            // Entries of a fixed size: values without references, hashed by the default comparer. Nothing read here
+            // reaches the map between its creation and this call.
+            public void LinkBlock<TFormatter>(int count, scoped ref byte source)
                 where TFormatter : struct, INinoFormatter<CollectionFields.MapEntry<TKey, TValue>>
             {
-                NinoBlockCollections.ReadAll<CollectionFields.MapEntry<TKey, TValue>, TFormatter>(ref source,
-                    ref Fields<TKey, TValue>.Entries(_map)[0], count, size);
-                Link(count);
+                HashLinks<TKey, TValue, Shape>.LinkBlock<CollectionFields.MapEntry<TKey, TValue>, TFormatter>(_map,
+                    count, ref source);
+                Fields<TKey, TValue>.Version(_map) += count;
             }
 
             public void Unlink() => HashTables.Unlink(_map, in Layout.At);

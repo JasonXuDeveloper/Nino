@@ -223,26 +223,26 @@ queues](#priority-queues).
   type itself only, since a subclass may override `InsertItem` (`ObservableCollection` raises its events there).
   Local, 1,000 elements: `Collection<int?>` write 919 -> 144 ns, read into an existing one 4,539 -> 136;
   `Collection<int>` write 95 -> 46, a new one read 3,934 -> 523 (962da24b).
-- Build a new concurrent collection from the run read for it, through its constructor: `ConcurrentBag` as
-  `ConcurrentQueue` and `ConcurrentStack` (`BclCollections.TryCreate`). Not found: a faster write of a
-  `ConcurrentQueue` than its enumerator into a rented array (4,200 ns for 1,000 `int?` against 3,760 for the
-  element-by-element write it replaced; `ToArray` 5,000; `CopyTo` does not say how many it copied; not sizing by
-  `Count` 4,500): the queue's own snapshot is the cost. (Since then, on .NET 10+, `ConcurrentQueueSegments` writes a
-  queue's fixed-width elements from the snapshot's segments, and `ConcurrentBagQueues` a bag's from its frozen rings.)
-- Keep the checked node walk for nonraw `ConcurrentStack<T>` writes on profiles where reverse gather pays.
-  It walks the chain once. Hoisting its cursor to remove one per-node checked GC write barrier lost in both local
-  Arm64 runs for polymorphic elements and pairs containing references. Use the contiguous public snapshot for
-  cursor-item references on every x64: in A/B 48868841939 the node walk lost 10-13% for strings on AMD and the
-  Xeon Platinum 8573C and won only on the Xeon 6975P (Granite Rapids); a CPU-model gate for one runner was not kept.
-  Use the same snapshot for x86 value types with references. The prior cursor-item gate missed `(string, int)`,
-  so #531 sent it through `TryWrite` and `NinoGather.WriteReversed`; A/B 48924007546 showed a loss on EPYC 9V45.
-  Compare those listings to `ProducerConsumerFormatter.WriteOtherSnapshot` and its span writer.
-- Count a `ConcurrentStack<T>` of wire-layout values and fill the reservation backwards in a second walk
-  (`ConcurrentStackNodes.TryWrite`) until a form with one walk has no losers. Up to about 64 nodes the two walks run
-  beside each other; above that each takes 3 cycles a node, so 1,000 `int` took about 6,000 local Arm64 cycles and
-  LuminPack's one walk 5,500. 22 builds were timed, each lost somewhere: appending and `Span.Reverse()` nearly halves
-  large stacks of small values, but a 40-byte struct takes 1.5 times as long and 1 to 10 `int` 3 to 6 cycles more; a
-  limit on the count puts a second compare into its loop, which pushes the walks apart (24 to 100 `int`: 4 to 19 %
-  slower). The best one, values up to 8 bytes filling a 512-byte window on the stack from its end, took 0.80 at 32
-  `int`, 0.45 at 200 and 0.55 at 1,000, but 1.05 to 1.10 at 1 to 4 values (1 to 2 cycles), and its wide loads of values
-  just stored narrow may not forward on x64. Measure that one on native x64 before trying another.
+- Read a new `ConcurrentStack` (.NET 8+), `ConcurrentQueue` and `ConcurrentBag` (.NET 10+) into storage of their own
+  (`BclCollections.TryCreate`, [nodes.md](nodes.md)); the constructor over the run read for it is what is left where the
+  startup check does not know the layout. Write them from there too: a queue's enumerator into a rented array took 4,200
+  ns for 1,000 `int?` against 3,760 element by element (`ToArray` 5,000; `CopyTo` does not say how many it copied; not
+  sizing by `Count` 4,500), since the queue's own snapshot is the cost; from the snapshot's segments 100 take 282 cycles
+  and 1,180 before.
+- Measure `ConcurrentStack<T>` writes of strings and of structs with references on native x64 before trusting either
+  form. A/B 48868841939 had the node walk through the reverse gather lose 10-13% for strings on AMD and the Xeon
+  Platinum 8573C against the public snapshot (`ProducerConsumerFormatter.WriteOtherSnapshot`) and win only on the Xeon
+  6975P (Granite Rapids), and 48924007546 had `(string, int)` lose on EPYC 9V45; a CPU-model gate was not kept. The walk
+  of today is another one: it saves the nodes in the frames of a recursion and writes each element from its node, so
+  nothing is gathered and no reference is stored ([nodes.md](nodes.md); 1,000 strings 9,794 to 8,220 local Arm64 cycles,
+  LuminPack 17,040). Hoisting the old cursor to remove one checked write barrier per node had lost on Arm64 for
+  polymorphic elements and pairs with references.
+- Count a `ConcurrentStack<T>` of values and fill the reservation backwards in a second walk only up to 32 nodes, where
+  the two walks run beside each other; gather longer ones from the end of their chunk in one walk and copy the block
+  (`NinoNodes.WriteChainReversed`). Above about 64 nodes each walk takes 3 cycles a node: 1,000 `int` took 5,969 local
+  Arm64 cycles in two walks and 3,163 in one (LuminPack 4,739). 22 builds with one walk had been timed before, and each
+  lost somewhere, because each tried one form for every count: appending and `Span.Reverse()` nearly halved large stacks
+  of small values, but a 40-byte struct took 1.5 times as long and 1 to 10 `int` 3 to 6 cycles more; a limit on the
+  count put a second compare into its loop, which pushes the walks apart (24 to 100 `int`: 4 to 19 % slower). Today's
+  short loop keeps that second compare but stops at 32 nodes, and the chunk is filled from its end, so nothing is
+  reversed after. Its wide loads of values just stored narrow may not forward on x64: measure 1,000 `int` there.

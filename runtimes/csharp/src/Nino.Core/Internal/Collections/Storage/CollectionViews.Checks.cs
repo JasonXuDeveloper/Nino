@@ -1,8 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-#if NET8_0_OR_GREATER
 using System.Collections.ObjectModel;
+#if NET8_0_OR_GREATER
 using System.Collections.Specialized;
 using System.ComponentModel;
 #endif
@@ -75,8 +75,10 @@ namespace Nino.Core.Internal
         {
             var list = new List<int> { 7, 8 };
             var array = new[] { 9 };
-            return ObjectFields.Holds(new System.Collections.ObjectModel.Collection<int>(list), at.Items, list) &&
-                   ObjectFields.Holds(new System.Collections.ObjectModel.Collection<int>(array), at.Items, array);
+            return ObjectFields.Holds(new Collection<int>(list), at.Items, list) &&
+                   ObjectFields.Holds(new Collection<int>(array), at.Items, array) &&
+                   ObjectFields.Holds(new ReadOnlyCollection<int>(list), at.Items, list) &&
+                   ObjectFields.Holds(new ReadOnlyCollection<int>(array), at.Items, array);
         }
 
         private static bool CheckObservableCollection()

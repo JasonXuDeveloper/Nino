@@ -108,16 +108,8 @@ namespace Nino.Core.Internal
             // Not a heap under this comparer: enqueued one by one from a copy.
             var pairs = heap.ToArray();
             heap.Clear();
-            new NinoGather.Adds<PriorityQueue<TElement, TPriority>, (TElement, TPriority), Enqueue<TElement, TPriority>>(
-                queue).Add(pairs);
-        }
-
-        internal readonly struct Enqueue<TElement, TPriority> :
-            INinoAdder<PriorityQueue<TElement, TPriority>, (TElement, TPriority)>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(PriorityQueue<TElement, TPriority> target, (TElement, TPriority) item) =>
-                target.Enqueue(item.Item1, item.Item2);
+            foreach (var (element, priority) in pairs)
+                queue.Enqueue(element, priority);
         }
 
         /// <summary>Whether every priority is at least its parent's (a 4-ary heap: the parent of i is (i - 1) / 4).</summary>

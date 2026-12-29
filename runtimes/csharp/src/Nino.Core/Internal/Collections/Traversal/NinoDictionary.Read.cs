@@ -19,7 +19,7 @@ namespace Nino.Core
         public static void Read(Dictionary<TKey, TValue> dictionary, int length, ref Reader reader,
             bool unpublished = false)
         {
-            // Pairs holding strings: the string run kernels, the data and the bytes left to the call. Asked behind the
+            // Pairs holding strings: the item loops, the data and the bytes left to the call. Asked behind the
             // intrinsic: entries without references are blocks or values of their own, which read no field of the kind.
             if (CursorPairs)
             {
@@ -165,7 +165,7 @@ namespace Nino.Core
             {
                 // The key's kind first: other maps drop the call before it can keep a local reader on the stack (Read).
                 if (!typeof(TKey).IsValueType && _plain && !CursorPairs && NinoKind<TKeyFormatter>.Strings &&
-                    HashTables.GuardsStringMaps)
+                    HashTables.GuardsStrings)
                 {
                     filled = true;
                     return Unsafe.As<TDictionary>(ReadNewStringValues(length, ref reader));
@@ -253,9 +253,8 @@ namespace Nino.Core
                 if (BclDictionaries<TKey, TValue, TKeyFormatter, TValueFormatter>.TryRead(map, length, ref reader))
                     return;
 
-                var adds = new NinoMapAdds<TKey, TValue, TDictionary>(map);
-                NinoGather.ReadPairs<TKey, TValue, TKeyFormatter, TValueFormatter,
-                    NinoMapAdds<TKey, TValue, TDictionary>>(ref adds, length, ref reader);
+                NinoCollections.AddPairs<TKey, TValue, KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(
+                    map, length, ref reader);
             }
         }
 

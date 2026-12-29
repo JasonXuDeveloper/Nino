@@ -21,7 +21,7 @@ namespace Nino.Core.Internal
     /// buckets and entries and set the fast-mod multiplier); only the entries, the buckets and the count are written
     /// here, at the offsets <see cref="CollectionViews"/> found. The hashing differs between implementations, and not
     /// along the lines of their fields (Mono's dictionary has .NET Core's fields and buckets but masks hash codes to 31
-    /// bits as .NET Framework's does): the bucket is .NET's fast modulo where the table keeps a multiplier (64-bit .NET
+    /// bits): the bucket is .NET's fast modulo where the table keeps a multiplier (64-bit .NET
     /// 5+), else the remainder; whether hash codes are masked and what a bucket holds for its first entry (its index +
     /// 1, empty 0; or its index, empty -1) are found at startup, as the first of the four that a collection filled here
     /// passes the public API's checks with. None: the formatters add element by element.
@@ -33,11 +33,10 @@ namespace Nino.Core.Internal
     /// <para>
     /// Hash flooding: every key linked or added here walks its bucket, as Add would, and more than
     /// <see cref="NinoSettings.MaxHashCollisions"/> keys in it is invalid data (keys built to collide would make
-    /// reading quadratic). The lookup builder uses <see cref="Insert{TKey,TValue}"/> for keys discovered one at a time.
-    /// Where the runtime adds them (a
-    /// collection that is not new, or not sized for the data, a runtime whose layout or hashing was not found), the
-    /// bucket of each key it added is walked afterwards (<see cref="Added{TKey,TValue}"/>), except for string keys of
-    /// the runtimes that protect those tables themselves (randomized comparer after 100 collisions).
+    /// reading quadratic). Where the runtime adds them (a collection that is not new, or not sized for the data, a
+    /// runtime whose layout or hashing was not found), the bucket of each key it added is walked afterwards
+    /// (<see cref="Added{TKey,TValue}"/>), except for string keys of the runtimes that protect those tables themselves
+    /// (randomized comparer after 100 collisions).
     /// </para>
     /// </summary>
     internal static partial class HashTables
@@ -94,16 +93,13 @@ namespace Nino.Core.Internal
             Set && SetReferenceChains && ObjectTypes.Passes(CheckSetReferences);
         private static readonly bool SetStrings = SetReferences && ObjectTypes.Passes(CheckSetStrings);
 
-        // String keys of tables the runtime protects itself: CoreCLR's Dictionary and HashSet, and .NET Framework's
-        // Dictionary, switch to a randomized comparer after 100 collisions. Mono and IL2CPP are not counted on.
+        /// <summary>Whether the runtime protects tables of string keys itself: .NET's dictionaries and sets switch to a
+        /// randomized comparer after 100 collisions. Mono and IL2CPP are not counted on.</summary>
 #if NET8_0_OR_GREATER
-        internal const bool GuardsStringMaps = true;
-        private const bool GuardsStringSets = true;
+        internal const bool GuardsStrings = true;
 #else
-        internal static readonly bool GuardsStringMaps =
+        internal static readonly bool GuardsStrings =
             RuntimeInformation.FrameworkDescription.StartsWith(".NET", StringComparison.Ordinal);
-        private static readonly bool GuardsStringSets = GuardsStringMaps &&
-            !RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
 #endif
 
         internal static readonly IEqualityComparer<string> GuardedSetComparer = FindGuardedSetComparer();
@@ -116,55 +112,33 @@ namespace Nino.Core.Internal
         private static int Mask(int hashing) => (hashing & 1) == 0 ? -1 : int.MaxValue;
         private static int Bias(int hashing) => hashing < 2 ? 1 : 0;
 
-        private static int FindHashing(Func<int, int, bool> check)
+        private static int FindHashing(Func<int, bool> check)
         {
             for (int hashing = 0; hashing < 4; hashing++)
-                if (ObjectTypes.Passes(() => check(Mask(hashing), Bias(hashing))))
+                if (ObjectTypes.Passes(() => check(hashing)))
                     return hashing;
             return -1;
         }
 
-        // One table for a set and a dictionary: a set's entry is a SetEntry<TKey> (its value the key; null a value,
-        // hashed as 0), a dictionary's a MapEntry<TKey, TValue> (a null key is invalid data). The core below is generic
-        // over the key and value (a set's value its key again) and told which by a constant (set), its entries reached
-        // through Unsafe.As on the mirror: fields at offsets the JIT knows in code shared over a class, where members of
-        // a struct telling them apart were not inlined (asm.py: Link of a Dictionary<int, string> 253 to 999 bytes,
-        // 1 to 51 stack accesses). An ordered dictionary's entry is a MapEntry with the two integers the other way round
-        // (linkFirst, OrderedStorage).
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref int HashCode<TKey, TValue>(ref byte entry, bool set, bool linkFirst = false) => ref set
-            ? ref Unsafe.As<byte, CollectionFields.SetEntry<TKey>>(ref entry).HashCode
-            : ref linkFirst
-                ? ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref entry).Next
-                : ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref entry).HashCode;
+        internal readonly struct SetShape : IHashTableShape
+        {
+            public ref readonly HashOffsets At => ref SetFields;
+            public bool IsSet => true;
+            public bool LinkFirst => false;
+            public int Mask => SetMask;
+            public int Bias => SetBias;
+            public int MaxCollisions => NinoLimits.MaxHashCollisions;
+        }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref int Next<TKey, TValue>(ref byte entry, bool set, bool linkFirst = false) => ref set
-            ? ref Unsafe.As<byte, CollectionFields.SetEntry<TKey>>(ref entry).Next
-            : ref linkFirst
-                ? ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref entry).HashCode
-                : ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref entry).Next;
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref TKey Key<TKey, TValue>(ref byte entry, bool set) => ref set
-            ? ref Unsafe.As<byte, CollectionFields.SetEntry<TKey>>(ref entry).Value
-            : ref Unsafe.As<byte, CollectionFields.MapEntry<TKey, TValue>>(ref entry).Key;
-
-        // The first entry of a table's entries array: every array's elements start at the same offset.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref byte First(object entries) =>
-            ref NinoUnsafe.GetArrayDataReference(Unsafe.As<byte[]>(entries));
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int Stride<TKey, TValue>(bool set) => set
-            ? Unsafe.SizeOf<CollectionFields.SetEntry<TKey>>()
-            : Unsafe.SizeOf<CollectionFields.MapEntry<TKey, TValue>>();
-
-        // The hash code of a key by the table's own comparer or, without one, the default comparer: null's is 0.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int Hash<TKey>(TKey key, IEqualityComparer<TKey> comparer = null) => comparer == null
-            ? EqualityComparer<TKey>.Default.GetHashCode(key!)
-            : NinoUnsafe.IsNull(key) ? 0 : comparer.GetHashCode(key);
+        internal readonly struct MapShape : IHashTableShape
+        {
+            public ref readonly HashOffsets At => ref MapFields;
+            public bool IsSet => false;
+            public bool LinkFirst => false;
+            public int Mask => MapMask;
+            public int Bias => MapBias;
+            public int MaxCollisions => NinoLimits.MaxHashCollisions;
+        }
 
         /// <summary>
         /// What <see cref="CanInsert{TKey,TValue}"/> and <see cref="Added{TKey,TValue}"/> decide from the key and value
@@ -195,22 +169,15 @@ namespace Nino.Core.Internal
             /// <summary>Whether an element the set added has its bucket walked (<see cref="Walk{T}"/>).</summary>
             public static readonly bool Walks = Decides(true, typeof(T) == typeof(string),
                 RuntimeHelpers.IsReferenceOrContainsReferences<T>(), walks: true);
-
-            /// <summary>Whether <see cref="TryLinkRawSet{T}"/> links two values at a time: only integers. Two structs
-            /// leave no register for the table's state, and the hash and Equals of a float stay calls in a loop the
-            /// JIT compiled while it had only seen sets of one value. A field, as .NET 8's JIT calls for IsPrimitive.
-            /// </summary>
-            public static readonly bool Pairs = (typeof(T).IsPrimitive || typeof(T).IsEnum) &&
-                typeof(T) != typeof(float) && typeof(T) != typeof(double);
         }
 
-        // The plan of a set's or a dictionary's entries: string keys of a table that protects itself (GuardsString*) are
+        // The plan of a set's or a dictionary's entries: string keys of a table that protects itself (GuardsStrings) are
         // left to it (it hashes them faster, non-randomized until it sees collisions, than the default comparer here
         // would, and walks no bucket); others inserted where the hashing (and for references the reference checks)
         // passed, and walked where the chains can be read.
         private static bool Decides(bool set, bool strings, bool references, bool walks)
         {
-            bool guards = strings && (set ? GuardsStringSets : GuardsStringMaps);
+            bool guards = strings && GuardsStrings;
             if (walks)
                 return !guards && (references
                     ? set ? SetReferenceChains : MapReferenceChains
@@ -261,11 +228,7 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void LinkStringMap<TValue>(Dictionary<string, TValue> map, int count)
         {
-            // object for a class, as in Link.
-            bool linked = typeof(TValue).IsValueType
-                ? Link<string, TValue>(map, MapFields, false, count, MapMask, MapBias, GuardedMapComparer, true)
-                : Link<string, object>(map, MapFields, false, count, MapMask, MapBias, GuardedMapComparer, true);
-            if (!linked)
+            if (LinkStrings<TValue, MapShape>(map, count, GuardedMapComparer, retryOnFlood: true) != count)
                 NinoEntries.Replay(new MapTable<string, TValue>(map), Entries(map), count);
         }
 
@@ -283,8 +246,9 @@ namespace Nino.Core.Internal
         private static bool Empty(object table, int count, in HashOffsets at)
         {
             var buckets = ObjectFields.At<int[]>(table, at.Buckets);
-            return buckets != null && buckets.Length != 0 &&
-                   ObjectFields.At<object>(table, at.Entries) is Array entries && entries.Length >= count &&
+            // An array of entries, which finding the offset proved: a type check here is a call for each collection.
+            var entries = Unsafe.As<byte[]>(ObjectFields.At<object>(table, at.Entries));
+            return buckets != null && buckets.Length != 0 && entries != null && entries.Length >= count &&
                    ObjectFields.At<int>(table, at.Bound) == 0;
         }
 
@@ -303,308 +267,75 @@ namespace Nino.Core.Internal
             Unsafe.As<CollectionFields.SetEntry<T>[]>(ObjectFields.At<object>(set, SetFields.Entries));
 
         /// <summary>
-        /// Adds a pair read from the data to a dictionary <see cref="CanInsert{TKey,TValue}"/> accepted (and that only
-        /// this has added to since), as its Add would: a null key, a key it holds already, or more than
-        /// <see cref="NinoSettings.MaxHashCollisions"/> keys in the key's bucket are invalid data.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void Insert<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key, TValue value,
-            Type owner = null)
-        {
-            if (NinoUnsafe.IsNull(key))
-                NinoThrow.NullKey(dictionary);
-            int hash = Hash(key) & MapMask;
-            var buckets = ObjectFields.At<int[]>(dictionary, MapFields.Buckets);
-            ulong multiplier = MapFields.FastMod >= 0 ? ObjectFields.At<ulong>(dictionary, MapFields.FastMod) : 0;
-            int index = ObjectFields.At<int>(dictionary, MapFields.Bound);
-            ref var entry = ref Entries(dictionary)[index];
-            ref byte at = ref Unsafe.As<CollectionFields.MapEntry<TKey, TValue>, byte>(ref entry);
-            LinkEntry<TKey, TValue>(dictionary, ref buckets[(int)Bucket((uint)hash, (uint)buckets.Length, multiplier)],
-                ref at, index, ref at, index, key, hash, MapBias, set: false, owner: owner);
-            entry.Key = key;
-            entry.Value = value;
-            PublishCount(dictionary, index + 1, in MapFields);
-        }
-
-        /// <summary>
         /// Builds the buckets of a dictionary whose first <paramref name="count"/> entries a read filled
-        /// (<see cref="Entries{TKey,TValue}"/>), as <see cref="Insert{TKey,TValue}"/> would have one key at a time: a
-        /// null key, a key twice, or more than <see cref="NinoSettings.MaxHashCollisions"/> keys in a bucket are
-        /// invalid data (the caller then empties the dictionary: <see cref="NinoFill{TTable}"/>).
+        /// (<see cref="Entries{TKey,TValue}"/>), as its Add would have one key at a time: a null key, a key twice, or
+        /// more than <see cref="NinoSettings.MaxHashCollisions"/> keys in a bucket are invalid data (the caller then
+        /// empties the dictionary: <see cref="NinoFill{TTable}"/>). Returns the entries linked, fewer only at a key
+        /// twice without <paramref name="failOnDuplicate"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Link<TKey, TValue>(Dictionary<TKey, TValue> dictionary, int count)
-        {
-            // A class lies in its entry as object does, and object keeps the types exact in code shared over the
-            // value's class: .NET 8 inlines nothing that looks a type up there, a call per entry.
-            if (typeof(TValue).IsValueType)
-                Link<TKey, TValue>(dictionary, MapFields, false, count, MapMask, MapBias);
-            else
-                Link<TKey, object>(dictionary, MapFields, false, count, MapMask, MapBias);
-        }
+        public static int Link<TKey, TValue>(Dictionary<TKey, TValue> dictionary, int count,
+            bool failOnDuplicate = true) =>
+            Link<TKey, TValue, MapShape>(dictionary, default, count, failOnDuplicate);
 
         /// <summary>
-        /// As <see cref="Link{TKey,TValue}(Dictionary{TKey,TValue}, int)"/>, for a set whose first
+        /// As <see cref="Link{TKey,TValue}(Dictionary{TKey,TValue}, int, bool)"/>, for a set whose first
         /// <paramref name="count"/> entries a read filled (<see cref="Entries{T}"/>): a value twice, or more than
         /// <see cref="NinoSettings.MaxHashCollisions"/> values in a bucket, are invalid data (the caller then empties
         /// the set: <see cref="NinoFill{TTable}"/>); null is a value.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void Link<T>(HashSet<T> set, int count) => Link<T, T>(set, SetFields, true, count, SetMask, SetBias);
+        public static void Link<T>(HashSet<T> set, int count) => Link<T, T, SetShape>(set, default, count);
 
-        /// <summary>
-        /// Reads a bounded raw block into an eligible default-comparer set with a FastMod multiplier.
-        /// A rejected block leaves the set empty.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool TryLinkRawSet<T>(HashSet<T> set, int count, scoped ref byte source)
+        // Link for any table (a set's value is its key again). A class is linked as object, which lies in an entry as
+        // it does: nothing that looks a type up is inlined in code shared over it, and the loop then tested its
+        // constants for every entry.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static int Link<TKey, TValue, TShape>(object table, TShape shape, int count,
+            bool failOnDuplicate = true)
+            where TShape : struct, IHashTableShape
         {
-            if (SetFields.FastMod < 0 || !CanInsert(set, count))
-                return false;
-
-            ulong multiplier = ObjectFields.At<ulong>(set, SetFields.FastMod);
-            if (multiplier == 0)
-                return false;
-
-            using var fill = new NinoFill<SetTable<T>>(new SetTable<T>(set));
-            var buckets = ObjectFields.At<int[]>(set, SetFields.Buckets);
-            nuint length = (uint)buckets.Length;
-            int mask = SetMask, bias = SetBias;
-            ref int firstBucket = ref NinoUnsafe.GetArrayDataReference(buckets);
-            ref byte first = ref First(Entries(set)), entry = ref first;
-            int size = Unsafe.SizeOf<T>(), stride = Stride<T, T>(set: true);
-            int i = 0;
-            if (Plan<T>.Pairs)
-            {
-                for (; i + 1 < count; i += 2)
-                {
-                    T firstKey = NinoUnsafe.Read<T>(ref source);
-                    T secondKey = NinoUnsafe.Read<T>(ref source, size);
-                    source = ref Unsafe.Add(ref source, 2 * size);
-                    int firstHash = Hash(firstKey) & mask;
-                    int secondHash = Hash(secondKey) & mask;
-                    // Compute both addresses before linking. The second add reads its head after the first add.
-                    ref int firstHead = ref Unsafe.Add(ref firstBucket,
-                        (nint)FastBucket((uint)firstHash, length, multiplier));
-                    ref int secondHead = ref Unsafe.Add(ref firstBucket,
-                        (nint)FastBucket((uint)secondHash, length, multiplier));
-                    Key<T, T>(ref entry, set: true) = firstKey;
-                    LinkEntry<T, T>(null, ref firstHead, ref entry, i, ref first, 0, firstKey, firstHash, bias,
-                        set: true, owner: typeof(HashSet<T>), matchHash: false);
-                    entry = ref Unsafe.Add(ref entry, stride);
-                    Key<T, T>(ref entry, set: true) = secondKey;
-                    LinkEntry<T, T>(null, ref secondHead, ref entry, i + 1, ref first, 0, secondKey, secondHash, bias,
-                        set: true, owner: typeof(HashSet<T>), matchHash: false);
-                    entry = ref Unsafe.Add(ref entry, stride);
-                }
-            }
-
-            // The hash is compared first: a struct's Equals may be a call.
-            for (; i < count; i++)
-            {
-                T key = NinoUnsafe.Read<T>(ref source);
-                source = ref Unsafe.Add(ref source, size);
-                int hash = Hash(key) & mask;
-                Key<T, T>(ref entry, set: true) = key;
-                LinkEntry<T, T>(null, ref Unsafe.Add(ref firstBucket, (nint)FastBucket((uint)hash, length, multiplier)),
-                    ref entry, i, ref entry, i, key, hash, bias, set: true, owner: typeof(HashSet<T>));
-                entry = ref Unsafe.Add(ref entry, stride);
-            }
-
-            PublishCount(set, count, in SetFields);
-            fill.Keep();
-            return true;
+            if (typeof(TKey).IsValueType)
+                return typeof(TValue).IsValueType
+                    ? HashLinks<TKey, TValue, TShape>.Link(table, shape, count, null, failOnDuplicate)
+                    : HashLinks<TKey, object, TShape>.Link(table, shape, count, null, failOnDuplicate);
+            var comparer = EqualityComparer<TKey>.Default;
+            return typeof(TValue).IsValueType
+                ? HashLinks<object, TValue, TShape>.Link(table, shape, count, comparer, failOnDuplicate)
+                : HashLinks<object, object, TShape>.Link(table, shape, count, comparer, failOnDuplicate);
         }
 
-        // Link with the hashing given: the startup checks try each (CheckSet, CheckMap), OrderedStorage knows its own.
+        // As Link, for strings their table hashes with the comparer.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool Link<TKey, TValue>(object table, in HashOffsets at, bool set, int count, int mask, int bias,
-            IEqualityComparer<TKey> comparer = null, bool retryOnFlood = false, bool linkFirst = false) =>
-            Link<TKey, TValue, byte, UnmanagedFormatter<byte>>(table, at, set, count, mask, bias,
-                ref Unsafe.NullRef<byte>(), 0, 0, decode: false, comparer, retryOnFlood, linkFirst);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void LinkBlock<TKey, TValue, TFormatter>(Dictionary<TKey, TValue> dictionary, int count,
-            scoped ref byte source, int size)
-            where TFormatter : struct, INinoFormatter<CollectionFields.MapEntry<TKey, TValue>> =>
-            Link<TKey, TValue, CollectionFields.MapEntry<TKey, TValue>, TFormatter>(dictionary, MapFields, false,
-                count, MapMask, MapBias, ref source, size, 0, decode: true);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void LinkBlock<T, TEntry, TFormatter>(HashSet<T> set, int count, scoped ref byte source,
-            int size, int offset)
-            where TFormatter : struct, INinoFormatter<TEntry> =>
-            Link<T, T, TEntry, TFormatter>(set, SetFields, true, count, SetMask, SetBias, ref source, size, offset,
-                decode: true);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool Link<TKey, TValue, TEntry, TFormatter>(object table, in HashOffsets at, bool set, int count,
-            int mask, int bias, scoped ref byte source, int size, int offset, bool decode,
-            IEqualityComparer<TKey> comparer = null, bool retryOnFlood = false, bool linkFirst = false)
-            where TFormatter : struct, INinoFormatter<TEntry>
-        {
-            var buckets = ObjectFields.At<int[]>(table, at.Buckets);
-            ulong multiplier = at.FastMod >= 0 ? ObjectFields.At<ulong>(table, at.FastMod) : 0;
-            nuint length = (uint)buckets.Length;
-            int stride = Stride<TKey, TValue>(set);
-            ref int firstBucket = ref buckets[0];
-            ref byte entry = ref First(ObjectFields.At<object>(table, at.Entries));
-            // Entry at is reached from the entry being linked (entry, i), not from the first: one register fewer in
-            // the loop, which the collision count takes (with it, the first entry's address was kept on the stack).
-            for (int i = 0; i < count; i++)
-            {
-                if (decode)
-                {
-                    // Decoded into its empty entry as its bucket is linked, not in a pass of its own.
-                    default(TFormatter).ReadBlock(ref Unsafe.As<byte, TEntry>(ref Unsafe.Add(ref entry, offset)),
-                        ref source);
-                    source = ref Unsafe.Add(ref source, size);
-                }
-                if (!set && NinoUnsafe.IsNull(Key<TKey, TValue>(ref entry, set)))
-                    NinoThrow.NullKey(table);
-                TKey key = Key<TKey, TValue>(ref entry, set);
-                int hash = Hash(key, comparer) & mask;
-                if (!LinkEntry<TKey, TValue>(table, ref BucketAt(ref firstBucket, hash, length, multiplier, in at),
-                        ref entry, i, ref entry, i, key, hash, bias, set, comparer, retryOnFlood: retryOnFlood,
-                        linkFirst: linkFirst))
-                    return false;
-                entry = ref Unsafe.Add(ref entry, stride);
-            }
-
-            PublishCount(table, count, in at);
-            return true;
-        }
+        internal static int LinkStrings<TValue, TShape>(object table, int count, IEqualityComparer<string> comparer,
+            bool failOnDuplicate = true, bool retryOnFlood = false)
+            where TShape : struct, IHashTableShape =>
+            typeof(TValue).IsValueType
+                ? HashLinks<string, TValue, TShape>.Link(table, default, count, comparer, failOnDuplicate, retryOnFlood)
+                : HashLinks<string, object, TShape>.Link(table, default, count, comparer, failOnDuplicate,
+                    retryOnFlood);
 
         // CoreCLR's public comparer unwraps its internal string comparer. Existing buckets must use the stored hash.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool LinkStringSet(HashSet<string> set, int count)
         {
-            int linked = LinkSetValues(set, count, ObjectFields.At<IEqualityComparer<string>>(set, SetFields.Comparer),
-                mask: -1, bias: 1);
-            // The links before a duplicate are already the prefix public Add would have published.
-            if (linked < count)
+            int linked = LinkStrings<string, SetShape>(set, count,
+                ObjectFields.At<IEqualityComparer<string>>(set, SetFields.Comparer), failOnDuplicate: false);
+            if (linked != count)
+            {
+                // The links before a duplicate are already the prefix public Add would have published.
                 Array.Clear(Entries(set), linked, count - linked);
-            PublishCount(set, linked, in SetFields);
+                PublishCount(set, linked, in SetFields);
+            }
             ObjectFields.At<int>(set, SetFields.Version) += linked;
             return linked == count;
         }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void LinkSetValues<T>(HashSet<T> set, int count)
-        {
-            int linked = count - 1 <= NinoLimits.MaxHashCollisions
-                ? LinkSetValues(set, count, null, SetMask, SetBias, checkCollisions: false)
-                : LinkSetValues(set, count, null, SetMask, SetBias);
-            if (linked != count)
-                NinoThrow.DuplicateKey(set.GetType());
-            PublishCount(set, count, in SetFields);
-        }
-
-        // Returns the values linked: count, or those before the first duplicate.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int LinkSetValues<T>(HashSet<T> set, int count, IEqualityComparer<T> comparer, int mask, int bias,
-            bool checkCollisions = true)
-        {
-            var buckets = ObjectFields.At<int[]>(set, SetFields.Buckets);
-            ulong multiplier = SetFields.FastMod >= 0 ? ObjectFields.At<ulong>(set, SetFields.FastMod) : 0;
-            nuint length = (uint)buckets.Length;
-            ref int firstBucket = ref buckets[0];
-            ref byte entry = ref First(Entries(set));
-            int stride = Stride<T, T>(set: true);
-            int i = 0;
-            // Compute both hashes before walking either collision chain.
-            for (; i + 1 < count; i += 2, entry = ref Unsafe.Add(ref entry, 2 * stride))
-            {
-                ref byte next = ref Unsafe.Add(ref entry, stride);
-                T a = Key<T, T>(ref entry, set: true), b = Key<T, T>(ref next, set: true);
-                int hashA = Hash(a, comparer) & mask;
-                int hashB = Hash(b, comparer) & mask;
-                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hashA, length, multiplier, in SetFields),
-                        ref entry, i, ref entry, i, a, hashA, bias, true, comparer, checkCollisions: checkCollisions,
-                        failOnDuplicate: false))
-                    return i;
-                // Walked from entry, so that next is not kept across the comparer's calls too.
-                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hashB, length, multiplier, in SetFields),
-                        ref next, i + 1, ref entry, i, b, hashB, bias, true, comparer,
-                        checkCollisions: checkCollisions, failOnDuplicate: false))
-                    return i + 1;
-            }
-
-            if (i < count)
-            {
-                T key = Key<T, T>(ref entry, set: true);
-                int hash = Hash(key, comparer) & mask;
-                if (!LinkEntry<T, T>(set, ref BucketAt(ref firstBucket, hash, length, multiplier, in SetFields),
-                        ref entry, i, ref entry, i, key, hash, bias, true, comparer, checkCollisions: checkCollisions,
-                        failOnDuplicate: false))
-                    return i;
-            }
-
-            return count;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void PublishCount(object table, int count, in HashOffsets at)
+        internal static void PublishCount(object table, int count, in HashOffsets at)
         {
             ObjectFields.At<int>(table, at.Bound) = count;
             ObjectFields.At<int>(table, at.Count) = count;
-        }
-
-        /// <summary>
-        /// Links the entry at <paramref name="index"/> into its bucket, the step of every table filled here: stores its
-        /// hash code and link, walks the chain <paramref name="bucket"/> starts, then puts the entry first. Its key a
-        /// second time, or more than <see cref="NinoSettings.MaxHashCollisions"/> other keys, are invalid data; false,
-        /// with the bucket as it was, for a second key without <paramref name="failOnDuplicate"/>, and, with
-        /// <paramref name="retryOnFlood"/>, for as many others as make the runtime randomize its strings' hashing. An
-        /// empty bucket, the common case, skips the walk. The walk finds an entry from <paramref name="origin"/>, the
-        /// one at <paramref name="originIndex"/>: an address the caller's loop keeps anyway, or the first entry where a
-        /// register is free for it, a subtraction less per link.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool LinkEntry<TKey, TValue>(object table, ref int bucket, scoped ref byte entry, int index,
-            scoped ref byte origin, int originIndex, TKey key, int hash, int bias, bool set,
-            IEqualityComparer<TKey> comparer = null, Type owner = null, bool checkCollisions = true,
-            bool matchHash = true, bool failOnDuplicate = true, bool retryOnFlood = false, bool linkFirst = false)
-        {
-            int head = bucket - bias;
-            // Stored before the walk: after it, both would be kept on the stack across the comparer's calls.
-            HashCode<TKey, TValue>(ref entry, set, linkFirst) = hash;
-            Next<TKey, TValue>(ref entry, set, linkFirst) = head;
-            if (head >= 0)
-            {
-                int left = checkCollisions ? NinoLimits.MaxHashCollisions : 0;
-                // Add must be able to switch comparers even with a higher configured limit.
-                if (retryOnFlood)
-                    left = Math.Min(left, 100);
-                int stride = Stride<TKey, TValue>(set), other = head;
-                do
-                {
-                    if (checkCollisions && --left < 0)
-                    {
-                        if (retryOnFlood)
-                            return false;
-                        NinoThrow.HashFlood(owner ?? table.GetType());
-                    }
-                    ref byte linked = ref Unsafe.AddByteOffset(ref origin, (nint)(other - originIndex) * stride);
-                    if (!matchHash || HashCode<TKey, TValue>(ref linked, set, linkFirst) == hash)
-                    {
-                        TKey found = Key<TKey, TValue>(ref linked, set);
-                        bool equal = comparer == null
-                            ? EqualityComparer<TKey>.Default.Equals(found, key)
-                            : comparer.Equals(found, key);
-                        if (equal)
-                        {
-                            if (failOnDuplicate)
-                                NinoThrow.DuplicateKey(owner ?? table.GetType());
-                            return false;
-                        }
-                    }
-                    other = Next<TKey, TValue>(ref linked, set, linkFirst);
-                } while (other >= 0);
-            }
-
-            bucket = index + bias;
-            return true;
         }
 
         /// <summary>
@@ -659,40 +390,12 @@ namespace Nino.Core.Internal
         /// <summary>Walks the bucket of <paramref name="key"/>, which the dictionary added (<see cref="Plan{TKey,TValue}.Walks"/>).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Walk<TKey, TValue>(Dictionary<TKey, TValue> dictionary, TKey key) =>
-            Walk<TKey, TValue>(dictionary, MapFields, false, key, dictionary.Comparer, dictionary.Count, MapMask, MapBias,
-                Map);
+            HashLinks<TKey, TValue, MapShape>.Walk(dictionary, key, dictionary.Comparer, dictionary.Count, Map);
 
         /// <summary>Walks the bucket of <paramref name="value"/>, which the set added (<see cref="Plan{T}.Walks"/>).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Walk<T>(HashSet<T> set, T value) =>
-            Walk<T, T>(set, SetFields, true, value, set.Comparer, set.Count, SetMask, SetBias, Set);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Walk<TKey, TValue>(object table, in HashOffsets at, bool set, TKey key,
-            IEqualityComparer<TKey> comparer, int count, int mask, int bias, bool hashed)
-        {
-            ref byte first = ref First(ObjectFields.At<object>(table, at.Entries));
-            int stride = Stride<TKey, TValue>(set);
-            int bound = ObjectFields.At<int>(table, at.Bound);
-            int other, left = NinoLimits.MaxHashCollisions;
-            if (hashed)
-            {
-                // The whole chain, the key's own entry included.
-                var buckets = ObjectFields.At<int[]>(table, at.Buckets);
-                ulong multiplier = at.FastMod >= 0 ? ObjectFields.At<ulong>(table, at.FastMod) : 0;
-                int hash = (NinoUnsafe.IsNull(key) ? 0 : comparer.GetHashCode(key)) & mask;
-                other = buckets[(int)Bucket((uint)hash, (uint)buckets.Length, multiplier)] - bias;
-                left++;
-            }
-            else if (count == bound)
-                other = Next<TKey, TValue>(ref Unsafe.Add(ref first, (nint)(bound - 1) * stride), set);
-            else
-                return;
-
-            for (; other >= 0; other = Next<TKey, TValue>(ref Unsafe.Add(ref first, (nint)other * stride), set))
-                if (--left < 0)
-                    NinoThrow.HashFlood(table.GetType());
-        }
+            HashLinks<T, T, SetShape>.Walk(set, value, set.Comparer, set.Count, Set);
 
         /// <summary>
         /// The bucket of a hash code: .NET's fast modulo where the table keeps a multiplier (64-bit .NET 5+), or one
@@ -703,14 +406,6 @@ namespace Nino.Core.Internal
         internal static uint Bucket(uint hash, uint length, ulong multiplier) =>
             multiplier != 0 ? (uint)FastBucket(hash, length, multiplier) : hash % length;
 
-        // For a loop: a table with the field has its multiplier once it has buckets (WithMultiplier), and where the field
-        // lies is a JIT-time constant, while the multiplier itself was tested for every entry.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref int BucketAt(ref int first, int hash, nuint length, ulong multiplier, in HashOffsets at) =>
-            ref Unsafe.Add(ref first, at.FastMod >= 0
-                ? (nint)FastBucket((uint)hash, length, multiplier)
-                : (nint)((uint)hash % (uint)length));
-
         /// <summary>
         /// The remainder of the hash by two multiplications: the multiplier is 2^64 / length, rounded up, so the low
         /// half of its product with the hash is the remainder's share of length, and the high half of that times
@@ -719,7 +414,7 @@ namespace Nino.Core.Internal
         /// form as the others do: the upper 32 bits of the share, rounded up by the addition.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ulong FastBucket(uint hash, nuint length, ulong multiplier)
+        internal static ulong FastBucket(uint hash, nuint length, ulong multiplier)
         {
 #if NET8_0_OR_GREATER
             if (ArmBase.Arm64.IsSupported)

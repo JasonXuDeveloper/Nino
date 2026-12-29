@@ -100,27 +100,28 @@ namespace Nino.Core.Internal
             }
         }
 
-        // Construct the run only after the count test. Inlining this into WriteDenseRun
+        // Construct the run only after the count test. Inlining this into WriteRow
         // zeroed a stack slot even for short arrays (PolymorphicClassArray, x64 FullOpts).
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, int stride, ref Writer writer)
+        internal static bool TryWriteRow<T, TFormatter>(scoped ref byte first, int count, int stride, bool counted,
+            ref Writer writer)
             where TFormatter : struct, INinoFormatter<T> =>
             TryWrite<T, TFormatter>(NinoRun.Unscoped(new NinoRun(ref first, count, stride,
-                NinoRun.NoKey, NinoRun.AllInUse)), ref writer);
+                NinoRun.NoKey, NinoRun.AllInUse)), ref writer, counted);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool TryWrite<T, TFormatter>(scoped in NinoRun run, ref Writer writer, bool flat = false)
+        internal static bool TryWrite<T, TFormatter>(scoped in NinoRun run, ref Writer writer, bool counted = false)
             where TFormatter : struct, INinoFormatter<T>
         {
             if (typeof(T).IsValueType || !Start<TFormatter>(in run, read: false))
                 return false;
+            if (counted)
+                writer.WriteLength(run.Count);
 
             var chunks = new Chunks<TFormatter>(in run);
             while (chunks.Next(out var chunk))
             {
-                if (flat || (!NinoKind<TFormatter>.Runs && NinoKind<TFormatter>.Flat))
-                    default(TFormatter).WriteFlat(NinoRun.Unscoped(chunk), ref writer);
-                else if (NinoKind<TFormatter>.Runs)
+                if (NinoKind<TFormatter>.Runs)
                     default(TFormatter).WriteRun(NinoRun.Unscoped(chunk), ref writer);
                 else
                     NinoRuns.WriteLoop<T, TFormatter>(ref chunk.First, chunk.Count, chunk.Stride, chunk.Key, chunk.InUse,
