@@ -143,7 +143,11 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      samples each with perf and uploads its Tier1 listings: two jobs of 40 minutes. A line per step in dotnet-ab puts
      each on whatever CPU it draws, 27 jobs, and tells neither the method nor why. Evidence (#587): the probe showed the
      shared loop's call with a third of `LockstepFrames`' time, and that `Events` was fastest at the third of six steps,
-     which the comparison of the branch's two ends could not show. Read the listings on a Mac first (`optimize`, Reading
+     which the comparison of the branch's two ends could not show. Its samples come with the instructions they
+     fell on (`.github/probe_hot.py` there), and `CPUS` keeps it to the models that were slower. Turn shares into time
+     before comparing two sides (share times that side's ns per call): the shares of a slower write shift for every
+     method. That is how `TolerantClasses` (1.08 on EPYC 7763, level on others, nothing to see in the listing) turned out
+     to be 1 to 4 ns each in four layers of calls, not one place. Read the listings on a Mac first (`optimize`, Reading
      the listings).
    - **Compare a series of steps with the previous main, not only each step with its base.** Every #355 step was
      judged against the step before it, mostly on large collections, and each added a little fixed cost per collection;
