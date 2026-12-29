@@ -96,6 +96,17 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Write(ref byte key, ref byte value, ref byte destination)
         {
+            // Both loaded before either is stored: Arm64 then takes neighbors in one load and one store.
+            if (Unsafe.SizeOf<TKey>() <= sizeof(long) && NinoGather.InPlace<TKey, TKeyFormatter>() &&
+                Unsafe.SizeOf<TValue>() <= sizeof(long) && NinoGather.InPlace<TValue, TValueFormatter>())
+            {
+                var first = Unsafe.As<byte, TKey>(ref key);
+                var second = Unsafe.As<byte, TValue>(ref value);
+                NinoUnsafe.Write(ref destination, first);
+                NinoUnsafe.Write(ref destination, KeySize, second);
+                return;
+            }
+
             NinoGather.WriteFixedItem<TKey, TKeyFormatter>(in Unsafe.As<byte, TKey>(ref key), ref destination);
             NinoGather.WriteFixedItem<TValue, TValueFormatter>(in Unsafe.As<byte, TValue>(ref value), ref destination,
                 KeySize);
