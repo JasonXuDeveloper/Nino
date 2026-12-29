@@ -205,9 +205,10 @@ public class Vector512KernelTests
     {
         AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth256>, Lengths(64, 16, 32, 64));
         AssertNarrows(NinoSimd.NarrowGroups<NinoSimd.NarrowWidth128>, Lengths(64, 16, 32, 64));
-        AssertNarrows((ref ushort source, ref byte destination, nuint n, ushort wide) =>
-            NinoSimd.NarrowMedium(ref source, ref destination, n, wide) ? (int)n : 0,
-            Enumerable.Range(17, 47).ToArray(), storesFirst: true);
+        foreach (bool mayWiden in new[] { false, true })
+            AssertNarrows((ref ushort source, ref byte destination, nuint n, ushort wide) =>
+                NinoSimd.NarrowMedium(ref source, ref destination, n, wide, mayWiden) ? (int)n : 0,
+                Enumerable.Range(17, 47).ToArray(), storesFirst: true);
     }
 
     private delegate int Narrowing(ref ushort source, ref byte destination, nuint n, ushort wide);

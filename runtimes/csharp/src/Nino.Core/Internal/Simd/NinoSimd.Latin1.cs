@@ -195,18 +195,24 @@ namespace Nino.Core.Internal
                 : NarrowGroups<NarrowWidth128>(ref source, ref destination, n, wide);
         }
 
-        /// <summary>As <see cref="NarrowLong"/>, for 17 to 63 chars, all written: false when one has a bit of
+        /// <summary>As <see cref="NarrowLong"/>, for 17 to 63 chars, which it may write all: false when one has a bit of
         /// <paramref name="wide"/>.</summary>
-        // Two halves that overlap, one test of both: the length decides one branch, not how often a loop turns. No
-        // wider vectors: two loads fewer above 32 chars, but on x64 every return of the caller then clears their upper
-        // halves (timed at 0.97 to 1.02 of this, #587).
+        // Two halves that overlap, one test of both: the length decides one branch, not how often a loop turns. Above 32
+        // chars by 32-byte vectors for a caller that writes nothing shorter (mayWiden, a constant): half the loads and
+        // stores (a Uri 4.5 ns on an EPYC 9V74, 5.4 by 16-byte ones), but every return of the method then clears their
+        // upper halves, which a write of a few chars pays for too.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool NarrowMedium(ref ushort source, ref byte destination, nuint n, ushort wide)
+        internal static bool NarrowMedium(ref ushort source, ref byte destination, nuint n, ushort wide, bool mayWiden)
         {
             if (n > 32)
             {
                 // Not returned as it is: the JIT turns only a constant into the caller's branch.
-                if (!NarrowWidth128.TryStore(ref source, ref destination, 0, n - 32, wide, storesFirst: true))
+                if (mayWiden && Vector256.IsHardwareAccelerated)
+                {
+                    if (!NarrowWidth256.TryStore(ref source, ref destination, 0, n - 32, wide))
+                        return false;
+                }
+                else if (!NarrowWidth128.TryStore(ref source, ref destination, 0, n - 32, wide, storesFirst: true))
                     return false;
                 return true;
             }

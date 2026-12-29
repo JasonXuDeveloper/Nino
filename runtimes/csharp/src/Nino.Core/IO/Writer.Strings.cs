@@ -53,7 +53,7 @@ namespace Nino.Core
                 available - space < NinoStrings.MaxSize(NinoStrings.MediumLength))
                 return WriteLongText(ref destination, available, ref chars, (int)length, space, owner);
             if (!NinoStrings.NarrowMedium(ref chars, ref Unsafe.Add(ref destination, 1), length,
-                    NinoStrings.NotLatin1))
+                    NinoStrings.NotLatin1, mayWiden: true))
                 return NinoStrings.WriteUtf16(ref destination, available, ref chars, (int)length);
             destination = (byte)(length * 2 + 1);
             return NinoStrings.Rest(ref destination, available, length + 1);
@@ -111,7 +111,8 @@ namespace Nino.Core
                 ref byte bytes = ref Unsafe.Add(ref destination, counts);
                 if (n <= (uint)NinoStrings.ShortLength
                         ? NinoStrings.NarrowShort(ref NinoStrings.Chars(value), ref bytes, n, NinoStrings.NotAscii)
-                        : NinoStrings.NarrowMedium(ref NinoStrings.Chars(value), ref bytes, n, NinoStrings.NotAscii))
+                        : NinoStrings.NarrowMedium(ref NinoStrings.Chars(value), ref bytes, n, NinoStrings.NotAscii,
+                            mayWiden: false))
                 {
                     destination = (byte)(n + 1);
                     Unsafe.Add(ref destination, 1) = (byte)n;
