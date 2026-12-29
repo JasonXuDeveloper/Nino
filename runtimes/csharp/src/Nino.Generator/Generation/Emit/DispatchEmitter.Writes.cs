@@ -384,7 +384,7 @@ internal static partial class DispatchEmitter
             return;
         }
 
-        w.Line("#if NET8_0_OR_GREATER && !ENABLE_IL2CPP");
+        w.Line("#if !ENABLE_IL2CPP");
         w.Line(GeneratedCode.Inline);
         w.Open(WriteRow);
         EmitDeepRun(w, $"{run}.WriteDeepRow{types}(ref first, count, counted, ref writer);", "writer", depth, services);

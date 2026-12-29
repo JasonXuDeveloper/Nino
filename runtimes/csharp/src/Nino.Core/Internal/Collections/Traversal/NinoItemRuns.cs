@@ -105,34 +105,25 @@ namespace Nino.Core.Internal
             return MemoryMarshal.CreateSpan(ref cursor.Cur, cursor.Avail);
         }
 
-#if NET8_0_OR_GREATER
         // The loop as a method of its own: through its address, the one call the JIT does not inline it at. A method
         // marked NoInlining that forwards to it is what the JIT then compiles, and it gives a method inlining in
-        // proportion to its own IL: the cases of 16 and 32 types stayed calls (1.4 times as long on .NET 8).
+        // proportion to its own IL: the cases of 16 and 32 types stayed calls (1.4 times as long on .NET 8). Called where
+        // the loop is needed, not through a helper: code that is not optimized has a frame for each, and a tree of lists
+        // ran out of a 512 KB stack before the depth at which its bodies are deferred.
         private static unsafe class Outlined<TShape, TItem>
             where TShape : struct, INinoRunShape
             where TItem : struct, INinoWriteItem
         {
+#if NET8_0_OR_GREATER
             public static readonly delegate*<ref byte, int, Span<byte>, NinoArrayBufferWriter, ref Writer, TItem, TShape,
                 Span<byte>> Loop = &WriteItemsInline<TShape, TItem>;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe Span<byte> WriteItems<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
-            NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape)
-            where TShape : struct, INinoRunShape
-            where TItem : struct, INinoWriteItem =>
-#pragma warning disable CS9088 // what it returns is in the buffer: the loop itself declares both scoped
-            Outlined<TShape, TItem>.Loop(ref element, count, free, owner, ref writer, item, shape);
-#pragma warning restore CS9088
 #else
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Span<byte> WriteItems<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
-            NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape)
-            where TShape : struct, INinoRunShape
-            where TItem : struct, INinoWriteItem =>
-            WriteItemsInline(ref element, count, free, owner, ref writer, item, shape);
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public static Span<byte> Loop(scoped ref byte element, int count, Span<byte> free,
+                NinoArrayBufferWriter owner, scoped ref Writer writer, TItem item, TShape shape) =>
+                WriteItemsInline(ref element, count, free, owner, ref writer, item, shape);
 #endif
+        }
 
         /// <summary>
         /// Writes <paramref name="count"/> elements (at least one) from <paramref name="first"/> on, after that count
@@ -140,25 +131,37 @@ namespace Nino.Core.Internal
         /// writer, the loop's first load waited for the store of the position after it.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Write<TShape, TItem>(TShape shape, TItem item, scoped ref byte first, int count,
-            bool counted, ref Writer writer, bool inline = false)
+        public static unsafe void Write<TShape, TItem>(TShape shape, TItem item, scoped ref byte first, int count,
+            bool counted, ref Writer writer)
+            where TShape : struct, INinoRunShape
+            where TItem : struct, INinoWriteItem
+        {
+            var owner = writer.UnsafeBuffer;
+            var free = writer.UnsafeFree;
+            if (counted)
+                free = WriteLength(count, free, owner);
+            // The writer itself only for an item that hands it to a formatter: its address in a call keeps a top-level
+            // write's in memory. Locals and one call: code that is not optimized keeps a copy of every argument that
+            // waits for a call among the others, for each level of a tree.
+            ref Writer target = ref Calls<TItem>.Formatters ? ref writer : ref Writer.None;
+#pragma warning disable CS9082, CS9088, CS9094 // what the loop returns is in the buffer: it declares its references scoped
+            free = Outlined<TShape, TItem>.Loop(ref first, count, free, owner, ref target, item, shape);
+            writer.UnsafeSetFree(free);
+#pragma warning restore CS9082, CS9088, CS9094
+        }
+
+        /// <summary>As <see cref="Write{TShape,TItem}(TShape, TItem, ref byte, int, bool, ref Writer)"/>, the loop part of
+        /// the caller: for a small base's row (<see cref="INinoWriteCases.IsSmall"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteInline<TShape, TItem>(TShape shape, TItem item, scoped ref byte first, int count,
+            bool counted, ref Writer writer)
             where TShape : struct, INinoRunShape
             where TItem : struct, INinoWriteItem
         {
             var free = writer.UnsafeFree;
             if (counted)
                 free = WriteLength(count, free, writer.UnsafeBuffer);
-            // The writer itself only for an item that hands it to a formatter: its address in a call keeps a top-level
-            // write's in memory.
-            if (inline)
-            {
-                writer.UnsafeSetFree(WriteItemsInline(ref first, count, free, writer.UnsafeBuffer, ref writer, item, shape));
-                return;
-            }
-
-            writer.UnsafeSetFree(Calls<TItem>.Formatters
-                ? WriteItems(ref first, count, free, writer.UnsafeBuffer, ref writer, item, shape)
-                : WriteItems(ref first, count, free, writer.UnsafeBuffer, ref Writer.None, item, shape));
+            writer.UnsafeSetFree(WriteItemsInline(ref first, count, free, writer.UnsafeBuffer, ref writer, item, shape));
         }
 
         /// <summary>
@@ -167,11 +170,13 @@ namespace Nino.Core.Internal
         /// it, or of the buffer that took its place.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static Span<byte> Write<TShape, TItem>(TShape shape, TItem item, scoped ref byte first, int count,
+        public static unsafe Span<byte> Write<TShape, TItem>(TShape shape, TItem item, scoped ref byte first, int count,
             Span<byte> free, NinoArrayBufferWriter owner)
             where TShape : struct, INinoRunShape
             where TItem : struct, INinoWriteItem =>
-            WriteItems(ref first, count, free, owner, ref Writer.None, item, shape);
+#pragma warning disable CS9088 // as above
+            Outlined<TShape, TItem>.Loop(ref first, count, free, owner, ref Writer.None, item, shape);
+#pragma warning restore CS9088
 
         /// <summary>Writes the count of a run in front of it, into <paramref name="free"/> as
         /// <see cref="Write{TShape,TItem}(TShape, TItem, ref byte, int, Span{byte}, NinoArrayBufferWriter)"/> takes
@@ -211,7 +216,7 @@ namespace Nino.Core.Internal
         /// <summary>Writes the elements of <paramref name="run"/> (not empty) as <see cref="Write{TShape,TItem}(TShape,
         /// TItem, ref byte, int, Span{byte}, NinoArrayBufferWriter)"/> does. With <paramref name="inline"/> (a constant) the loop without free entries is
         /// part of the caller: a method called once per collection, and items that take little of what the JIT inlines
-        /// into it (<see cref="WriteItems{TShape,TItem}"/>).</summary>
+        /// into it (<see cref="Outlined{TShape,TItem}"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Span<byte> Write<TItem>(scoped in NinoRun run, TItem item, Span<byte> free,
             NinoArrayBufferWriter owner, bool inline) where TItem : struct, INinoWriteItem

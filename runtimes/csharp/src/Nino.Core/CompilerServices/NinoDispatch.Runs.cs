@@ -34,9 +34,10 @@ namespace Nino.Core.CompilerServices
             ref Writer writer) where TCases : struct, INinoWriteCases
         {
             var item = new Values<TCases>(cases);
-            if (stride == IntPtr.Size)
-                NinoItemRuns.Write(default(NinoItemRuns.Packed<nint>), item, ref first, count, counted, ref writer,
-                    cases.IsSmall);
+            if (stride == IntPtr.Size && cases.IsSmall)
+                NinoItemRuns.WriteInline(default(NinoItemRuns.Packed<nint>), item, ref first, count, counted, ref writer);
+            else if (stride == IntPtr.Size)
+                NinoItemRuns.Write(default(NinoItemRuns.Packed<nint>), item, ref first, count, counted, ref writer);
             else
                 NinoItemRuns.Write(new NinoItemRuns.Spaced(stride), item, ref first, count, counted, ref writer);
         }
@@ -85,23 +86,14 @@ namespace Nino.Core.CompilerServices
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int WriteValue<TCases>(TCases cases, ref byte item, ref NinoWriteCursor cursor, int at,
-            ref Writer writer) where TCases : struct, INinoWriteCases
-        {
-            object value = NinoRun.Value<object>(ref item);
-            return value == null
-                ? WriteNull(ref cursor, at)
-                : cases.Write(value, ref cursor, at, ref writer);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int WriteNull(ref NinoWriteCursor cursor, int at)
         {
             NinoUnsafe.Write(ref cursor.At(at), NinoWire.NullTypeId);
             return at + sizeof(int);
         }
 
-        // A base's value.
+        // A base's value: alone, or behind its key in the entries below. No method between its loop and the cases: where
+        // nothing is optimized, each is a frame for every level of a tree.
         private readonly struct Values<TCases> : INinoWriteItem where TCases : struct, INinoWriteCases
         {
             private readonly TCases _cases;
@@ -119,8 +111,13 @@ namespace Nino.Core.CompilerServices
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
-                ref Writer writer) =>
-                WriteValue(_cases, ref item, ref cursor, at, ref writer);
+                ref Writer writer)
+            {
+                object value = NinoRun.Value<object>(ref item);
+                return value == null
+                    ? WriteNull(ref cursor, at)
+                    : _cases.Write(value, ref cursor, at, ref writer);
+            }
         }
 
         // A dictionary's entry with a key of four or eight raw bytes, in one room with its value's case.
@@ -151,7 +148,7 @@ namespace Nino.Core.CompilerServices
                 ref Writer writer)
             {
                 Unsafe.WriteUnaligned(ref cursor.At(at), Unsafe.ReadUnaligned<TKey>(ref Unsafe.Add(ref item, _offset)));
-                return WriteValue(_cases, ref item, ref cursor, at + Unsafe.SizeOf<TKey>(), ref writer);
+                return new Values<TCases>(_cases).UnsafeWrite(ref item, ref cursor, at + Unsafe.SizeOf<TKey>(), 0, 0, ref writer);
             }
         }
 
@@ -182,7 +179,7 @@ namespace Nino.Core.CompilerServices
             {
                 WriteKey(ref item, _key, ref cursor.At(at), cursor.Available - at, space, ref writer);
                 cursor.Take(ref writer);
-                return WriteValue(_cases, ref item, ref cursor, 0, ref writer);
+                return new Values<TCases>(_cases).UnsafeWrite(ref item, ref cursor, 0, 0, 0, ref writer);
             }
         }
 
@@ -344,7 +341,7 @@ namespace Nino.Core.CompilerServices
                     at = Unsafe.SizeOf<TKey>();
                 }
 
-                cursor.Advance(WriteValue(cases, ref slot, ref cursor, at, ref writer));
+                cursor.Advance(new Values<TCases>(cases).UnsafeWrite(ref slot, ref cursor, at, 0, 0, ref writer));
             }
 
             cursor.Back(ref writer);
