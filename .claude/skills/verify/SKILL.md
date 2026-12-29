@@ -39,6 +39,8 @@ for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests
   where every inlined helper is a frame for each level of a tree; the Release suites passed on this Mac while six CI jobs
   failed with "nested more than 512 objects deep, or deeper than the stack has room for" (#631). x64 on an Apple Mac, whose
   frames differ: `DOTNET_ROOT_X64=<x64 runtime> dotnet vstest <net11.0 test dll> /Platform:x64 /TestCaseFilter:...`.
+- A change to a read or write path Unity runs (nearly all: it loads the netstandard2.1 build): `Nino.RuntimeTests` on Mono,
+  in Docker on a Mac (`platforms`, the table). The netstandard2.1 suite on .NET passed where Mono crashed (#631).
 - Check every requested class in a filtered gate, using `--list-tests --filter` when choosing the names. A combined
   OR filter can pass while one branch matches nothing: `RefTrack` does not match `ReferenceTrackingTests`.
   Use the exact `ReferenceTrackingTests` and `DeepNestingTests` names for reference and deferred-body coverage.
