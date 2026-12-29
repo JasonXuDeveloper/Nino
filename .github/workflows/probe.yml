@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 env:
-  SIDES: base=7a17d68fcef4ebbce5ea075b75e0fe6b3e8083bd head=ecede48bd
-  CASES: VersionTolerantTest.NinoSerializeTolerantClasses SimpleTest.NinoSerializeSimpleClass WorkloadTest.NinoSerializeStateSnapshot
+  SIDES: base=7a17d68fcef4ebbce5ea075b75e0fe6b3e8083bd head=ecede48bd utf8=fd343828d1ec221527d7b61705c199998f9a01db
+  CASES: VersionTolerantTest.NinoSerializeTolerantClasses SimpleTest.NinoSerializeSimpleClass AppDataTest.NinoSerializeEvents
   # Other CPUs leave after the first step.
   CPUS: 7763|8573C
 
