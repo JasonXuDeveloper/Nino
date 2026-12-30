@@ -36,8 +36,15 @@ Contents: [Rules](#rules), [One codec, a shell a rank](#one-codec-a-shell-a-rank
   formatter of `TArray` is shared code too: each call on it looked its type up, and `int[2,2,2,2,2]` took 23 ns to
   write against 11, 41 to read in place against 20.
 - Write, read and compare the first four lengths one by one, the rest in a loop: the JIT does not unroll a loop over a
-  constant rank (`int[2,2,2,2]` in place 10.6 ns against 7.0). Compare them on the array as its own type
-  (`Unsafe.As<T[,]>`): through `Array` each `GetLength` is a call (7.2 ns against 5.3 for `int[2,2]`).
+  constant rank (`int[2,2,2,2]` in place 10.6 ns against 7.0). Compare them on an array type of that rank: through
+  `Array` each `GetLength` is a call (7.2 ns against 5.3 for `int[2,2]`). Name it `byte[,]` whatever it holds: with
+  `T[,]` the comparison is generic, and for reference elements (shared code) an indirect call through a lookup.
+- Compare a type in shared code on an `object` (`Unsafe.As<TArray, object>(ref value).GetType() == typeof(TArray)`):
+  on a value of the type parameter the JIT built the `Type` objects through a helper instead of comparing two pointers.
+- Pass a small shape struct by value, not by `in`: a reference to it keeps it in memory for the whole method. With
+  these two and the bullet above, `string[2,2]` in place went from 3 ns behind the old code to 1 (M4, ten runs in
+  random order beside a copy of the old build, which stayed within 2 %).
+- Find the first element before writing the lengths: 1.7 ns of an `int[2,2]` write became 0.6 (M4).
 
 ## Heavy reads
 

@@ -48,14 +48,14 @@ namespace Nino.Core
 
         public int Rank { get; }
 
-        public bool HasLengths<T>(object array, in ArrayShape shape, ref byte lengths) =>
-            MultiDim.HasLengths(Rank, Unsafe.As<Array>(array), in shape, ref lengths);
+        public bool HasLengths(object array, ArrayShape shape, ref byte lengths) =>
+            MultiDim.HasLengths(Rank, Unsafe.As<Array>(array), shape, ref lengths);
 
 #if NET8_0_OR_GREATER && !NET10_0_OR_GREATER
         [UnconditionalSuppressMessage("AOT", "IL3050",
             Justification = "Generated callers name TArray explicitly, so the array type already exists.")]
 #endif
-        public Array New<TArray, T>(in ArrayShape shape, ref byte lengths)
+        public Array New<TArray, T>(ArrayShape shape, ref byte lengths)
         {
             var copy = new int[Rank];
             for (int i = 0; i < copy.Length; i++)
