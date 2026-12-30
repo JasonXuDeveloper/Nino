@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Codegen.Layouts;
 using Nino.Codegen.Model;
@@ -705,6 +706,96 @@ namespace Nino.Codegen.Tests
             Assert.IsFalse(Type(model, "Conformance.RecordChain").Deferrable);
             Assert.IsTrue(Type(model, "Conformance.Chain").Deferrable);
         }
+
+        /// <summary>
+        /// Which structs and unions count toward the depth limit: those that can hold themselves by any route, or have a
+        /// slot that code of another assembly can fill with them.
+        /// </summary>
+        [TestMethod]
+        [DataRow("Shapes.Recursive", true)] // through a collection
+        [DataRow("Shapes.Ring", true)] // through a class
+        [DataRow("Shapes.RingLink", false)] // that class: the runtime counts its bodies itself
+        [DataRow("Shapes.RingBox", false)] // holds a struct that nests, never itself
+        [DataRow("Shapes.ThingStruct", false)] // behind an interface it does not hold
+        [DataRow("Shapes.Generic.Pair`2", true)] // a type argument may hold it again
+        [DataRow("Shapes.Labelled`1", false)] // it writes no value of its type parameter
+        [DataRow("Shapes.UnsealedSlot", true)] // a class that is not sealed, whatever derives from it here
+        [DataRow("Shapes.RingUnion", true)] // a union, through a class
+        [DataRow("Shapes.RingCase", false)] // a union that holds what nests, never itself
+        [DataRow("Shapes.Pick", false)] // sealed cases
+        public void WhatCanHoldItselfIsCounted(string type, bool counted)
+        {
+            using var model = Load(GeneratedFilesTests.Shapes);
+            Assert.AreEqual(counted, model.Counted(Type(model, type)));
+        }
+
+        /// <summary>
+        /// .NET's generator and nino-gen decide it apart (<c>TypeFacts.HoldsItself</c> from symbols,
+        /// <see cref="CodegenModel.Counted"/> from metadata) and must answer alike for every struct and union, or one
+        /// language reads data another refuses. .NET's answer is read from the formatters it generated.
+        /// What is not counted needs no count (spec 9.9): values nest without end only around a cycle of types. A class
+        /// on it counts its own bodies, a collection of itself its own levels, and a struct or union on it reaches
+        /// itself, so it is counted, or the cycle passes an open slot, whose holder is. Between two levels that count,
+        /// each other type is thus entered once at most, and there are as many as the program declares.
+        /// </summary>
+        [TestMethod]
+        public void DotNetCountsTheSameTypes()
+        {
+            int counted = 0, uncounted = 0;
+            foreach (var assembly in new[] { typeof(Shapes.Ring).Assembly, Assembly.LoadFrom(GeneratedFilesTests.Conformance) })
+            {
+                using var model = Load(assembly.Location);
+                var reads = TypesCountedBy(assembly, typeof(Reader));
+                var writes = TypesCountedBy(assembly, typeof(Writer));
+                foreach (var type in model.Types.Where(t => t.IsValueType && !t.Raw))
+                {
+                    // A union no language can write (a generic one) has no cases here; .NET counts its open one.
+                    bool expected = type.UnionProblem != null || model.Counted(type);
+                    Assert.AreEqual(expected, reads.Contains(type.FullName), $"{type.FullName}: reads");
+                    Assert.AreEqual(expected, writes.Contains(type.FullName), $"{type.FullName}: writes");
+                    if (expected)
+                        counted++;
+                    else
+                        uncounted++;
+                }
+            }
+
+            Assert.IsGreaterThan(5, counted);
+            Assert.IsGreaterThan(5, uncounted);
+        }
+
+        /// <summary>
+        /// The types whose nesting the code of <paramref name="assembly"/> counts: the <c>typeof(X)</c> of each
+        /// <c>EnterStruct(typeof(X))</c> of <paramref name="counter"/>, from the IL (ldtoken, GetTypeFromHandle, call).
+        /// </summary>
+        private static HashSet<string> TypesCountedBy(Assembly assembly, Type counter)
+        {
+            const BindingFlags Declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static |
+                                          BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            const byte Call = 0x28, LoadToken = 0xD0;
+            var enter = counter.GetMethod("EnterStruct", new[] { typeof(Type) });
+            Assert.IsNotNull(enter);
+            var types = new HashSet<string>();
+            foreach (var method in assembly.GetTypes().SelectMany(t => t.GetMethods(Declared)))
+            {
+                byte[] il = method.GetMethodBody()?.GetILAsByteArray() ?? Array.Empty<byte>();
+                for (int i = 10; i + 5 <= il.Length; i++)
+                {
+                    if (il[i] != Call || il[i - 5] != Call || il[i - 10] != LoadToken ||
+                        method.Module.ResolveMethod(Token(i), method.DeclaringType!.GetGenericArguments(),
+                            method.GetGenericArguments()) != enter)
+                        continue;
+                    var type = method.Module.ResolveType(Token(i - 10), method.DeclaringType.GetGenericArguments(),
+                        method.GetGenericArguments());
+                    types.Add((type.IsGenericType ? type.GetGenericTypeDefinition() : type).FullName);
+                }
+
+                int Token(int at) => BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(at + 1));
+            }
+
+            return types;
+        }
+
         /// <summary>
         /// A C# union (spec 7.12): a struct whose body is the type id of its case, then the case's value, as the
         /// formatter .NET finds for the case's type writes it. Its cases come from its constructors, in declaration
@@ -734,10 +825,7 @@ namespace Nino.Codegen.Tests
                 choice.Cases.Select(c => c.Value.Kind).ToList());
             // A case read as null is invalid: .NET writes the empty union for a case given null.
             Assert.AreSequenceEqual(new[] { false, true, true, true, true, true }, choice.Cases.Select(c => c.Nullable).ToList());
-            // Only strings and raw values (a nullable one too) cannot hold the union again: .NET counts its depth.
-            Assert.AreSequenceEqual(new[] { true, true, false, false, false, true }, choice.Cases.Select(c => c.Leaf).ToList());
-            Assert.IsTrue(choice.UnionNests);
-            Assert.IsTrue(Type(model, "Conformance.UnionTree").UnionNests);
+            Assert.IsTrue(model.Counted(choice), "an Animal of another assembly can hold it");
             Assert.IsTrue(model.Counted(Type(model, "Conformance.UnionTree")));
             Assert.IsNull(choice.UnionProblem);
         }
@@ -758,12 +846,7 @@ namespace Nino.Codegen.Tests
             Assert.AreEqual(9, assorted.Cases[0].Value.Size);
             Assert.AreEqual(AssortedHex, Convert.ToHexString(NinoSerializer.Serialize(AssortedValue())).ToLowerInvariant());
             var pick = Type(model, "Shapes.Pick");
-            // .NET counts the depth of any union with a case other than a string or a raw value, a class without
-            // members included.
-            Assert.IsTrue(pick.UnionNests);
-            Assert.IsFalse(pick.Cases[0].Leaf);
             Assert.AreEqual(ValueKind.Type, pick.Cases[1].Value.Kind);
-            Assert.IsTrue(pick.Cases[1].Leaf);
         }
 
         /// <summary>One value of each case of Shapes.Assorted, and a union of none.</summary>

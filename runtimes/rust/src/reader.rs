@@ -590,6 +590,32 @@ impl<'d> Reader<'d> {
         Ok(value)
     }
 
+    /// [`Reader::read`] into a `Box`, in a frame of its own (generated code of a slot that a struct counting its
+    /// nesting can fill). Inlined, a slot's `match` keeps every type it allows on the stack at once; a class is
+    /// deferred `128` bodies deep, but such a struct is read `512` deep, and overflowed a thread's 2 MB there.
+    #[inline(never)]
+    pub fn read_boxed_apart<T: NinoRead>(&mut self) -> Result<Box<T>> {
+        T::read_boxed(self)
+    }
+
+    /// [`Reader::read_class`] into a `Box`, in a frame of its own ([`Reader::read_boxed_apart`]).
+    #[inline(never)]
+    pub fn read_class_boxed_apart<T: NinoReadBody>(&mut self) -> Result<Box<T>> {
+        self.read_class_boxed()
+    }
+
+    /// [`Reader::read_into`] in a frame of its own ([`Reader::read_boxed_apart`]).
+    #[inline(never)]
+    pub fn read_into_apart<T: NinoRead>(&mut self, value: &mut T) -> Result<()> {
+        value.read_into(self)
+    }
+
+    /// [`Reader::read_class_into`] in a frame of its own ([`Reader::read_boxed_apart`]).
+    #[inline(never)]
+    pub fn read_class_into_apart<T: NinoReadBody>(&mut self, value: &mut T) -> Result<()> {
+        self.read_class_into(value)
+    }
+
     /// [`Reader::read_sealed`] into a `Box` (generated code's [`NinoRead::read_boxed_option`]).
     #[inline]
     pub fn read_sealed_boxed<T: NinoReadBody>(&mut self) -> Result<Option<Box<T>>> {
@@ -630,9 +656,9 @@ impl<'d> Reader<'d> {
         }
     }
 
-    /// Generated code: opens the body of a struct that can hold itself (through a collection, an option or a
-    /// polymorphic slot). Such nesting is counted with the class bodies, up to 512. Call [`Reader::exit_struct`]
-    /// after the body.
+    /// Generated code: opens the body of a struct that can hold itself (through a collection, an option, a
+    /// polymorphic slot or a class). Such nesting is counted with the class bodies, up to 512. Call
+    /// [`Reader::exit_struct`] after the body.
     #[inline]
     pub fn enter_struct(&mut self) -> Result<()> {
         self.structs = self.structs.saturating_add(1);

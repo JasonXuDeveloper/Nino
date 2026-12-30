@@ -98,7 +98,8 @@ internal static partial class ModelBuilder
                             !ComparesByValue(type),
                 Nests: shape.Nests,
                 Bound: bound,
-                Shallow: shallow),
+                Shallow: shallow,
+                Counted: facts.HoldsItself(type)),
             Pooled: pooled,
             Partial: partial,
             // The analyzer needs none of the types the registry names.
@@ -148,11 +149,10 @@ internal static partial class ModelBuilder
                     caseType.ToDisplayString(), type.ToDisplayString());
             int? id = ContainsTypeParameter(caseType) ? null :
                 caseType is INamedTypeSymbol named ? facts.Ids(named).Id : facts.TypeId(caseType);
-            bool leaf = matchType.SpecialType == SpecialType.System_String || facts.Raw.IsRawUnmanaged(matchType);
             cases.Add(new UnionCase(Global(caseType), Global(matchType),
                 resolved?.Code ?? FormatterResolver.Cached(caseType),
                 !matchType.IsValueType && matchType is not INamedTypeSymbol { IsSealed: true },
-                matchType.IsValueType, id, leaf));
+                matchType.IsValueType, id));
         }
         return new EquatableArray<UnionCase>(cases);
     }

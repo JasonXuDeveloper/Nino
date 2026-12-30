@@ -297,8 +297,8 @@ func union_rs(t)
   $o = $o + "    const MIN_SIZE: usize = 4;\n"
   $o = $o + "    #[inline]\n    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {\n        let id = r.i32()?;\n"
   $o = $o + "        if id == 0 {\n            return Ok(Self::Empty);\n        }\n"
-  if t.model.union_nests
-    $o = $o + "        // A case can hold the union again: each level counts toward the depth limit.\n        r.enter_struct()?;\n"
+  if t.counted
+    $o = $o + "        // The union can hold itself: each level counts toward the depth limit.\n        r.enter_struct()?;\n"
     $o = $o + "        let value = Self::read_case(r, id);\n        r.exit_struct();\n        value\n"
   else
     $o = $o + "        Self::read_case(r, id)\n"
@@ -307,7 +307,12 @@ func union_rs(t)
   $o = $o + "impl NinoWrite for " + $n + " {\n    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {\n        match self {\n"
   for $k in t.cases
     $o = $o + "            Self::" + $k.name + "(v)" + ($k.model.nullable ? " if v.is_some()" : "") + " => {\n"
-    $o = $o + "                w.i32(" + $k.model.type_id + ");\n                w.write(v)\n            }\n"
+    $o = $o + "                w.i32(" + $k.model.type_id + ");\n"
+    if t.counted
+      $o = $o + "                let outer = w.enter_struct()?;\n                let case = w.write(v);\n                w.exit_struct(outer);\n                case\n            }\n"
+    else
+      $o = $o + "                w.write(v)\n            }\n"
+    end
   end
   $o = $o + "            _ => {\n                w.i32(0);\n                Ok(())\n            }\n        }\n    }\n}\n"
   ret $o + ids(t)
@@ -532,7 +537,7 @@ impl{{ t.impl_generics }} NinoRead for {{ t.name }}{{ t.generics }} {
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
 {{~ if t.counted ~}}
-        // It can hold itself through no class body: each level counts toward the depth limit.
+        // It can hold itself: each level counts toward the depth limit.
         r.enter_struct()?;
         let body = self.read_body(r);
         r.exit_struct();
@@ -555,7 +560,14 @@ impl{{ t.impl_generics }} NinoWrite for {{ t.name }}{{ t.generics }} {
 
 {{~ end ~}}
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+{{~ if t.counted ~}}
+        let outer = w.enter_struct()?;
+        let body = self.write_body(w);
+        w.exit_struct(outer);
+        body
+{{~ else ~}}
         self.write_body(w)
+{{~ end ~}}
     }
 }
 {{~ else if t.kind == "class" && !t.tracked ~}}
@@ -657,12 +669,12 @@ impl NinoRead for {{ x.name }} {
 {{~ for a in x.allowed ~}}
 {{~ if a.is_value_type ~}}
             Some(Self::{{ a.name }}(v)) if id == {{ a.id }} => {
-                r.read_into(&mut **v)?;
+                r.read_into{{ if x.apart }}_apart{{ end }}(&mut **v)?;
                 true
             }
 {{~ else if !a.shared ~}}
             Some(Self::{{ a.name }}(v)) if id == {{ a.id }} => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into{{ if x.apart }}_apart{{ end }}(&mut **v)?;
                 true
             }
 {{~ end ~}}
@@ -677,13 +689,13 @@ impl NinoRead for {{ x.name }} {
             *slot = Some(match id {
 {{~ for a in x.allowed ~}}
 {{~ if a.is_value_type ~}}
-                {{ a.id }} => Self::{{ a.name }}(Box::new(r.read()?)),
+                {{ a.id }} => Self::{{ a.name }}({{ if x.apart }}r.read_boxed_apart()?{{ else }}Box::new(r.read()?){{ end }}),
 {{~ else if a.shared && x.tracked ~}}
                 {{ a.id }} => Self::{{ a.name }}(r.read_shared_new()?),
 {{~ else if a.shared ~}}
                 {{ a.id }} => Self::{{ a.name }}(r.read_shared_after_id()?),
 {{~ else ~}}
-                {{ a.id }} => Self::{{ a.name }}(Box::new(r.read_class()?)),
+                {{ a.id }} => Self::{{ a.name }}({{ if x.apart }}r.read_class_boxed_apart()?{{ else }}Box::new(r.read_class()?){{ end }}),
 {{~ end ~}}
 {{~ end ~}}
                 _ => return Err(nino::Error::new(nino::ErrorKind::UnknownTypeId, id)),
@@ -771,11 +783,11 @@ impl NinoRead for {{ n.name }} {
 
 impl NinoWrite for {{ n.name }} {
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        self.0.write(w)
+        Self::write_option(Some(self), w)
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        <{{ bare(n.value) }} as NinoWrite>::write_option(value.map(|v| &v.0), w)
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 {{~ end ~}}

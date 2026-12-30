@@ -563,6 +563,53 @@ namespace XApp { [Nino.Core.NinoType] public sealed class XHolder { public XShel
             Assert.IsNotNull(found);
             Assert.AreEqual(subtype, found.GetType().GetProperty("Type")!.GetValue(found));
         }
+
+        [TestMethod]
+        public void StructsOfTwoAssembliesThatHoldEachOtherCountTheirNesting()
+        {
+            // No class is on the way, and neither assembly sees the cycle: each counts its struct for the slot it holds
+            // (TypeFacts.HoldsItself). Uncounted, this ends the process.
+            var library = CornerCompiler.Compile(@"
+namespace XRing
+{
+    [Nino.Core.NinoType] public interface ILeft { }
+    [Nino.Core.NinoType] public interface IRight { }
+    [Nino.Core.NinoType] public struct Left : ILeft { public string Name; public IRight Next; }
+}", load: false);
+            Assert.AreEqual(0, library.Errors.Length, library.ErrorText);
+            var app = CornerCompiler.CompileAgainst(@"
+namespace XRingApp
+{
+    [Nino.Core.NinoType] public struct Right : XRing.IRight { public string Name; public XRing.ILeft Next; }
+    public static class Api
+    {
+        public static byte[] Write(int levels)
+        {
+            XRing.ILeft left = new XRing.Left();
+            for (int i = 0; i < levels; i++)
+                left = new XRing.Left { Next = new Right { Next = left } };
+            return Nino.Core.NinoSerializer.Serialize(left);
+        }
+
+        public static void Read(byte[] data) => Nino.Core.NinoDeserializer.Deserialize<XRing.ILeft>(data);
+    }
+}", library);
+            Assert.AreEqual(0, app.Errors.Length, app.ErrorText);
+            var context = new System.Runtime.Loader.AssemblyLoadContext(nameof(StructsOfTwoAssembliesThatHoldEachOtherCountTheirNesting));
+            context.LoadFromStream(new System.IO.MemoryStream(library.Image));
+            var api = context.LoadFromStream(new System.IO.MemoryStream(app.Image)).GetType("XRingApp.Api")!;
+            var write = api.GetMethod("Write")!.CreateDelegate<Func<int, byte[]>>();
+            var read = api.GetMethod("Read")!.CreateDelegate<Action<byte[]>>();
+
+            byte[] one = write(1), two = write(2);
+            read(write(200));
+            Assert.ThrowsExactly<InvalidOperationException>(() => write(5_000));
+            // A level more is the same bytes once more, ahead of the rest.
+            var level = two.Take(two.Length - one.Length).ToArray();
+            byte[] Nested(int levels) => Enumerable.Repeat(level, levels).SelectMany(b => b).Concat(one).ToArray();
+            CollectionAssert.AreEqual(two, Nested(1));
+            Assert.ThrowsExactly<NinoDataException>(() => read(Nested(5_000)));
+        }
 #endif
 
         [TestMethod]

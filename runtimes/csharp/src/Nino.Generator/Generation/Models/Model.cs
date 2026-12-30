@@ -217,7 +217,10 @@ internal sealed record DepthModel(
     // body, TypeFacts.Unbounded when not known.
     int Bound,
     // Whether the formatter has a __Shallow twin (TypeFacts.HasShallow).
-    bool Shallow);
+    bool Shallow,
+    // Whether a struct's or union's body counts its nesting with EnterStruct: it can hold itself, and opens no class
+    // body of its own to count it (TypeFacts.HoldsItself).
+    bool Counted);
 
 /// <summary>The generated partial of the type itself (accessor class, pool hooks).</summary>
 internal sealed record PartialModel(
@@ -243,10 +246,9 @@ internal sealed record RegistrationModel(
     // Statements registering the compiled offsets of the generic structs IL2CPP lays out in two ways (SplitLayouts).
     EquatableArray<string> SplitLayouts);
 
-// A null id depends on the closed formatter's type arguments. Leaf: a case that cannot hold the union again (raw
-// unmanaged, a string, a nullable of a raw value), so a union of leaves needs no depth count of its own.
+// A null id depends on the closed formatter's type arguments.
 internal sealed record UnionCase(string TypeName, string MatchType, FormatterRef Formatter, bool CanMatchSubtype,
-    bool MatchIsValueType, int? TypeId, bool Leaf);
+    bool MatchIsValueType, int? TypeId);
 
 internal sealed record TypeModel(
     // Fully qualified type, e.g. "global::Ns.Outer.Box<T>".

@@ -26,6 +26,12 @@ the runtime it targets.
   the frames that threw. Why: legal data about 120 levels deep ended the process on a 256 to 512 KB thread stack
   (macOS threads, IIS, mobile), since bodies asked only past level 128 (#605). Test on such a stack, optimized,
   unoptimized and under NativeAOT.
+- Read each type a polymorphic slot allows in a frame of its own where a struct can nest through the slot. Rust has no
+  stack check, and a `match` whose arms are inlined takes the stack of all its types at every level: a struct holding
+  an `object` needed over 2 MB at the 512 levels it may nest, a Rust thread's whole stack, and overflowed 8 MB
+  unoptimized, which aborts the process. `Reader::read_boxed_apart` and its siblings brought it under 512 KB optimized
+  and 4 MB unoptimized (`Samples.Locker` in `GenericSamples.DepthLimits`; slots only classes fill keep the inlined arms, as
+  those are deferred at 128). Measure with `ulimit -s <KB>` on the generated harness, debug and release.
 - Reject bytes no writer writes: a `bool` or presence byte other than 0 or 1 (`ReadBool`, `ReadPresent`,
   `NinoChecks.Bools`), keyed members that do not fill their entry (`EndMember`), sections of deferred bodies that do
   not match their region, headers that are not minimal. A raw block copy of a type with a `bool` in it goes through

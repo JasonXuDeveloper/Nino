@@ -223,7 +223,7 @@ namespace Nino.Codegen.Targets
         /// <summary>A class written behind reference headers (trackReferences): held as a <c>nino::Shared</c>.</summary>
         public bool Tracked => Model.TrackReferences;
 
-        /// <summary>A struct whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
+        /// <summary>A struct or union whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
         public bool Counted => _target.Counted(Model);
 
         /// <summary>
@@ -338,8 +338,9 @@ namespace Nino.Codegen.Targets
     /// <summary>A slot written behind a type id: the enum of the types it allows.</summary>
     public sealed class RustRef
     {
-        internal RustRef(string name, string declared, List<RustVariant> allowed)
+        internal RustRef(string name, string declared, List<RustVariant> allowed, bool apart)
         {
+            Apart = apart;
             Name = name;
             Declared = declared;
             Allowed = allowed;
@@ -351,6 +352,12 @@ namespace Nino.Codegen.Targets
         public string Declared { get; }
 
         public List<RustVariant> Allowed { get; }
+
+        /// <summary>
+        /// A struct that counts its nesting can fill it: read up to 512 levels deep and never deferred, so each type is
+        /// read in a frame of its own, or a level takes the stack of all of them together.
+        /// </summary>
+        public bool Apart { get; }
 
         /// <summary>Its declared type tracks references: the reference header comes first, then the type id.</summary>
         public bool Tracked { get; internal set; }

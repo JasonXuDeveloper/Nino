@@ -1,8 +1,8 @@
 # The runner pool
 
 Part of the `benchmark` skill: which CPUs an A/B line draws, how to reach a rare one, where a floor comes from when a
-floor line misses it, and what differs between VMs of one model. Read it before writing a `cpu=` filter, requesting a
-probe, or reading a verdict for one CPU.
+floor line misses it, how to read a case that runs at two speeds, and what differs between VMs of one model. Read it
+before writing a `cpu=` filter, requesting a probe, or reading a verdict for one CPU.
 
 ## Matching CPUs
 
@@ -32,6 +32,19 @@ probe, or reading a verdict for one CPU.
   `/workspace/agent-notes/r103-perf/rep.py RUN LINE`), with a case both sides run with the same code (MemoryPack's)
   as a null control. A full-suite report starts each row with a Type column: find the Method and Mean columns by the
   header (round 105's parser).
+
+## One binary, two speeds
+
+- Judge a Rust case that runs at two speeds against the new side of the floor line, never against the pooled base:
+  `runtime-ab.yml` starts the old side with `--save-baseline base` and the new side with `--baseline base`, and the
+  speeds can follow the side. `AsciiString32`'s read on Neoverse-N2 takes 17 or 40 ns from one binary. The old side
+  was fast in 8 of 20 rounds, the new side in 1 of 20; in the floor's 10 rounds both sides are the base, and there the
+  new side was never fast. That is how a commit that changed none of the functions the read reaches came out at +64 %
+  (run 52720054279). Criterion prints the new side's time; the old side's is that time over one plus the change.
+- Look for a twin before you blame the one function that changed: a case whose changed code is the same, at the same
+  place in its 64-byte lines. `serialize_into` changed alike for `UnionArray` and `TaggedUnionArray`, and on EPYC 9V74
+  the first stayed level while the second read +9 %; `TolerantClasses` (level) and `SimpleClasses` (+6 %) are such a
+  pair too (the same run). The changed code alone does not explain such a loss.
 
 ## Probes
 

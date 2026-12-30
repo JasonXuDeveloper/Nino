@@ -71,12 +71,6 @@ namespace Nino.Codegen.Model
         /// <summary>The cases of a union, in declaration order (the order a .NET writer tries them).</summary>
         public List<UnionCaseModel> Cases { get; } = new();
 
-        /// <summary>
-        /// Whether a union counts its body toward the depth limit, as .NET does when a case can hold the union again
-        /// (any case but a string or a raw value): after a case's type id, before its value.
-        /// </summary>
-        public bool UnionNests => Cases.Any(c => !c.Leaf);
-
         /// <summary>Why a union cannot be generated in any language (a generic one), or null.</summary>
         public string? UnionProblem { get; internal set; }
 
@@ -240,9 +234,6 @@ namespace Nino.Codegen.Model
         /// type id and a null value is invalid, as .NET writes the empty union (id 0) for a case given null.
         /// </summary>
         public bool Nullable { get; internal set; }
-
-        /// <summary>A case that cannot hold its union again (a string or a raw value): .NET counts no depth for it.</summary>
-        public bool Leaf { get; internal set; }
 
         public override string ToString() => $"{Name}: {Value}";
     }
