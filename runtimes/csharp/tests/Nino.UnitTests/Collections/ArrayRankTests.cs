@@ -84,6 +84,18 @@ public class ArrayRankTests
     }
 
     [TestMethod]
+    [DataRow(new[] { 50_000, 50_000, 0 })]
+    [DataRow(new[] { 50_000, 50_000, 1, 0 })]
+    [DataRow(new[] { 50_000, 50_000, 1, 1, 0 })]
+    public void AnEmptyArrayOfLongDimensionsIsReadAtEveryRank(int[] lengths)
+    {
+        // The product of the leading lengths is more than an array can hold, but the array has no element.
+        var value = Array.CreateInstance(typeof(int), lengths);
+        var read = (Array)NinoDeserializer.DeserializeBoxed(NinoSerializer.SerializeBoxed(value, value.GetType()), value.GetType());
+        CollectionAssert.AreEqual(lengths, Enumerable.Range(0, lengths.Length).Select(read.GetLength).ToArray());
+    }
+
+    [TestMethod]
     public void HigherRanksCheckAllLengthsAndReplaceADifferentShape()
     {
         var type = typeof(int).MakeArrayType(5);

@@ -68,8 +68,8 @@ A change to a read or write path (Nino.Core, Nino.Immutable, the code the genera
 `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main` ([runtimes/csharp/benchmarks/README.md](../runtimes/csharp/benchmarks/README.md)), which lists every
 method whose machine code changed.
 
-* `runtimes/csharp/src/Nino.Core/Formatters/TupleFormatters.g.cs` and `MultiDimFormatters.g.cs` are generated: after changing
-  `runtimes/csharp/tools/CodeGen/TupleFormattersTemplate.cs` or `MultiDimFormattersTemplate.cs`, run
+* `runtimes/csharp/src/Nino.Core/Formatters/TupleFormatters.g.cs` is generated: after changing
+  `runtimes/csharp/tools/CodeGen/TupleFormattersTemplate.cs`, run
   `dotnet run --project runtimes/csharp/tools/CodeGen` from the repository root.
 * Runtime benchmarks: `dotnet run -c Release --project runtimes/csharp/benchmarks/Nino.Benchmark`. Generator (compile time) benchmarks:
   `dotnet run -c Release --project runtimes/csharp/benchmarks/Nino.GeneratorBenchmark`.
