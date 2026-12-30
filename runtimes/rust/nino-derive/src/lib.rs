@@ -774,9 +774,9 @@ fn expand_struct(
                     if <Self as #krate::NinoWrite>::FIXED_SIZE != 0 {
                         return #krate::NinoWriteBody::write_body(self, w);
                     }
-                    w.enter_struct()?;
+                    let outer = w.enter_struct()?;
                     let result = #krate::NinoWriteBody::write_body(self, w);
-                    w.exit_struct();
+                    w.exit_struct(outer);
                     result
                 }
             }

@@ -37,6 +37,7 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "617的问题加到unit test了吗，是什么导致的，怎么修呢": "debug",
     "为什么还会慢？为什么路径还会错？没看明白": "debug",
     "the conformance job crashes with SIGBUS on arm64": "debug",
+    "three Rust cases of cargo bench got slower on the runners": "optimize-runtimes",
     "加个新功能，支持这种集合": "feature",
     "远程分支也研究一下看看哪些可以删就删了呗": "housekeeping",
     "tmp下的实验目录看看哪些能删": "housekeeping",

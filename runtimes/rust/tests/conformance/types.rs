@@ -6320,10 +6320,7 @@ impl NinoWrite for Tree {
         Self::write_option(Some(self), w)
     }
     fn write_option<'a>(value: Option<&'a Self>, w: &mut Writer<'a>) -> Result<()> {
-        w.enter_struct()?;
-        let result = <Vec<Option<Tree>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
-        w.exit_struct();
-        result
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 
@@ -6356,10 +6353,7 @@ impl NinoWrite for DictTree {
         Self::write_option(Some(self), w)
     }
     fn write_option<'a>(value: Option<&'a Self>, w: &mut Writer<'a>) -> Result<()> {
-        w.enter_struct()?;
-        let result = <indexmap::IndexMap<String, Option<DictTree>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
-        w.exit_struct();
-        result
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 

@@ -309,7 +309,7 @@ func union_rs(t)
     $o = $o + "            Self::" + $k.name + "(v)" + ($k.model.nullable ? " if v.is_some()" : "") + " => {\n"
     $o = $o + "                w.i32(" + $k.model.type_id + ");\n"
     if t.counted
-      $o = $o + "                w.enter_struct()?;\n                let case = w.write(v);\n                w.exit_struct();\n                case\n            }\n"
+      $o = $o + "                let outer = w.enter_struct()?;\n                let case = w.write(v);\n                w.exit_struct(outer);\n                case\n            }\n"
     else
       $o = $o + "                w.write(v)\n            }\n"
     end
@@ -561,9 +561,9 @@ impl{{ t.impl_generics }} NinoWrite for {{ t.name }}{{ t.generics }} {
 {{~ end ~}}
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
 {{~ if t.counted ~}}
-        w.enter_struct()?;
+        let outer = w.enter_struct()?;
         let body = self.write_body(w);
-        w.exit_struct();
+        w.exit_struct(outer);
         body
 {{~ else ~}}
         self.write_body(w)
@@ -787,10 +787,7 @@ impl NinoWrite for {{ n.name }} {
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
-        let items = <{{ bare(n.value) }} as NinoWrite>::write_option(value.map(|v| &v.0), w);
-        w.exit_struct();
-        items
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 {{~ end ~}}

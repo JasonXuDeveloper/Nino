@@ -19132,10 +19132,7 @@ impl NinoWrite for SelfTree {
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
-        let items = <Vec<Option<SelfTree>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
-        w.exit_struct();
-        items
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 

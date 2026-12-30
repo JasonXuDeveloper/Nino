@@ -2695,9 +2695,9 @@ impl<TKey: NinoRead + NinoWrite + Default + 'static, TValue: NinoRead + NinoWrit
     }
 
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
+        let outer = w.enter_struct()?;
         let body = self.write_body(w);
-        w.exit_struct();
+        w.exit_struct(outer);
         body
     }
 }
@@ -2948,9 +2948,9 @@ impl<T: NinoRead + NinoWrite + Default + 'static> NinoWrite for RawPair<T> {
     }
 
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
+        let outer = w.enter_struct()?;
         let body = self.write_body(w);
-        w.exit_struct();
+        w.exit_struct(outer);
         body
     }
 }
@@ -3018,9 +3018,9 @@ impl NinoWrite for Recursive {
     }
 
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
+        let outer = w.enter_struct()?;
         let body = self.write_body(w);
-        w.exit_struct();
+        w.exit_struct(outer);
         body
     }
 }
@@ -3163,9 +3163,9 @@ impl NinoWrite for Ring {
     }
 
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
+        let outer = w.enter_struct()?;
         let body = self.write_body(w);
-        w.exit_struct();
+        w.exit_struct(outer);
         body
     }
 }
@@ -3451,16 +3451,16 @@ impl NinoWrite for RingUnion {
         match self {
             Self::RingUnionLink(v) if v.is_some() => {
                 w.i32(506017102);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             Self::String(v) if v.is_some() => {
                 w.i32(-65934901);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             _ => {
@@ -3961,9 +3961,9 @@ impl NinoRead for UnsealedSlot {
 
 impl NinoWrite for UnsealedSlot {
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
+        let outer = w.enter_struct()?;
         let body = self.write_body(w);
-        w.exit_struct();
+        w.exit_struct(outer);
         body
     }
 }
@@ -4569,10 +4569,7 @@ impl NinoWrite for Forest {
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
-        let items = <Vec<Option<Forest>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
-        w.exit_struct();
-        items
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 

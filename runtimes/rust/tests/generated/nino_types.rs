@@ -3020,44 +3020,44 @@ impl NinoWrite for Choice {
         match self {
             Self::Int32(v) => {
                 w.i32(546808484);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             Self::String(v) if v.is_some() => {
                 w.i32(-65934901);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             Self::Point(v) if v.is_some() => {
                 w.i32(-1773443910);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             Self::Animal(v) if v.is_some() => {
                 w.i32(-749123728);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             Self::ListInt32(v) if v.is_some() => {
                 w.i32(-217079013);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             Self::NullableInt64(v) if v.is_some() => {
                 w.i32(1279255967);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             _ => {
@@ -7713,16 +7713,16 @@ impl NinoWrite for UnionTree {
         match self {
             Self::UnionTreeArray(v) if v.is_some() => {
                 w.i32(1950069485);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             Self::Int64(v) => {
                 w.i32(337757159);
-                w.enter_struct()?;
+                let outer = w.enter_struct()?;
                 let case = w.write(v);
-                w.exit_struct();
+                w.exit_struct(outer);
                 case
             }
             _ => {
@@ -10937,10 +10937,7 @@ impl NinoWrite for DictTree {
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
-        let items = <indexmap::IndexMap<nino::WideString, Option<DictTree>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
-        w.exit_struct();
-        items
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 
@@ -10970,10 +10967,7 @@ impl NinoWrite for Tree {
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        w.enter_struct()?;
-        let items = <Vec<Option<Tree>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
-        w.exit_struct();
-        items
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 

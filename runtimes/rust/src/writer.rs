@@ -13,9 +13,12 @@ use crate::traits::{NinoWrite, NinoWriteBody};
 pub struct Writer<'a> {
     buf: Vec<u8>,
     pub(crate) depth: u32,
-    /// The open bodies counted with [`Writer::enter_struct`].
-    structs: u32,
-    pub(crate) regions: u32,
+    /// The open bodies counted with [`Writer::enter_struct`], at most `MAX_DEPTH`. It shares a word with `regions`:
+    /// every call sets a writer up, so each would pay for a larger one.
+    structs: u16,
+    /// The open regions: at most two for each open body, of which there are `MAX_DEPTH` that count and one of each
+    /// struct type that does not.
+    pub(crate) regions: u16,
     pub(crate) defer: Option<Box<WriteDeferrals<'a>>>,
 }
 
@@ -27,17 +30,21 @@ impl Default for Writer<'_> {
 
 impl<'a> Writer<'a> {
     /// A writer with an empty buffer.
+    #[inline]
     pub fn new() -> Self {
         Self::from_vec(Vec::new())
     }
 
     /// A writer appending to `buf` (its capacity is reused).
+    #[inline]
     pub fn from_vec(buf: Vec<u8>) -> Self {
         Self { buf, depth: 0, structs: 0, regions: 0, defer: None }
     }
 
     /// The buffer, with everything written.
+    #[inline]
     pub fn into_vec(self) -> Vec<u8> {
+        // Inlined: a call would copy the writer to pass it.
         self.buf
     }
 
@@ -312,9 +319,7 @@ impl<'a> Writer<'a> {
             let (position, regions) = (self.position(), self.regions);
             return self.defer.get_or_insert_with(Default::default).defer(value, position, regions);
         }
-        if depth.saturating_add(self.structs) >= MAX_DEPTH {
-            return Err(Error::of(ErrorKind::TooDeep));
-        }
+        self.check_depth()?;
         self.write_body_at(value, depth)
     }
 
@@ -331,23 +336,63 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// Generated code: opens the body of a struct that can hold itself, as [`Reader::enter_struct`] does: what is
-    /// written here is what every reader reads back. Call [`Writer::exit_struct`] after the body.
-    ///
-    /// [`Reader::enter_struct`]: crate::Reader::enter_struct
+    /// Fails when no other body fits in the open ones.
     #[inline]
-    pub fn enter_struct(&mut self) -> Result<()> {
-        self.structs = self.structs.saturating_add(1);
-        if self.structs.saturating_add(self.depth) > MAX_DEPTH {
+    fn check_depth(&self) -> Result<()> {
+        // Neither count passes the limit, so the sum does not wrap.
+        if self.depth.wrapping_add(u32::from(self.structs)) >= MAX_DEPTH {
             return Err(Error::of(ErrorKind::TooDeep));
         }
         Ok(())
     }
 
-    /// Closes a body opened by [`Writer::enter_struct`].
+    /// Generated code: opens the body of a struct that can hold itself, as [`Reader::enter_struct`] does: what is
+    /// written here is what every reader reads back. Returns what [`Writer::exit_struct`] takes after the body.
+    ///
+    /// [`Reader::enter_struct`]: crate::Reader::enter_struct
     #[inline]
-    pub fn exit_struct(&mut self) {
-        self.structs = self.structs.saturating_sub(1);
+    pub fn enter_struct(&mut self) -> Result<u16> {
+        self.check_depth()?;
+        let outer = self.structs;
+        // Under the limit, as just checked: no wrap.
+        self.structs = outer.wrapping_add(1);
+        Ok(outer)
+    }
+
+    /// Closes the body [`Writer::enter_struct`] returned `outer` for. The count is put back, as the depth is after a
+    /// class, not counted down: that would load what was stored last, and each struct would wait for the one before.
+    #[inline]
+    pub fn exit_struct(&mut self, outer: u16) {
+        self.structs = outer;
+    }
+
+    /// Generated code: writes a collection that can hold itself, which counts as a struct's body does. An empty one and
+    /// a null are checked against the limit too, as a reader counts them before it has their length; nothing nests in
+    /// them, so they are written here, with no call and nothing to put back.
+    #[inline]
+    pub fn write_self_collection<T: NinoWrite>(
+        &mut self,
+        items: Option<&'a T>,
+        is_empty: impl FnOnce(&T) -> bool,
+    ) -> Result<()> {
+        match items {
+            Some(items) if !is_empty(items) => self.write_self_items(items),
+            _ => {
+                self.check_depth()?;
+                self.i32(if items.is_some() { 0 } else { -1 });
+                Ok(())
+            }
+        }
+    }
+
+    /// A collection with items. Out of line, so that the recursion is cut here and the loop over the items writes the
+    /// empty ones and nulls among them in place: LLVM cut it where the type is written, a call for each of them.
+    #[inline(never)]
+    fn write_self_items<T: NinoWrite>(&mut self, items: &'a T) -> Result<()> {
+        let outer = self.enter_struct()?;
+        let written = items.write(self);
+        self.exit_struct(outer);
+        written
     }
 
     /// Writes a sealed class: its presence byte, then its body ([`Writer::write_class`]).
@@ -371,7 +416,8 @@ impl<'a> Writer<'a> {
     /// length goes, for [`Writer::end_region`].
     #[inline]
     pub fn begin_region(&mut self) -> usize {
-        self.regions = self.regions.saturating_add(1);
+        // Bounded as the field says: no wrap.
+        self.regions = self.regions.wrapping_add(1);
         self.reserve_i32()
     }
 
@@ -379,7 +425,8 @@ impl<'a> Writer<'a> {
     /// deferred inside it (a section).
     #[inline]
     pub fn end_region(&mut self, at: usize) -> Result<()> {
-        self.regions = self.regions.saturating_sub(1);
+        // The region at `at` is open: no wrap.
+        self.regions = self.regions.wrapping_sub(1);
         if self.regions == 0 && self.defer.is_some() && crate::defer::write_section(self, at)? {
             return Ok(());
         }
