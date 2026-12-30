@@ -22,7 +22,8 @@ README.md                    the API, derive attributes, guarantees, "Stricter t
 src/
   lib.rs                     crate root: modules, re-exports, the deny lints, and the macros generated code and the
                              derive expand (field!, sealed_read!/sealed_write!, raw_read!/raw_write!, type_consts!)
-  reader.rs                  Reader: bounds-checked little-endian reads, lengths checked against the bytes left
+  reader.rs                  Reader: bounds-checked little-endian reads, lengths checked against the bytes left; the
+                             `_apart` reads keep a deep struct's slot from inlining every type into one stack frame
   writer.rs                  Writer: appends to a Vec<u8>
   error.rs                   the one error type (Error, ErrorKind)
   traits.rs                  the traits generated code implements and calls (NinoRead, NinoWrite, bodies)
@@ -99,8 +100,11 @@ Generated files: `tests/generated/*` is rewritten by `NINO_UPDATE_GENERATED=1 do
 - Allocation: a collection reserves `r.capacity::<T>(count)`, never `count` itself: the per-read budget (16 bytes per
   input byte plus 4 KiB) stops nested collections each pre-allocating against the same bytes (the fuzz found that).
   Check a count against the bytes left (`length(min_size)`) before reading elements.
-- Depth: class bodies recurse up to `INLINE_DEPTH` and are deferred past it, as .NET does; structs count toward the
-  limit through `enter_struct`/`exit_struct`. Never add a recursive path that skips them.
+- Depth: class bodies recurse up to `INLINE_DEPTH` and are deferred past it, as .NET does; structs that can
+  hold themselves count toward the limit through `enter_struct`/`exit_struct`, in the reader and the writer, and
+  collections of themselves on write through `write_self_collection` (nino-gen:
+  `CodegenModel.Counted`; the derive cannot see what a member's type holds, so it counts every struct that is not of a
+  fixed size). Never add a recursive path that skips them.
 - Stricter than .NET, never looser: reject what .NET never writes (bools other than 0/1, out-of-range dates, decimal
   flags, non-minimal BigInteger, raw padding, duplicate keys, malformed sections), and read everything it writes.
   A new check goes in README.md's "Stricter than .NET" list.

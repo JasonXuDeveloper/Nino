@@ -232,10 +232,12 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
      `RUSTFLAGS=-Cllvm-args=-align-all-functions=6`, addresses stripped (after items moved between modules, also
      the `::h<hash>` suffixes, the moved paths mapped and the `# <symbol>` comments; criterion's code and a bench's
      own setup can land in other codegen units of the bench crate, so compare every `nino::` function and timed
-     closure; Go numbers `init.N` in file order); .NET, the generated files
-     (`-p:EmitCompilerGeneratedFiles=true`) and the FullOpts listings (`optimize`). Round 105 needed 2 runtime lines of
-     8 (Go: only the codec builder differed; TypeScript: all three identical; Rust `compare` and `text`: identical
-     code, `blocks`: not).
+     closure; on x64 a call into another crate is `callq *…(%rip)` through the GOT, which reads the same for any
+     callee without its address: take the callee from the binary's `R_X86_64_RELATIVE` relocation there, or following
+     the calls of `AsciiString32`'s read ends after 95 of its 220 functions; Go numbers `init.N` in file order); .NET,
+     the generated files (`-p:EmitCompilerGeneratedFiles=true`) and the FullOpts listings (`optimize`). Round 105
+     needed 2 runtime lines of 8 (Go: only the codec builder differed; TypeScript: all three identical; Rust `compare`
+     and `text`: identical code, `blocks`: not).
    - **Pick the CPUs** ([references/runners.md](references/runners.md), before writing a `cpu=` filter, requesting a
      probe or reading a verdict for one CPU): `cpu='EPYC|Neoverse'`, or `'EPYC|Xeon|Neoverse'` for a change with an
      AVX-512 path, never a model number alone and never a space; list the CPUs a run drew before reading a verdict and
@@ -272,7 +274,8 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
    identical Tier1 code (x64 apart from loop-alignment padding, Arm64 through the cross JIT) `NinoSerializeTupleList`
    was 1.01 against round 105's base on EPYC 7763 in the full suite (n=20, both sides 209-216 ns) and 1.21 in a
    13-case line (n=72: base 190, head 210 or 245 ns), 0.98 and 1.39 on Xeon 6975P (base 69 or 98, head 97), 1.035 and
-   1.065 on Neoverse-N2 (runs 41364890698, 41399172268).
+   1.065 on Neoverse-N2 (runs 41364890698, 41399172268). In Rust the draw can follow the side too, and a twin case
+   shows whether the one function that changed is the cause (references/runners.md, One binary, two speeds).
    Before you call a regression on a block copy of a few KB real, time both commits with the data at every place in a
    cache line: a process allocates its fixtures in one order, so each build reads them from one fixed place, round after
    round, and repeated rounds agree on a difference that is only the address. `IntDictionary` writes read 0.82 (9V74)

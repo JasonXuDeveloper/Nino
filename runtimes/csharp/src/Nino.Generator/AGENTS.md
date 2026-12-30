@@ -103,7 +103,8 @@ FlatRules.cs                 whether a class's or struct's body is flat (#355) a
 PrefetchRules.cs             which classes' top-level arrays and lists prefetch their objects (INinoFormatter.PrefetchBytes):
                              the object's estimated bytes for the cache budget, and which members' objects it prefetches
 TypeFacts.cs                 everything model builds ask about one compilation's symbols, memoized and shared (Flat: a
-                             member type's flat model, for nesting; cycles end as not flat)
+                             member type's flat model, for nesting; cycles end as not flat; HoldsItself: which structs and
+                             unions count their nesting)
 TypeShape.cs                 TypeShape (what a [NinoType] is: kind, format, tracking, raw, ...) and TypeRules (the rules
                              that decide what its formatter has)
 WrittenParameters.cs         which type parameters of a generic [NinoType] its formatter writes (a fixpoint over the

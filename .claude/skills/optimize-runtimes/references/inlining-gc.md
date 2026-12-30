@@ -1,7 +1,8 @@
 # The inlining budget and GC outside .NET
 
-Part of the `optimize-runtimes` skill: V8's and LLVM's inlining limits, and what V8's GC and typed arrays cost.
-Read it before growing a TypeScript or Rust hot helper, or when a TypeScript case got slower in a large heap.
+Part of the `optimize-runtimes` skill: V8's and LLVM's inlining limits, what a field or a nesting count on Rust's
+`Writer` costs, and what V8's GC and typed arrays cost. Read it before growing a TypeScript or Rust hot helper or
+Rust's `Writer`, or when a TypeScript case got slower in a large heap.
 
 - Outside .NET the same budget exists: V8 inlines only functions under 460 bytes of bytecode, so a TypeScript read
   helper that grows past it (`otherString` at 574 bytes) becomes a call on every use; split the rare path out. Rust:
@@ -39,3 +40,28 @@ Read it before growing a TypeScript or Rust hot helper, or when a TypeScript cas
   branch inline rather than as a call to a `//go:noinline` function: a call costs 57, so `Reader.capacity` with the
   budget's spill-over in `overBudget` cost 86-94 and was no longer inlined; with the division written in the branch
   it costs 38 (`go build -gcflags=-m=2`, review/runtimes on 2e952477).
+- Mark the small Rust functions that every top-level call runs `#[inline]`, first of all one that takes the `Writer` by
+  value. By itself rustc makes only tiny functions that call nothing inlinable in other crates, and a destructor counts
+  as a call: `Writer::from_vec` was inlined, `Writer::into_vec(self)` was not, so every `serialize_into` copied the
+  whole writer to pass it. One more `u32` on `Writer` (40 to 48 bytes) made that copy longer, by a 16-byte load over
+  counts just stored in smaller pieces, which no single store can forward, and with it the small writes on Neoverse-N2:
+  `RawNullable` +11 %, `FixedStruct` +10 %, `NullableManagedStruct` +8 %, `NullableObject` +6 %, 0.6 to 1.5 ns each
+  (run 52720054279, n=10, the floors' medians within 2.3 %). Inlined, `RawNullable` and `NullableManagedStruct` take 14
+  to 28 % less time than before the field (local Arm64, not yet on runners).
+- Put a new count into a word Rust's `Writer` already has before giving it a field of its own. Every top-level call sets
+  the whole struct up, so a larger one makes each of them longer, and it moves the loops behind the setup: with
+  `structs: u32` the x64 prologue of a list's `serialize_into` grew by 11 bytes, and its element loop went from one
+  64-byte line into two. `structs` and `regions` are two `u16`s in one word now (the comments at the fields say why 16
+  bits are enough): the writer is 40 bytes again and the loop is back in its line.
+- Count nesting with one load a level: compare the loaded count with the limit, store it plus one, and on the way out
+  store the loaded value again from its register (`Writer::enter_struct` returns it, `exit_struct` takes it). A count
+  that goes up and down in memory is two read-modify-writes of one word a level, each waiting for the one before, so
+  lists that the CPU wrote side by side wait in one chain: `SelfTree`'s write took +46 % on EPYC 7763, +45 % on 9V74 and
+  +35 % on Neoverse-N2, about 1 ns a list, with every call still inlined and the `Result` in registers (run
+  52720054279). Check a level that has nothing below it and leave the count alone. A narrower count does not help the
+  chain: as a `u16` it took 19.0 µs instead of 10.5 on an Apple core.
+- Say where a Rust recursion is cut: `#[inline(never)]` on the part that has items, so that an empty or null leaf is
+  written in its parent's loop. Left alone LLVM cut the cycle at its first function (`write_option`), and each of
+  `SelfTree`'s 4,096 empty leaves among 5,461 lists was a call. With the cut at `Writer::write_self_items` the case
+  takes 30 % less time than before it was counted; the cheaper count alone only brought back the old time (local Arm64,
+  not yet on runners).

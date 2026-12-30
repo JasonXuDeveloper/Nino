@@ -268,9 +268,9 @@ Class bodies are written and read by nested calls, so a recursive type (a linked
 proportion to the depth of its data: a long list overflows the stack on write, and a payload that nests one level
 every few bytes overflows it on read, which ends the process. Instead, the writer and the reader count the class
 bodies open (`Depth`). A struct cannot contain itself, but it can hold itself through a collection, a nullable, a
-`Lazy` or an interface, and a collection type can hold itself (`class Tree : List<Tree>`): no class body counts
-those, so their bodies call `EnterStruct`/`ExitStruct` on the reader and on the writer (generated for such structs,
-`NestingFormatter` for such collections), which count them with the class bodies against `NinoSettings.MaxDepth`
+`Lazy`, an interface or a class, a union through a case, and a collection type can hold itself (`class Tree :
+List<Tree>`): their bodies call `EnterStruct`/`ExitStruct` on the reader and on the writer (generated for the structs
+and unions `TypeFacts.HoldsItself` finds, by the rule of spec §9.9; `NestingFormatter` for such collections), which count them with the class bodies against `NinoSettings.MaxDepth`
 and check the stack at every level from the eighth on. Reading too deep is a `NinoDataException`; writing too deep (or a collection
 that contains itself) an `InvalidOperationException`, before the stack runs out. A body that would open
 below 128 open bodies is **deferred**: the writer queues the object and writes nothing for its body yet; the

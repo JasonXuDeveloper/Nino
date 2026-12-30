@@ -35,6 +35,11 @@ map), built twice: `runtimes/csharp/src/Nino.Generator.Roslyn4.12` and `.Roslyn4
   `SlotOuter<SlotArg>.Inner`, were checked by NINO029 but unreadable from their ids
   (`ClosedSubtypesFromAnotherReferencedAssemblyAreRegistered`, `ClosedSubtypesOfAGenericSlotAreReadableFromTheirIdsAlone`,
   round 121).
+- Answer "can this type hold itself" from the declarations it reaches, and take a slot other code can fill (`object`, a
+  type id, a type parameter, another assembly's type) as yes, never from the subtypes the compilation knows. Why: a
+  subtype added in an unrelated file does not rebuild the model (`ModelCache`), and two assemblies can close a cycle
+  that neither sees (`TypeFacts.HoldsItself`, `IncrementalGeneratorTests.StructsThatCanHoldThemselvesCountTheirNesting`,
+  `CornerPolymorphismTests.StructsOfTwoAssembliesThatHoldEachOtherCountTheirNesting`, #618).
 - Never pack a fact per type parameter into a bit of an `int`: C# masks a shift count to five bits, so `1 << 32` is
   bit 0 and a formatter's 33rd parameter took the first one's marks without a word (`[NinoRaw]` on `T33` of a
   34-parameter formatter registered `T1` as raw). Keep one value per position (`NinoParameterMarks.Register(typeof(F<>),

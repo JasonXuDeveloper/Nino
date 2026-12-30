@@ -43,8 +43,9 @@ Inspect/                     nino-gen inspect's reader: an interpreter of the IR
   WireReader.cs              the bounds-checked reader (regions as limits), counts, string headers; InspectException
 Model/                       the IR: language-neutral, built once, read by every target
   CodegenModel.cs            the assembly's [NinoType]s (and those of its references), encodings resolved to ValueModels;
-                             types by runtime-form name (ResolveType); what a type holds before a class body opens:
-                             whether it is counted in the depth, opens a body or nests (Counted, OpensBodies, Nests);
+                             types by runtime-form name (ResolveType); whether a type can hold itself, through a class
+                             too, and so counts in the depth (Counted); whether it opens a class body or nests before
+                             one opens (OpensBodies, Nests);
                              building the types from their layouts
   CodegenModel.Generics.cs   generic types behind type ids: slot parameters, closed types, substitution, unification
   CodegenModel.Values.cs     a layout's encoding as a ValueModel (generic, raw, raw struct, enum, a collection that

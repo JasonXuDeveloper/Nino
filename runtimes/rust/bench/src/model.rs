@@ -9195,11 +9195,7 @@ impl NinoRead for UnionValue {
         if id == 0 {
             return Ok(Self::Empty);
         }
-        // A case can hold the union again: each level counts toward the depth limit.
-        r.enter_struct()?;
-        let value = Self::read_case(r, id);
-        r.exit_struct();
-        value
+        Self::read_case(r, id)
     }
 }
 impl NinoWrite for UnionValue {
@@ -19132,11 +19128,11 @@ impl NinoRead for SelfTree {
 
 impl NinoWrite for SelfTree {
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        self.0.write(w)
+        Self::write_option(Some(self), w)
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        <Vec<Option<SelfTree>> as NinoWrite>::write_option(value.map(|v| &v.0), w)
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
     }
 }
 

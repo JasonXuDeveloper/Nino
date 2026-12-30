@@ -24155,10 +24155,6 @@ func readUnionValueSlab(r *nino.Reader, slabs *ninoUnionValueSlabs) UnionValue {
 	if id == nino.NullTypeID {
 		return nil
 	}
-	if !r.EnterStruct() {
-		return nil
-	}
-	var v UnionValue
 	switch id {
 	case 546808484:
 		var p *UnionValueInt32
@@ -24168,7 +24164,7 @@ func readUnionValueSlab(r *nino.Reader, slabs *ninoUnionValueSlabs) UnionValue {
 			p = slabs.UnionValueInt32.next(r, 32)
 		}
 		p.Value = r.I32()
-		v = p
+		return p
 	case 337757159:
 		var p *UnionValueInt64
 		if slabs == nil {
@@ -24177,13 +24173,12 @@ func readUnionValueSlab(r *nino.Reader, slabs *ninoUnionValueSlabs) UnionValue {
 			p = slabs.UnionValueInt64.next(r, 32)
 		}
 		p.Value = r.I64()
-		v = p
+		return p
 	case -65934901:
 		if value := r.StringPtr(); value != nil {
-			v = UnionValueString{Value: value}
-		} else {
-			r.Fail(nino.CodeInvalidData, "a union case without a value")
+			return UnionValueString{Value: value}
 		}
+		r.Fail(nino.CodeInvalidData, "a union case without a value")
 	case 791437675:
 		var p *UnionValueUnionPoint
 		if slabs == nil {
@@ -24192,7 +24187,7 @@ func readUnionValueSlab(r *nino.Reader, slabs *ninoUnionValueSlabs) UnionValue {
 			p = slabs.UnionValueUnionPoint.next(r, 32)
 		}
 		p.Value = readUnionPoint(r)
-		v = p
+		return p
 	case 635318394:
 		var value *UnionItem
 		if slabs == nil {
@@ -24207,18 +24202,13 @@ func readUnionValueSlab(r *nino.Reader, slabs *ninoUnionValueSlabs) UnionValue {
 			}
 		}
 		if value != nil {
-			v = value
-		} else {
-			r.Fail(nino.CodeInvalidData, "a union case without a value")
+			return value
 		}
+		r.Fail(nino.CodeInvalidData, "a union case without a value")
 	default:
 		r.UnknownType(id)
 	}
-	r.ExitStruct()
-	if r.Failed() {
-		return nil
-	}
-	return v
+	return nil
 }
 
 // ReadUnionValueInto reads a value into *v (DeserializeInto): a union is read whole.
@@ -24233,55 +24223,35 @@ func WriteUnionValue(w *nino.Writer, v UnionValue) {
 			break
 		}
 		w.TypeID(546808484)
-		if !w.EnterStruct() {
-			return
-		}
 		w.I32(v.Value)
-		w.ExitStruct()
 		return
 	case *UnionValueInt64:
 		if v == nil {
 			break
 		}
 		w.TypeID(337757159)
-		if !w.EnterStruct() {
-			return
-		}
 		w.I64(v.Value)
-		w.ExitStruct()
 		return
 	case UnionValueString:
 		if v.Value == nil {
 			break
 		}
 		w.TypeID(-65934901)
-		if !w.EnterStruct() {
-			return
-		}
 		w.StringPtr(v.Value)
-		w.ExitStruct()
 		return
 	case *UnionValueUnionPoint:
 		if v == nil {
 			break
 		}
 		w.TypeID(791437675)
-		if !w.EnterStruct() {
-			return
-		}
 		writeUnionPoint(w, v.Value)
-		w.ExitStruct()
 		return
 	case *UnionItem:
 		if v == nil {
 			break
 		}
 		w.TypeID(635318394)
-		if !w.EnterStruct() {
-			return
-		}
 		WriteUnionItem(w, v)
-		w.ExitStruct()
 		return
 	}
 	w.TypeID(nino.NullTypeID)

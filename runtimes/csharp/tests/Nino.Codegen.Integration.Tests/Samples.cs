@@ -242,6 +242,71 @@ namespace Samples
     }
 
     /// <summary>
+    /// A struct that holds itself through a class that is never deferred: the struct counts beside the class's body, two
+    /// of the 512 a level.
+    /// </summary>
+    [NinoType]
+    public struct Hook
+    {
+        public int Value;
+        public Coupling Next;
+    }
+
+    [NinoType]
+    public sealed record Coupling(Hook Link);
+
+    /// <summary>
+    /// A struct that holds one that nests, never itself: it counts no body, so it holds as many levels as
+    /// <see cref="Coupling"/> alone.
+    /// </summary>
+    [NinoType]
+    public struct Bogie
+    {
+        public string Name;
+        public Coupling First;
+    }
+
+    /// <summary>A union that holds one that nests, never itself: it counts no body either.</summary>
+    [NinoType]
+    public union Shunt(Coupling, string);
+
+    /// <summary>
+    /// A struct with a slot anything fits, itself too: a slot that takes the stack of every type at each level
+    /// overflows it (Rust's <c>read_boxed_apart</c>).
+    /// </summary>
+    [NinoType]
+    public struct Locker
+    {
+        public object Content;
+    }
+
+    /// <summary>The struct below another class: <see cref="Coupling"/>'s levels start one body deeper.</summary>
+    [NinoType]
+    public sealed class Train
+    {
+        public Hook First;
+    }
+
+    /// <summary>A struct behind a type id, which the interface can hold again.</summary>
+    [NinoType]
+    public interface IParcel
+    {
+    }
+
+    [NinoType]
+    public struct Wrapping : IParcel
+    {
+        public int Layers;
+        public IParcel Inside;
+    }
+
+    [NinoType]
+    public sealed class Delivery
+    {
+        public IParcel Parcel;
+    }
+
+    /// <summary>
     /// A class that holds itself through what has no body of its own: an array of two dimensions, a union, and a
     /// struct as a member, in a list, as a nullable and as a generic struct. A deferred body is put in its place
     /// through each.
