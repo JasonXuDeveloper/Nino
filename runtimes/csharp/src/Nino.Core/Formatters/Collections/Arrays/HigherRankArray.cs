@@ -81,7 +81,7 @@ namespace Nino.Core
                 LegacyItems.ArrayUntilEnd>>(ref source, array.Length, ref writer);
         }
 
-        public static void Put(Array array, Span<T> items) => new ArrayTarget(array).Add(items);
+        public static void Put(Array array, ReadOnlySpan<T> items) => new ArrayTarget(array).Add(items);
 
         public static void Read(Array array, bool fresh, ref Reader reader)
         {
