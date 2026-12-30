@@ -74,7 +74,9 @@ Rules in short:
   kernels the x64 FullOpts listings of the ordinary path are the base's (5,052 methods the same; the 87 that differ are
   the external path itself, static constructors and generic dictionary slots of shared code), and `int?[1000]` moved
   from 846 to 426 cycles, `int?[8,8]` from 103 to 42, an array of ten sealed fixed classes from 74 to 47 (M4, .NET 11,
-  #267).
+  #267). Runners, head over base on EPYC 7763, 9V45, Xeon 8573C, 6975P and Neoverse-N2 (run 52834048668, n=12 to 36):
+  `ExternalNullables` 0.55 to 0.68, `ExternalNullableGrid` 0.47 to 0.53, `ExternalFixedClasses` 0.76 to 0.82,
+  `ExternalFixedClass` 0.91 to 0.98, `ExternalClasses` (scratch) 0.99 to 1.01.
 - In a path that falls back after `GetSpan`, hold as little as possible across that call, and pick raw values by a test
   on the `static readonly` field itself, not through `NinoElements.WriteBlock`. Why: the value and its formatter stay
   live for scratch beside the first element, the count, the null flag, the size and the span, all ten callee-saved
@@ -150,7 +152,7 @@ Rules in short:
   memmove above 64 bytes. Why: the span move is Memmove at every size, glibc's rep movsb on AMD (2-30 times slower than
   the loop up to 16 KB, [vectors-copies.md](vectors-copies.md#long-copies-and-writers)). Only writers other than
   `NinoArrayBufferWriter` reach this copy (`NinoDirect.Serialize` and `NinoSerializer.Serialize` take the Writer for
-  that one); `ExternalBufferTest` times it (`ExternalInts`, `ExternalMemory`), not yet on runners. Two earlier
+  that one); `ExternalBufferTest` times it (`ExternalInts`, `ExternalMemory`). Two earlier
   M4-only trials had kept the span move: a 128-byte to 64 KiB gate slowed the 8,192-int array at destination offset
   seven by 25-69 % on Arm64, and a 256-1,024-byte gate kept a 512-byte slice at offset seven 6-38 % slower. A test
   writes 100-5,000 ints over their own backing array, 2 bytes after and 6 before the source
