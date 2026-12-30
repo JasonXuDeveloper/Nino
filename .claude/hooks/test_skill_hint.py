@@ -26,6 +26,7 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "可以针对cpu型号做不同做法": "platforms",
     "多态优化了没有": "optimize",
     "字典读写怎么这么慢": "optimize",
+    "Write values of a known size straight into a foreign IBufferWriter": "optimize",
     "inlinearray和fixed为啥不能通过标签识别呢": "audit-core",
     "go rust ts为啥要拒绝": "audit-runtimes",
     "现在大概会生成什么样的代码？这个代码通用吗": "audit-generated-code",

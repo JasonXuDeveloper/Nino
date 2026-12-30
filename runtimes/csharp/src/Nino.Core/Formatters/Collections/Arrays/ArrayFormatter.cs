@@ -42,6 +42,12 @@ namespace Nino.Core
                 WriteObjects(value, ref destination);
         }
 
+        bool INinoFormatter.HasExternalWrite => true;
+
+        bool INinoFormatter<T[]>.TryWriteExternal(T[] value, IBufferWriter<byte> buffer) => typeof(T).IsValueType
+            ? NinoExternal.TryWriteCounted<T, TFormatter>(value, value == null, buffer)
+            : NinoExternal.TryWriteSized<T[], ArrayFormatter<T, TFormatter>>(value, ObjectBytes(value), buffer);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(T[] value, ref Writer writer)
         {

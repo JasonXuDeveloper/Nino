@@ -30,7 +30,7 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<Memory<T>>.TryWriteExternal(Memory<T> value, IBufferWriter<byte> buffer) =>
-            NinoCollections.TryWriteRawExternal<T, TFormatter>((ReadOnlyMemory<T>)value, buffer);
+            NinoExternal.TryWriteMemory<T, TFormatter>(value, buffer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(Memory<T> value, ref Writer writer) =>
@@ -75,7 +75,7 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<ReadOnlyMemory<T>>.TryWriteExternal(ReadOnlyMemory<T> value, IBufferWriter<byte> buffer) =>
-            NinoCollections.TryWriteRawExternal<T, TFormatter>(value, buffer);
+            NinoExternal.TryWriteMemory<T, TFormatter>(value, buffer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ReadOnlyMemory<T> value, ref Writer writer) =>
