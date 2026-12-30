@@ -465,7 +465,7 @@ impl<'a> WriteDeferrals<'a> {
     /// Queues the body of `value`, in the top queue outside regions, else in the region's. Fails on a cycle: each
     /// deferred object is compared with the one whose body it was found in and with the one at the last power of two
     /// of that chain, so any repetition is found in steps proportional to its length.
-    pub(crate) fn defer<T: NinoWriteBody>(&mut self, value: &'a T, position: usize, regions: u32) -> Result<()> {
+    pub(crate) fn defer<T: NinoWriteBody>(&mut self, value: &'a T, position: usize, regions: u16) -> Result<()> {
         let generation = self.current_generation;
         let anchor = if generation != 0 && generation.is_power_of_two() { self.current } else { self.current_anchor };
         let id = identity(value);

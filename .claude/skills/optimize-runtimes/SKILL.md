@@ -3,6 +3,7 @@ name: optimize-runtimes
 description: "Nino's optimization techniques in Go, Rust and TypeScript, measured and kept - V8's 460-byte inlining limit and cfg(target_arch), GC and typed arrays in V8, bounds checks (check_bce, chunks_exact, DataView), Rust's fixed-size blocks, the string kernels (Rust AVX2/AVX-512/NEON, Go assembly, wasm), direct calls instead of func values, closures and dyn dispatch in collection loops, reuse branches off the fresh read path, set and key checks, and Go's block checks. Use when writing or reviewing a hot path in runtimes/ or in nino-gen's templates, when a Go, Rust or TypeScript case got slower, or when a new trick is found there (record it here). Triggers: check_bce, panic_bounds_check, go tool objdump, func value, dyn Trait, monomorphized, V8, V8 inlining, --trace-gc, typed arrays, Float64Array, FIXED_SIZE, chunks_exact, strings_wire, simd.rs, NEON, llvm-mca, Go 优化, Rust 优化, TS 优化, 运行时性能."
 metadata:
   internal: true
+  triggers: "cargo bench, Rust case, Rust cases, Go case, Go cases, TypeScript case, TypeScript cases"
 ---
 
 # Optimization techniques outside .NET
@@ -20,9 +21,11 @@ topic you touch before changing code there: several of these looked like wins lo
 
 - **Inlining and GC** ([references/inlining-gc.md](references/inlining-gc.md)): keep a TypeScript hot helper under
   V8's 460 bytes of bytecode (split the rare path out); put a shape that helps one Rust target behind
-  `cfg(target_arch)`; read `--trace-gc` before changing a TypeScript write loop that got slower (it is often GC of
-  `ArrayBuffer`s); never touch `.buffer` of a typed array of 64 bytes or less, and give larger ones a shared slab;
-  typed arrays stay nino-gen's opt-in.
+  `cfg(target_arch)`; in Rust mark the small functions every top-level call runs `#[inline]`, put a new count into a
+  word `Writer` already has, count nesting with one load a level, and cut a recursion at the part that has items; read
+  `--trace-gc` before changing a TypeScript write loop that got slower (it is often GC of `ArrayBuffer`s); never touch
+  `.buffer` of a typed array of 64 bytes or less, and give larger ones a shared slab; typed arrays stay nino-gen's
+  opt-in.
 - **Bounds checks and blocks** ([references/blocks.md](references/blocks.md)): Go slices once and indexes with
   constants (`check_bce`), Rust takes fixed arrays and `chunks_exact`, TypeScript indexes inside a loop bounded by
   `length` and reads through one `DataView` call; every fixed-size Rust shape gets `FIXED_SIZE` with

@@ -28,6 +28,8 @@ internal sealed class TypeFacts
     private readonly ConcurrentDictionary<ISymbol, bool> _blocks = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<ITypeSymbol, int> _typeIds = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<ISymbol, int> _bounds = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<ISymbol, bool> _holdsItself = new(SymbolEqualityComparer.Default);
+    private readonly Func<ISymbol, bool> _computeHoldsItself;
     private readonly ConcurrentDictionary<ISymbol, TypeShape?> _shapes = new(SymbolEqualityComparer.Default);
     private ConcurrentDictionary<ITypeSymbol, UsageRegistration?>? _topLevelUsages;
     private readonly Func<ITypeSymbol, UsageRegistration?> _computeTopLevelUsage;
@@ -71,6 +73,7 @@ internal sealed class TypeFacts
         _computeDelegatable = s => ComputeIsDelegatable((INamedTypeSymbol)s);
         _computeFixedSize = s => ComputeIsFixedSize((INamedTypeSymbol)s);
         _computeBlock = s => ComputeIsBlock((INamedTypeSymbol)s);
+        _computeHoldsItself = s => ComputeHoldsItself((INamedTypeSymbol)s);
         _computeTopLevelUsage = ComputeTopLevelUsage;
         _computeShape = s => ((INamedTypeSymbol)s).GetNinoTypeOptions() is { } attr
             ? new TypeShape((INamedTypeSymbol)s, attr, this)
@@ -601,6 +604,105 @@ internal sealed class TypeFacts
         // A struct counts no level; a class body checks at 0 and opens its members' one level below.
         int bound = isStruct ? inner : inner + 1;
         return bound >= NinoWire.InlineDepth ? Unbounded : bound;
+    }
+
+    // ----- types that can hold themselves -----------------------------------------------------------------------
+
+    /// <summary>
+    /// Whether a value of the struct or union <paramref name="type"/> can hold another of its own type, by any route,
+    /// so that its body counts its nesting (<c>EnterStruct</c>, wire-format spec 9.9). nino-gen decides it by the same
+    /// rule (<c>CodegenModel.Counted</c>; <c>ModelTests.DotNetCountsTheSameTypes</c> compares the two). It is through
+    /// the declared members, elements and cases, a class on the way included, or through an open slot, which code this
+    /// compilation does not see can fill with anything, this type too: <c>object</c>, a value behind a type id (an
+    /// interface, a class that is not sealed), a type parameter of its own, a type or a formatter of another assembly.
+    /// An open slot counts whatever the compilation knows to fill it with: two structs of two assemblies can hold each
+    /// other through interfaces of a third, and neither sees the cycle. It also keeps the answer to the declarations the
+    /// type reaches, which are what its model is rebuilt for (<see cref="ModelCache"/>), where a subtype added anywhere
+    /// is not. What this answers false for nests no deeper than its types do.
+    /// </summary>
+    public bool HoldsItself(INamedTypeSymbol type)
+    {
+        type = type.OriginalDefinition;
+        // A bounded nesting is one without a cycle or an open slot, and mostly known already.
+        return Shape(type) is { RawStruct: false, Kind: FormatterKind.Struct or FormatterKind.Union } &&
+               TypeBound(type) == Unbounded && _holdsItself.GetOrAdd(type, _computeHoldsItself);
+    }
+
+    private bool ComputeHoldsItself(INamedTypeSymbol type)
+    {
+        // Definitions, each once, and the arguments of the closed types on the way beside them: a generic type that
+        // holds itself with ever longer arguments ends too.
+        var entered = new HashSet<ISymbol>(SymbolEqualityComparer.Default) { type };
+        var pending = new Stack<(ITypeSymbol Type, bool Utf8)>();
+        if (!PushWritten(type, pending))
+            return true;
+        foreach (var (written, utf8) in pending)
+        {
+            if (TypeNames.ContainsTypeParameter(written) && Resolver.Resolve(written, utf8) is { OpensBodies: true })
+                return true;
+        }
+
+        while (pending.Count != 0)
+        {
+            var (next, utf8) = pending.Pop();
+            // A type parameter left here is another definition's, whose arguments are looked at where it is closed.
+            if (next is ITypeParameterSymbol || Resolver.Resolve(next, utf8) is not { OpensBodies: true } resolved)
+                continue;
+            if (resolved.Body is { } body)
+            {
+                var definition = body.OriginalDefinition;
+                if (SymbolEqualityComparer.Default.Equals(definition, type) || TypeRules.HasSubtypes(Shape(definition)!.Kind))
+                    return true;
+                foreach (var argument in TypeNames.AllTypeArguments(body))
+                    pending.Push((argument, false));
+                if (entered.Add(definition) && !PushWritten(definition, pending))
+                    return true;
+            }
+            else if (resolved.Elements.IsDefault)
+            {
+                return true;
+            }
+            else if (entered.Add(next))
+            {
+                foreach (var element in resolved.Elements)
+                    pending.Push((element, utf8));
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Pushes what the body of the <c>[NinoType]</c> definition <paramref name="type"/> writes: its cases, elements and
+    /// members. False when a formatter it does not know writes one of them.
+    /// </summary>
+    private bool PushWritten(INamedTypeSymbol type, Stack<(ITypeSymbol Type, bool Utf8)> pending)
+    {
+        var shape = Shape(type)!;
+        if (shape.Kind == FormatterKind.Union)
+        {
+            foreach (var item in UnionCases.Of(type))
+                pending.Push((item is IDynamicTypeSymbol ? ObjectType : item, false));
+            return true;
+        }
+
+        if (shape.Collection is { OpensBodies: true } collection)
+        {
+            if (collection.Elements.IsDefault)
+                return false;
+            foreach (var element in collection.Elements)
+                pending.Push((element, false));
+        }
+
+        foreach (var member in Members.Of(type, shape.Options))
+        {
+            if (Symbols.HasCustomFormatter(member))
+                return false;
+            if (MemberCollector.MemberType(member) is { } memberType)
+                pending.Push((memberType, Symbols.WritesUtf8(member)));
+        }
+
+        return true;
     }
 
     /// <summary>

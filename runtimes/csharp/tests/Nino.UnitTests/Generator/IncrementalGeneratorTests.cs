@@ -186,6 +186,55 @@ public class IncrementalGeneratorTests
     }
 
     [TestMethod]
+    public void StructsThatCanHoldThemselvesCountTheirNesting()
+    {
+        // By any route, or through a slot other code can fill (TypeFacts.HoldsItself). What holds such a struct, and
+        // never itself, does not count: Box, Wrapped.
+        var compilation = Create(
+            ("Structs.cs", Usings + """
+                [NinoType] public struct Listed { public string S; public System.Collections.Generic.List<Listed> Items; }
+                [NinoType] public struct Linked { public string S; public Link Next; }
+                [NinoType] public sealed class Link { public Linked Value; }
+                [NinoType] public struct Box { public string S; public Link First; }
+                [NinoType] public struct Any { public object Value; }
+                [NinoType] public struct Slot { public IThing Value; }
+                [NinoType] public interface IThing { }
+                [NinoType] public struct Based { public Open Value; }
+                [NinoType] public class Open { public int A; }
+                [NinoType] public struct Generic<T> { public string S; public T Value; }
+                [NinoType] public struct Marked<T> { public string S; }
+                [NinoType] public struct Wrapped { public Generic<Link> Value; }
+                [NinoType] public struct Growing<T> { public string S; public Growing<System.Collections.Generic.List<T>>[] Items; }
+                }
+                """),
+            ("Leaf.cs", Usings + "[NinoType] public sealed class Leaf { public int A; }\n}"),
+            ("Edited.cs", Usings + "[NinoType] public struct Edited { public Middle Value; }\n" +
+                          "[NinoType] public sealed class Middle { public Leaf Value; }\n}"));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(new Generator.Generation.NinoGenerator());
+        driver = driver.RunGenerators(compilation);
+        foreach (var type in new[] { "Listed", "Linked", "Any", "Slot", "Based", "Generic_1", "Growing_1" })
+            Assert.IsTrue(Counts(type), type);
+        foreach (var type in new[] { "Box", "Marked_1", "Wrapped", "Edited" })
+            Assert.IsFalse(Counts(type), type);
+
+        // Two types away, in another file: the leaf can hold the struct again, and no longer.
+        compilation = Edit(compilation, "Leaf.cs", "public int A;", "public int A; public Edited[] Back;");
+        driver = driver.RunGenerators(compilation);
+        Assert.IsTrue(Counts("Edited"));
+        compilation = Edit(compilation, "Leaf.cs", "public Edited[] Back;", "");
+        driver = driver.RunGenerators(compilation);
+        Assert.IsFalse(Counts("Edited"));
+
+        bool Counts(string type)
+        {
+            string text = Output(driver, type);
+            bool reads = text.Contains("reader.EnterStruct(");
+            Assert.AreEqual(reads, text.Contains("writer.EnterStruct("), type);
+            return reads;
+        }
+    }
+
+    [TestMethod]
     public void GenericTypesTakeTheFormattersOfTheirTypeArguments()
     {
         // A member of type T calls the formatter the closed type names: a direct call on every runtime, where

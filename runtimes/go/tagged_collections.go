@@ -87,7 +87,7 @@ func (b *builder) slice(c *codec) error {
 	if b.fast && e.kind == kString && !e.utf8 {
 		// A slice of strings (of any type whose kind is string: the same layout) in the default encoding, on the
 		// unsafe path: read and written as generated code does (ReadStrings and WriteStrings), with no reflect.Value
-		// an element. Strings cannot nest, so it counts no depth.
+		// an element.
 		c.read, c.write = blockSlice(ReadStrings, WriteStrings)
 		return nil
 	}
@@ -95,9 +95,6 @@ func (b *builder) slice(c *codec) error {
 		n := r.Length(max(e.min, 1)) // at least 1 byte an element (spec §9.2)
 		if n < 0 {
 			v.SetZero()
-			return
-		}
-		if c.enter && !r.EnterStruct() {
 			return
 		}
 		capacity := r.SliceCap(n, elemSize)
@@ -113,9 +110,6 @@ func (b *builder) slice(c *codec) error {
 				break
 			}
 		}
-		if c.enter {
-			r.ExitStruct()
-		}
 		if r.err == nil {
 			v.Set(s)
 		}
@@ -127,14 +121,8 @@ func (b *builder) slice(c *codec) error {
 		}
 		n := v.Len()
 		w.Length(n)
-		if c.enter && !w.EnterStruct() {
-			return
-		}
 		for i := 0; i < n && w.err == nil; i++ {
 			e.write(w, v.Index(i))
-		}
-		if c.enter {
-			w.ExitStruct()
 		}
 	}
 	return nil
@@ -279,7 +267,7 @@ func (b *builder) mapCodec(c *codec) error {
 		pairMin += vc.min
 		slot += int(vt.Size())
 	}
-	if f, ok := fastMaps[t]; ok && b.fast && !c.enter {
+	if f, ok := fastMaps[t]; ok && b.fast {
 		c.read, c.write = f.codecs(pairMin)
 		return nil
 	}
@@ -287,9 +275,6 @@ func (b *builder) mapCodec(c *codec) error {
 		n := r.Length(pairMin)
 		if n < 0 {
 			v.SetZero()
-			return
-		}
-		if c.enter && !r.EnterStruct() {
 			return
 		}
 		m := reflect.MakeMapWithSize(t, r.capacity(n, slot))
@@ -314,9 +299,6 @@ func (b *builder) mapCodec(c *codec) error {
 			}
 			nan = nan || !k.Equal(k)
 		}
-		if c.enter {
-			r.ExitStruct()
-		}
 		if r.err == nil {
 			v.Set(m)
 		}
@@ -327,9 +309,6 @@ func (b *builder) mapCodec(c *codec) error {
 			return
 		}
 		w.Length(v.Len())
-		if c.enter && !w.EnterStruct() {
-			return
-		}
 		// The pairs copied out once (two slices, no allocation per pair), then written in key order.
 		n := v.Len()
 		keys := reflect.MakeSlice(reflect.SliceOf(kt), n, n)
@@ -353,9 +332,6 @@ func (b *builder) mapCodec(c *codec) error {
 			if vc != nil {
 				vc.write(w, vals.Index(i))
 			}
-		}
-		if c.enter {
-			w.ExitStruct()
 		}
 	}
 	return nil

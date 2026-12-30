@@ -618,7 +618,7 @@ export class NinoReader {
     if (depth === 0 && this.deferrals !== null) this.readTop();
   }
 
-  /** Generated code: opens the body of a struct that can hold itself, which no class body counts. */
+  /** Generated code: opens the body of a struct that can hold itself, counted with the open class bodies. */
   enterStruct(): void {
     if (++this.structs + this.depth > maxDepth) throw tooDeep();
   }

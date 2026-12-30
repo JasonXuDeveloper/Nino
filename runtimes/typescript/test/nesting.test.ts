@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { deserialize, NinoError, serialize } from "../src/nino.ts";
 import {
-  chain, Chain, ChainCodec, int32, Nest, NestCodec, Record, RecordCodec, tolerant, TolerantCodec, values,
+  chain, Chain, ChainCodec, Coupling, CouplingCodec, Hook, HookCodec, int32, Nest, NestCodec, Record, RecordCodec, tolerant, TolerantCodec, values,
 } from "./codecs.ts";
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
@@ -72,6 +72,23 @@ describe("deep nesting", () => {
     for (let i = 1; i < 100000; i++) forged.push(...int32(i), ...int32(1));
     forged.push(...int32(100000), ...int32(-1));
     assert.throws(() => deserialize(NestCodec, Uint8Array.from(forged)), NinoError);
+  });
+
+  it("counts a struct beside the class it holds itself through: two of the 512 a level", () => {
+    const hook = (n: number) => {
+      let v = Object.assign(new Hook(), { value: n });
+      for (let i = n - 1; i > 0; i--) v = Object.assign(new Hook(), { value: i, next: Object.assign(new Coupling(), { hook: v }) });
+      return v;
+    };
+    // 256 structs with 255 classes between them; one more of each is 513.
+    const bytes = serialize(HookCodec, hook(256));
+    assert.equal(deserialize(HookCodec, bytes).value, 1);
+    assert.throws(() => serialize(HookCodec, hook(257)), NinoError);
+    assert.throws(() => deserialize(HookCodec, Uint8Array.from([...int32(0), 1, ...bytes])), NinoError);
+    // The class first: its body is refused with 512 open, though only half of them are classes.
+    const coupling = (n: number) => Object.assign(new Coupling(), { hook: hook(n) });
+    assert.equal(deserialize(CouplingCodec, serialize(CouplingCodec, coupling(256)))!.hook.value, 1);
+    assert.throws(() => serialize(CouplingCodec, coupling(257)), NinoError);
   });
 
   it("rejects cycles, short or long, instead of writing forever", () => {
