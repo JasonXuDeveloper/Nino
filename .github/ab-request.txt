@@ -1300,7 +1300,7 @@ typescript d9a715b9 d9a715b9 *UnionArray # 328 ts unions, Node
 # done (run 44458051073): typescript 63ef558b 2b715410 UnionArray|TaggedUnionArray # 387 TypeScript only ambiguous cases wrapped
 # done (run 44458051073): typescript 63ef558b 63ef558b UnionArray|TaggedUnionArray # 387 TypeScript unboxing floor
 # #637: one rule for which structs and unions count their nesting; slots read in frames of their own in Rust.
-rust f8834b5267d1039319f1293abef98b8e52f23692 eb25d902670fa2d325908e180ff3af43928e7349 ^[A-Za-z0-9]+/(serialize|deserialize)/nino$ # 637 Rust, every case
-rust f8834b5267d1039319f1293abef98b8e52f23692 f8834b5267d1039319f1293abef98b8e52f23692 ^[A-Za-z0-9]+/(serialize|deserialize)/nino$ # 637 Rust floor
-go#8 f8834b5267d1039319f1293abef98b8e52f23692 eb25d902670fa2d325908e180ff3af43928e7349 ^Benchmark(Serialize|Deserialize)$/^(UnionArray|TaggedUnionArray)$/^Nino$ # 637 Go unions
-go#8 f8834b5267d1039319f1293abef98b8e52f23692 f8834b5267d1039319f1293abef98b8e52f23692 ^Benchmark(Serialize|Deserialize)$/^(UnionArray|TaggedUnionArray)$/^Nino$ # 637 Go floor
+# done (run 52720054279): rust f8834b5267d1039319f1293abef98b8e52f23692 eb25d902670fa2d325908e180ff3af43928e7349 ^[A-Za-z0-9]+/(serialize|deserialize)/nino$ # 637 Rust, every case
+# done (run 52720054279): rust f8834b5267d1039319f1293abef98b8e52f23692 f8834b5267d1039319f1293abef98b8e52f23692 ^[A-Za-z0-9]+/(serialize|deserialize)/nino$ # 637 Rust floor
+# done (run 52720054279): go#8 f8834b5267d1039319f1293abef98b8e52f23692 eb25d902670fa2d325908e180ff3af43928e7349 ^Benchmark(Serialize|Deserialize)$/^(UnionArray|TaggedUnionArray)$/^Nino$ # 637 Go unions
+# done (run 52720054279): go#8 f8834b5267d1039319f1293abef98b8e52f23692 f8834b5267d1039319f1293abef98b8e52f23692 ^Benchmark(Serialize|Deserialize)$/^(UnionArray|TaggedUnionArray)$/^Nino$ # 637 Go floor
