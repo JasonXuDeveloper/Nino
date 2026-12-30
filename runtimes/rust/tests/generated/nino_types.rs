@@ -3008,7 +3008,7 @@ impl NinoRead for Choice {
         if id == 0 {
             return Ok(Self::Empty);
         }
-        // A case can hold the union again: each level counts toward the depth limit.
+        // The union can hold itself: each level counts toward the depth limit.
         r.enter_struct()?;
         let value = Self::read_case(r, id);
         r.exit_struct();
@@ -3020,27 +3020,45 @@ impl NinoWrite for Choice {
         match self {
             Self::Int32(v) => {
                 w.i32(546808484);
-                w.write(v)
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
             }
             Self::String(v) if v.is_some() => {
                 w.i32(-65934901);
-                w.write(v)
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
             }
             Self::Point(v) if v.is_some() => {
                 w.i32(-1773443910);
-                w.write(v)
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
             }
             Self::Animal(v) if v.is_some() => {
                 w.i32(-749123728);
-                w.write(v)
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
             }
             Self::ListInt32(v) if v.is_some() => {
                 w.i32(-217079013);
-                w.write(v)
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
             }
             Self::NullableInt64(v) if v.is_some() => {
                 w.i32(1279255967);
-                w.write(v)
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
             }
             _ => {
                 w.i32(0);
@@ -7683,7 +7701,7 @@ impl NinoRead for UnionTree {
         if id == 0 {
             return Ok(Self::Empty);
         }
-        // A case can hold the union again: each level counts toward the depth limit.
+        // The union can hold itself: each level counts toward the depth limit.
         r.enter_struct()?;
         let value = Self::read_case(r, id);
         r.exit_struct();
@@ -7695,11 +7713,17 @@ impl NinoWrite for UnionTree {
         match self {
             Self::UnionTreeArray(v) if v.is_some() => {
                 w.i32(1950069485);
-                w.write(v)
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
             }
             Self::Int64(v) => {
                 w.i32(337757159);
-                w.write(v)
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
             }
             _ => {
                 w.i32(0);
@@ -8563,663 +8587,663 @@ impl NinoRead for AnyObject {
         let mark = r.defer_mark();
         let reused = match slot {
             Some(Self::AnimalSlot(v)) if id == AnimalSlot::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Bag(v)) if id == Bag::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BagHolder(v)) if id == BagHolder::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BclRaw(v)) if id == BclRaw::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BclRawHost(v)) if id == BclRawHost::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BclRawNullables(v)) if id == BclRawNullables::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BclRawOffset(v)) if id == BclRawOffset::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BigSlot(v)) if id == BigSlot::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BigValues(v)) if id == BigValues::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BlueLink(v)) if id == BlueLink::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BoolArray(v)) if id == BoolArray::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BoolValue(v)) if id == BoolValue::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BufferedLabel(v)) if id == BufferedLabel::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::ByteArray(v)) if id == ByteArray::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Bytes(v)) if id == Bytes::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Cat(v)) if id == Cat::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Chain(v)) if id == Chain::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Choice(v)) if id == Choice::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Circle(v)) if id == Circle::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Collections(v)) if id == Collections::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Dates(v)) if id == Dates::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Dog(v)) if id == Dog::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::DogSlot(v)) if id == DogSlot::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Empties(v)) if id == Empties::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Empty(v)) if id == Empty::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::EmptyStruct(v)) if id == EmptyStruct::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Enums(v)) if id == Enums::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::FiveSevens(v)) if id == FiveSevens::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::FixedBuffers(v)) if id == FixedBuffers::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Floats(v)) if id == Floats::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::GenericSlots(v)) if id == GenericSlots::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Grid(v)) if id == Grid::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::HoldsBuffers(v)) if id == HoldsBuffers::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::HoldsInline(v)) if id == HoldsInline::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::InlineArrays(v)) if id == InlineArrays::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Inner(v)) if id == Inner::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::IntArray(v)) if id == IntArray::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::IntMap(v)) if id == IntMap::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::IntSet(v)) if id == IntSet::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::IntShelf(v)) if id == IntShelf::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Integers(v)) if id == Integers::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::KeyedBag(v)) if id == KeyedBag::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::KeyedBuffers(v)) if id == KeyedBuffers::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::KeyedChain(v)) if id == KeyedChain::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::KeyedHolder(v)) if id == KeyedHolder::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::KeyedStruct(v)) if id == KeyedStruct::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::KeyedV1(v)) if id == KeyedV1::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::KeyedV2(v)) if id == KeyedV2::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Label(v)) if id == Label::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::LongList(v)) if id == LongList::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::MaybeInt(v)) if id == MaybeInt::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::MaybeIntArray(v)) if id == MaybeIntArray::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::MaybeIntGrid(v)) if id == MaybeIntGrid::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::MaybeIntSet(v)) if id == MaybeIntSet::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Middle(v)) if id == Middle::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Mixed(v)) if id == Mixed::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Nested(v)) if id == Nested::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::NinoNullableFields(v)) if id == NinoNullableFields::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::NinoNullableRuns(v)) if id == NinoNullableRuns::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::NinoNullables(v)) if id == NinoNullables::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::NullableSequences(v)) if id == NullableSequences::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::NullableSlotRuns(v)) if id == NullableSlotRuns::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::NullableTwins(v)) if id == NullableTwins::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Nullables(v)) if id == Nullables::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::ObjectSlot(v)) if id == ObjectSlot::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Outer(v)) if id == Outer::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Packed(v)) if id == Packed::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Padded(v)) if id == Padded::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::PaddedArray(v)) if id == PaddedArray::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Plain(v)) if id == Plain::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Point(v)) if id == Point::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::PointList(v)) if id == PointList::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::PointSet(v)) if id == PointSet::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Puppy(v)) if id == Puppy::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Quad(v)) if id == Quad::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::RawOptional(v)) if id == RawOptional::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::RawOptionals(v)) if id == RawOptionals::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::RecordChain(v)) if id == RecordChain::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::RedLink(v)) if id == RedLink::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Scalars(v)) if id == Scalars::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Seven(v)) if id == Seven::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::ShapeSlot(v)) if id == ShapeSlot::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Sized(v)) if id == Sized::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::SortedMap(v)) if id == SortedMap::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Square(v)) if id == Square::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::StringCollections(v)) if id == StringCollections::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::StringList(v)) if id == StringList::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::StringMap(v)) if id == StringMap::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::StringSet(v)) if id == StringSet::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Strings(v)) if id == Strings::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Structs(v)) if id == Structs::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TextValue(v)) if id == TextValue::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantBag(v)) if id == TolerantBag::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantBase(v)) if id == TolerantBase::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantChain(v)) if id == TolerantChain::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantEmpty(v)) if id == TolerantEmpty::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantHolder(v)) if id == TolerantHolder::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantLeaf(v)) if id == TolerantLeaf::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantRoot(v)) if id == TolerantRoot::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantV1(v)) if id == TolerantV1::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TolerantV2(v)) if id == TolerantV2::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TrackedHolder(v)) if id == TrackedHolder::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TrackedMix(v)) if id == TrackedMix::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TreeHolder(v)) if id == TreeHolder::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::TreeNode(v)) if id == TreeNode::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::UnionTree(v)) if id == UnionTree::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Unions(v)) if id == Unions::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Utf8Value(v)) if id == Utf8Value::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Vec2(v)) if id == Vec2::NINO_TYPE_ID => {
-                r.read_into(&mut **v)?;
+                r.read_into_apart(&mut **v)?;
                 true
             }
             Some(Self::VersionSlot(v)) if id == VersionSlot::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::WrappedArgs(v)) if id == WrappedArgs::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::Zoo(v)) if id == Zoo::NINO_TYPE_ID => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BoxVec2(v)) if id == -1580784064 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BoxListPoint(v)) if id == -1116656767 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BoxInt32(v)) if id == -794599344 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::BoxString(v)) if id == -110345065 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::CrateInt32(v)) if id == -770690324 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::CrateString(v)) if id == 989625803 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::HolderInt64(v)) if id == -1379224514 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::LabeledCrateInt32(v)) if id == 1806773763 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::LabeledCrateString(v)) if id == 1781842924 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::ListShelfInt32(v)) if id == 2091348491 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::ListShelfString(v)) if id == 511115764 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::WrapDictionaryInt32NullableDouble(v)) if id == -496086954 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::WrapHashSetNullableInt32(v)) if id == -1735446292 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::WrapKeyValuePair(v)) if id == -1769649858 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::WrapListKeyValuePairInt32String(v)) if id == -1513080785 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::WrapListNullableVec2(v)) if id == -261423298 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::WrapListNullableInt32(v)) if id == 1607602110 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             Some(Self::WrapNullable(v)) if id == 1978865399 => {
-                r.read_class_into(&mut **v)?;
+                r.read_class_into_apart(&mut **v)?;
                 true
             }
             _ => false,
         };
         if !reused {
             *slot = Some(match id {
-                AnimalSlot::NINO_TYPE_ID => Self::AnimalSlot(Box::new(r.read_class()?)),
-                Bag::NINO_TYPE_ID => Self::Bag(Box::new(r.read_class()?)),
-                BagHolder::NINO_TYPE_ID => Self::BagHolder(Box::new(r.read_class()?)),
-                BclRaw::NINO_TYPE_ID => Self::BclRaw(Box::new(r.read_class()?)),
-                BclRawHost::NINO_TYPE_ID => Self::BclRawHost(Box::new(r.read_class()?)),
-                BclRawNullables::NINO_TYPE_ID => Self::BclRawNullables(Box::new(r.read_class()?)),
-                BclRawOffset::NINO_TYPE_ID => Self::BclRawOffset(Box::new(r.read_class()?)),
-                BigSlot::NINO_TYPE_ID => Self::BigSlot(Box::new(r.read_class()?)),
-                BigValues::NINO_TYPE_ID => Self::BigValues(Box::new(r.read_class()?)),
-                BlueLink::NINO_TYPE_ID => Self::BlueLink(Box::new(r.read_class()?)),
-                BoolArray::NINO_TYPE_ID => Self::BoolArray(Box::new(r.read_class()?)),
-                BoolValue::NINO_TYPE_ID => Self::BoolValue(Box::new(r.read_class()?)),
-                BufferedLabel::NINO_TYPE_ID => Self::BufferedLabel(Box::new(r.read()?)),
-                ByteArray::NINO_TYPE_ID => Self::ByteArray(Box::new(r.read_class()?)),
-                Bytes::NINO_TYPE_ID => Self::Bytes(Box::new(r.read_class()?)),
-                Cat::NINO_TYPE_ID => Self::Cat(Box::new(r.read_class()?)),
-                Chain::NINO_TYPE_ID => Self::Chain(Box::new(r.read_class()?)),
-                Choice::NINO_TYPE_ID => Self::Choice(Box::new(r.read()?)),
-                Circle::NINO_TYPE_ID => Self::Circle(Box::new(r.read_class()?)),
-                Collections::NINO_TYPE_ID => Self::Collections(Box::new(r.read_class()?)),
-                Dates::NINO_TYPE_ID => Self::Dates(Box::new(r.read_class()?)),
-                Dog::NINO_TYPE_ID => Self::Dog(Box::new(r.read_class()?)),
-                DogSlot::NINO_TYPE_ID => Self::DogSlot(Box::new(r.read_class()?)),
-                Empties::NINO_TYPE_ID => Self::Empties(Box::new(r.read_class()?)),
-                Empty::NINO_TYPE_ID => Self::Empty(Box::new(r.read_class()?)),
-                EmptyStruct::NINO_TYPE_ID => Self::EmptyStruct(Box::new(r.read()?)),
-                Enums::NINO_TYPE_ID => Self::Enums(Box::new(r.read_class()?)),
-                FiveSevens::NINO_TYPE_ID => Self::FiveSevens(Box::new(r.read()?)),
-                FixedBuffers::NINO_TYPE_ID => Self::FixedBuffers(Box::new(r.read_class()?)),
-                Floats::NINO_TYPE_ID => Self::Floats(Box::new(r.read_class()?)),
-                GenericSlots::NINO_TYPE_ID => Self::GenericSlots(Box::new(r.read_class()?)),
-                Grid::NINO_TYPE_ID => Self::Grid(Box::new(r.read_class()?)),
-                HoldsBuffers::NINO_TYPE_ID => Self::HoldsBuffers(Box::new(r.read()?)),
-                HoldsInline::NINO_TYPE_ID => Self::HoldsInline(Box::new(r.read()?)),
-                InlineArrays::NINO_TYPE_ID => Self::InlineArrays(Box::new(r.read_class()?)),
-                Inner::NINO_TYPE_ID => Self::Inner(Box::new(r.read_class()?)),
-                IntArray::NINO_TYPE_ID => Self::IntArray(Box::new(r.read_class()?)),
-                IntMap::NINO_TYPE_ID => Self::IntMap(Box::new(r.read_class()?)),
-                IntSet::NINO_TYPE_ID => Self::IntSet(Box::new(r.read_class()?)),
-                IntShelf::NINO_TYPE_ID => Self::IntShelf(Box::new(r.read_class()?)),
-                Integers::NINO_TYPE_ID => Self::Integers(Box::new(r.read_class()?)),
-                KeyedBag::NINO_TYPE_ID => Self::KeyedBag(Box::new(r.read_class()?)),
-                KeyedBuffers::NINO_TYPE_ID => Self::KeyedBuffers(Box::new(r.read()?)),
-                KeyedChain::NINO_TYPE_ID => Self::KeyedChain(Box::new(r.read_class()?)),
-                KeyedHolder::NINO_TYPE_ID => Self::KeyedHolder(Box::new(r.read_class()?)),
-                KeyedStruct::NINO_TYPE_ID => Self::KeyedStruct(Box::new(r.read()?)),
-                KeyedV1::NINO_TYPE_ID => Self::KeyedV1(Box::new(r.read_class()?)),
-                KeyedV2::NINO_TYPE_ID => Self::KeyedV2(Box::new(r.read_class()?)),
-                Label::NINO_TYPE_ID => Self::Label(Box::new(r.read()?)),
-                LongList::NINO_TYPE_ID => Self::LongList(Box::new(r.read_class()?)),
-                MaybeInt::NINO_TYPE_ID => Self::MaybeInt(Box::new(r.read_class()?)),
-                MaybeIntArray::NINO_TYPE_ID => Self::MaybeIntArray(Box::new(r.read_class()?)),
-                MaybeIntGrid::NINO_TYPE_ID => Self::MaybeIntGrid(Box::new(r.read_class()?)),
-                MaybeIntSet::NINO_TYPE_ID => Self::MaybeIntSet(Box::new(r.read_class()?)),
-                Middle::NINO_TYPE_ID => Self::Middle(Box::new(r.read_class()?)),
-                Mixed::NINO_TYPE_ID => Self::Mixed(Box::new(r.read()?)),
-                Nested::NINO_TYPE_ID => Self::Nested(Box::new(r.read()?)),
-                NinoNullableFields::NINO_TYPE_ID => Self::NinoNullableFields(Box::new(r.read()?)),
-                NinoNullableRuns::NINO_TYPE_ID => Self::NinoNullableRuns(Box::new(r.read_class()?)),
-                NinoNullables::NINO_TYPE_ID => Self::NinoNullables(Box::new(r.read_class()?)),
-                NullableSequences::NINO_TYPE_ID => Self::NullableSequences(Box::new(r.read_class()?)),
-                NullableSlotRuns::NINO_TYPE_ID => Self::NullableSlotRuns(Box::new(r.read_class()?)),
-                NullableTwins::NINO_TYPE_ID => Self::NullableTwins(Box::new(r.read_class()?)),
-                Nullables::NINO_TYPE_ID => Self::Nullables(Box::new(r.read_class()?)),
-                ObjectSlot::NINO_TYPE_ID => Self::ObjectSlot(Box::new(r.read_class()?)),
-                Outer::NINO_TYPE_ID => Self::Outer(Box::new(r.read_class()?)),
-                Packed::NINO_TYPE_ID => Self::Packed(Box::new(r.read()?)),
-                Padded::NINO_TYPE_ID => Self::Padded(Box::new(r.read()?)),
-                PaddedArray::NINO_TYPE_ID => Self::PaddedArray(Box::new(r.read_class()?)),
-                Plain::NINO_TYPE_ID => Self::Plain(Box::new(r.read_class()?)),
-                Point::NINO_TYPE_ID => Self::Point(Box::new(r.read_class()?)),
-                PointList::NINO_TYPE_ID => Self::PointList(Box::new(r.read_class()?)),
-                PointSet::NINO_TYPE_ID => Self::PointSet(Box::new(r.read_class()?)),
-                Puppy::NINO_TYPE_ID => Self::Puppy(Box::new(r.read_class()?)),
-                Quad::NINO_TYPE_ID => Self::Quad(Box::new(r.read()?)),
-                RawOptional::NINO_TYPE_ID => Self::RawOptional(Box::new(r.read()?)),
-                RawOptionals::NINO_TYPE_ID => Self::RawOptionals(Box::new(r.read_class()?)),
-                RecordChain::NINO_TYPE_ID => Self::RecordChain(Box::new(r.read_class()?)),
-                RedLink::NINO_TYPE_ID => Self::RedLink(Box::new(r.read_class()?)),
-                Scalars::NINO_TYPE_ID => Self::Scalars(Box::new(r.read_class()?)),
-                Seven::NINO_TYPE_ID => Self::Seven(Box::new(r.read()?)),
-                ShapeSlot::NINO_TYPE_ID => Self::ShapeSlot(Box::new(r.read_class()?)),
-                Sized::NINO_TYPE_ID => Self::Sized(Box::new(r.read()?)),
-                SortedMap::NINO_TYPE_ID => Self::SortedMap(Box::new(r.read_class()?)),
-                Square::NINO_TYPE_ID => Self::Square(Box::new(r.read_class()?)),
-                StringCollections::NINO_TYPE_ID => Self::StringCollections(Box::new(r.read_class()?)),
-                StringList::NINO_TYPE_ID => Self::StringList(Box::new(r.read_class()?)),
-                StringMap::NINO_TYPE_ID => Self::StringMap(Box::new(r.read_class()?)),
-                StringSet::NINO_TYPE_ID => Self::StringSet(Box::new(r.read_class()?)),
-                Strings::NINO_TYPE_ID => Self::Strings(Box::new(r.read_class()?)),
-                Structs::NINO_TYPE_ID => Self::Structs(Box::new(r.read_class()?)),
-                TextValue::NINO_TYPE_ID => Self::TextValue(Box::new(r.read_class()?)),
-                TolerantBag::NINO_TYPE_ID => Self::TolerantBag(Box::new(r.read_class()?)),
-                TolerantBase::NINO_TYPE_ID => Self::TolerantBase(Box::new(r.read_class()?)),
-                TolerantChain::NINO_TYPE_ID => Self::TolerantChain(Box::new(r.read_class()?)),
-                TolerantEmpty::NINO_TYPE_ID => Self::TolerantEmpty(Box::new(r.read_class()?)),
-                TolerantHolder::NINO_TYPE_ID => Self::TolerantHolder(Box::new(r.read_class()?)),
-                TolerantLeaf::NINO_TYPE_ID => Self::TolerantLeaf(Box::new(r.read_class()?)),
-                TolerantRoot::NINO_TYPE_ID => Self::TolerantRoot(Box::new(r.read_class()?)),
-                TolerantV1::NINO_TYPE_ID => Self::TolerantV1(Box::new(r.read_class()?)),
-                TolerantV2::NINO_TYPE_ID => Self::TolerantV2(Box::new(r.read_class()?)),
+                AnimalSlot::NINO_TYPE_ID => Self::AnimalSlot(r.read_class_boxed_apart()?),
+                Bag::NINO_TYPE_ID => Self::Bag(r.read_class_boxed_apart()?),
+                BagHolder::NINO_TYPE_ID => Self::BagHolder(r.read_class_boxed_apart()?),
+                BclRaw::NINO_TYPE_ID => Self::BclRaw(r.read_class_boxed_apart()?),
+                BclRawHost::NINO_TYPE_ID => Self::BclRawHost(r.read_class_boxed_apart()?),
+                BclRawNullables::NINO_TYPE_ID => Self::BclRawNullables(r.read_class_boxed_apart()?),
+                BclRawOffset::NINO_TYPE_ID => Self::BclRawOffset(r.read_class_boxed_apart()?),
+                BigSlot::NINO_TYPE_ID => Self::BigSlot(r.read_class_boxed_apart()?),
+                BigValues::NINO_TYPE_ID => Self::BigValues(r.read_class_boxed_apart()?),
+                BlueLink::NINO_TYPE_ID => Self::BlueLink(r.read_class_boxed_apart()?),
+                BoolArray::NINO_TYPE_ID => Self::BoolArray(r.read_class_boxed_apart()?),
+                BoolValue::NINO_TYPE_ID => Self::BoolValue(r.read_class_boxed_apart()?),
+                BufferedLabel::NINO_TYPE_ID => Self::BufferedLabel(r.read_boxed_apart()?),
+                ByteArray::NINO_TYPE_ID => Self::ByteArray(r.read_class_boxed_apart()?),
+                Bytes::NINO_TYPE_ID => Self::Bytes(r.read_class_boxed_apart()?),
+                Cat::NINO_TYPE_ID => Self::Cat(r.read_class_boxed_apart()?),
+                Chain::NINO_TYPE_ID => Self::Chain(r.read_class_boxed_apart()?),
+                Choice::NINO_TYPE_ID => Self::Choice(r.read_boxed_apart()?),
+                Circle::NINO_TYPE_ID => Self::Circle(r.read_class_boxed_apart()?),
+                Collections::NINO_TYPE_ID => Self::Collections(r.read_class_boxed_apart()?),
+                Dates::NINO_TYPE_ID => Self::Dates(r.read_class_boxed_apart()?),
+                Dog::NINO_TYPE_ID => Self::Dog(r.read_class_boxed_apart()?),
+                DogSlot::NINO_TYPE_ID => Self::DogSlot(r.read_class_boxed_apart()?),
+                Empties::NINO_TYPE_ID => Self::Empties(r.read_class_boxed_apart()?),
+                Empty::NINO_TYPE_ID => Self::Empty(r.read_class_boxed_apart()?),
+                EmptyStruct::NINO_TYPE_ID => Self::EmptyStruct(r.read_boxed_apart()?),
+                Enums::NINO_TYPE_ID => Self::Enums(r.read_class_boxed_apart()?),
+                FiveSevens::NINO_TYPE_ID => Self::FiveSevens(r.read_boxed_apart()?),
+                FixedBuffers::NINO_TYPE_ID => Self::FixedBuffers(r.read_class_boxed_apart()?),
+                Floats::NINO_TYPE_ID => Self::Floats(r.read_class_boxed_apart()?),
+                GenericSlots::NINO_TYPE_ID => Self::GenericSlots(r.read_class_boxed_apart()?),
+                Grid::NINO_TYPE_ID => Self::Grid(r.read_class_boxed_apart()?),
+                HoldsBuffers::NINO_TYPE_ID => Self::HoldsBuffers(r.read_boxed_apart()?),
+                HoldsInline::NINO_TYPE_ID => Self::HoldsInline(r.read_boxed_apart()?),
+                InlineArrays::NINO_TYPE_ID => Self::InlineArrays(r.read_class_boxed_apart()?),
+                Inner::NINO_TYPE_ID => Self::Inner(r.read_class_boxed_apart()?),
+                IntArray::NINO_TYPE_ID => Self::IntArray(r.read_class_boxed_apart()?),
+                IntMap::NINO_TYPE_ID => Self::IntMap(r.read_class_boxed_apart()?),
+                IntSet::NINO_TYPE_ID => Self::IntSet(r.read_class_boxed_apart()?),
+                IntShelf::NINO_TYPE_ID => Self::IntShelf(r.read_class_boxed_apart()?),
+                Integers::NINO_TYPE_ID => Self::Integers(r.read_class_boxed_apart()?),
+                KeyedBag::NINO_TYPE_ID => Self::KeyedBag(r.read_class_boxed_apart()?),
+                KeyedBuffers::NINO_TYPE_ID => Self::KeyedBuffers(r.read_boxed_apart()?),
+                KeyedChain::NINO_TYPE_ID => Self::KeyedChain(r.read_class_boxed_apart()?),
+                KeyedHolder::NINO_TYPE_ID => Self::KeyedHolder(r.read_class_boxed_apart()?),
+                KeyedStruct::NINO_TYPE_ID => Self::KeyedStruct(r.read_boxed_apart()?),
+                KeyedV1::NINO_TYPE_ID => Self::KeyedV1(r.read_class_boxed_apart()?),
+                KeyedV2::NINO_TYPE_ID => Self::KeyedV2(r.read_class_boxed_apart()?),
+                Label::NINO_TYPE_ID => Self::Label(r.read_boxed_apart()?),
+                LongList::NINO_TYPE_ID => Self::LongList(r.read_class_boxed_apart()?),
+                MaybeInt::NINO_TYPE_ID => Self::MaybeInt(r.read_class_boxed_apart()?),
+                MaybeIntArray::NINO_TYPE_ID => Self::MaybeIntArray(r.read_class_boxed_apart()?),
+                MaybeIntGrid::NINO_TYPE_ID => Self::MaybeIntGrid(r.read_class_boxed_apart()?),
+                MaybeIntSet::NINO_TYPE_ID => Self::MaybeIntSet(r.read_class_boxed_apart()?),
+                Middle::NINO_TYPE_ID => Self::Middle(r.read_class_boxed_apart()?),
+                Mixed::NINO_TYPE_ID => Self::Mixed(r.read_boxed_apart()?),
+                Nested::NINO_TYPE_ID => Self::Nested(r.read_boxed_apart()?),
+                NinoNullableFields::NINO_TYPE_ID => Self::NinoNullableFields(r.read_boxed_apart()?),
+                NinoNullableRuns::NINO_TYPE_ID => Self::NinoNullableRuns(r.read_class_boxed_apart()?),
+                NinoNullables::NINO_TYPE_ID => Self::NinoNullables(r.read_class_boxed_apart()?),
+                NullableSequences::NINO_TYPE_ID => Self::NullableSequences(r.read_class_boxed_apart()?),
+                NullableSlotRuns::NINO_TYPE_ID => Self::NullableSlotRuns(r.read_class_boxed_apart()?),
+                NullableTwins::NINO_TYPE_ID => Self::NullableTwins(r.read_class_boxed_apart()?),
+                Nullables::NINO_TYPE_ID => Self::Nullables(r.read_class_boxed_apart()?),
+                ObjectSlot::NINO_TYPE_ID => Self::ObjectSlot(r.read_class_boxed_apart()?),
+                Outer::NINO_TYPE_ID => Self::Outer(r.read_class_boxed_apart()?),
+                Packed::NINO_TYPE_ID => Self::Packed(r.read_boxed_apart()?),
+                Padded::NINO_TYPE_ID => Self::Padded(r.read_boxed_apart()?),
+                PaddedArray::NINO_TYPE_ID => Self::PaddedArray(r.read_class_boxed_apart()?),
+                Plain::NINO_TYPE_ID => Self::Plain(r.read_class_boxed_apart()?),
+                Point::NINO_TYPE_ID => Self::Point(r.read_class_boxed_apart()?),
+                PointList::NINO_TYPE_ID => Self::PointList(r.read_class_boxed_apart()?),
+                PointSet::NINO_TYPE_ID => Self::PointSet(r.read_class_boxed_apart()?),
+                Puppy::NINO_TYPE_ID => Self::Puppy(r.read_class_boxed_apart()?),
+                Quad::NINO_TYPE_ID => Self::Quad(r.read_boxed_apart()?),
+                RawOptional::NINO_TYPE_ID => Self::RawOptional(r.read_boxed_apart()?),
+                RawOptionals::NINO_TYPE_ID => Self::RawOptionals(r.read_class_boxed_apart()?),
+                RecordChain::NINO_TYPE_ID => Self::RecordChain(r.read_class_boxed_apart()?),
+                RedLink::NINO_TYPE_ID => Self::RedLink(r.read_class_boxed_apart()?),
+                Scalars::NINO_TYPE_ID => Self::Scalars(r.read_class_boxed_apart()?),
+                Seven::NINO_TYPE_ID => Self::Seven(r.read_boxed_apart()?),
+                ShapeSlot::NINO_TYPE_ID => Self::ShapeSlot(r.read_class_boxed_apart()?),
+                Sized::NINO_TYPE_ID => Self::Sized(r.read_boxed_apart()?),
+                SortedMap::NINO_TYPE_ID => Self::SortedMap(r.read_class_boxed_apart()?),
+                Square::NINO_TYPE_ID => Self::Square(r.read_class_boxed_apart()?),
+                StringCollections::NINO_TYPE_ID => Self::StringCollections(r.read_class_boxed_apart()?),
+                StringList::NINO_TYPE_ID => Self::StringList(r.read_class_boxed_apart()?),
+                StringMap::NINO_TYPE_ID => Self::StringMap(r.read_class_boxed_apart()?),
+                StringSet::NINO_TYPE_ID => Self::StringSet(r.read_class_boxed_apart()?),
+                Strings::NINO_TYPE_ID => Self::Strings(r.read_class_boxed_apart()?),
+                Structs::NINO_TYPE_ID => Self::Structs(r.read_class_boxed_apart()?),
+                TextValue::NINO_TYPE_ID => Self::TextValue(r.read_class_boxed_apart()?),
+                TolerantBag::NINO_TYPE_ID => Self::TolerantBag(r.read_class_boxed_apart()?),
+                TolerantBase::NINO_TYPE_ID => Self::TolerantBase(r.read_class_boxed_apart()?),
+                TolerantChain::NINO_TYPE_ID => Self::TolerantChain(r.read_class_boxed_apart()?),
+                TolerantEmpty::NINO_TYPE_ID => Self::TolerantEmpty(r.read_class_boxed_apart()?),
+                TolerantHolder::NINO_TYPE_ID => Self::TolerantHolder(r.read_class_boxed_apart()?),
+                TolerantLeaf::NINO_TYPE_ID => Self::TolerantLeaf(r.read_class_boxed_apart()?),
+                TolerantRoot::NINO_TYPE_ID => Self::TolerantRoot(r.read_class_boxed_apart()?),
+                TolerantV1::NINO_TYPE_ID => Self::TolerantV1(r.read_class_boxed_apart()?),
+                TolerantV2::NINO_TYPE_ID => Self::TolerantV2(r.read_class_boxed_apart()?),
                 Tracked::NINO_TYPE_ID => Self::Tracked(r.read_shared_after_id()?),
-                TrackedHolder::NINO_TYPE_ID => Self::TrackedHolder(Box::new(r.read_class()?)),
+                TrackedHolder::NINO_TYPE_ID => Self::TrackedHolder(r.read_class_boxed_apart()?),
                 TrackedLeaf::NINO_TYPE_ID => Self::TrackedLeaf(r.read_shared_after_id()?),
-                TrackedMix::NINO_TYPE_ID => Self::TrackedMix(Box::new(r.read_class()?)),
+                TrackedMix::NINO_TYPE_ID => Self::TrackedMix(r.read_class_boxed_apart()?),
                 TrackedNode::NINO_TYPE_ID => Self::TrackedNode(r.read_shared_after_id()?),
                 TrackedTolerant::NINO_TYPE_ID => Self::TrackedTolerant(r.read_shared_after_id()?),
-                TreeHolder::NINO_TYPE_ID => Self::TreeHolder(Box::new(r.read_class()?)),
-                TreeNode::NINO_TYPE_ID => Self::TreeNode(Box::new(r.read_class()?)),
-                UnionTree::NINO_TYPE_ID => Self::UnionTree(Box::new(r.read()?)),
-                Unions::NINO_TYPE_ID => Self::Unions(Box::new(r.read_class()?)),
-                Utf8Value::NINO_TYPE_ID => Self::Utf8Value(Box::new(r.read_class()?)),
-                Vec2::NINO_TYPE_ID => Self::Vec2(Box::new(r.read()?)),
-                VersionSlot::NINO_TYPE_ID => Self::VersionSlot(Box::new(r.read_class()?)),
-                WrappedArgs::NINO_TYPE_ID => Self::WrappedArgs(Box::new(r.read_class()?)),
-                Zoo::NINO_TYPE_ID => Self::Zoo(Box::new(r.read_class()?)),
-                -1580784064 => Self::BoxVec2(Box::new(r.read_class()?)),
-                -1116656767 => Self::BoxListPoint(Box::new(r.read_class()?)),
-                -794599344 => Self::BoxInt32(Box::new(r.read_class()?)),
-                -110345065 => Self::BoxString(Box::new(r.read_class()?)),
-                -770690324 => Self::CrateInt32(Box::new(r.read_class()?)),
-                989625803 => Self::CrateString(Box::new(r.read_class()?)),
-                -1379224514 => Self::HolderInt64(Box::new(r.read_class()?)),
-                1806773763 => Self::LabeledCrateInt32(Box::new(r.read_class()?)),
-                1781842924 => Self::LabeledCrateString(Box::new(r.read_class()?)),
-                2091348491 => Self::ListShelfInt32(Box::new(r.read_class()?)),
-                511115764 => Self::ListShelfString(Box::new(r.read_class()?)),
-                -496086954 => Self::WrapDictionaryInt32NullableDouble(Box::new(r.read_class()?)),
-                -1735446292 => Self::WrapHashSetNullableInt32(Box::new(r.read_class()?)),
-                -1769649858 => Self::WrapKeyValuePair(Box::new(r.read_class()?)),
-                -1513080785 => Self::WrapListKeyValuePairInt32String(Box::new(r.read_class()?)),
-                -261423298 => Self::WrapListNullableVec2(Box::new(r.read_class()?)),
-                1607602110 => Self::WrapListNullableInt32(Box::new(r.read_class()?)),
-                1978865399 => Self::WrapNullable(Box::new(r.read_class()?)),
+                TreeHolder::NINO_TYPE_ID => Self::TreeHolder(r.read_class_boxed_apart()?),
+                TreeNode::NINO_TYPE_ID => Self::TreeNode(r.read_class_boxed_apart()?),
+                UnionTree::NINO_TYPE_ID => Self::UnionTree(r.read_boxed_apart()?),
+                Unions::NINO_TYPE_ID => Self::Unions(r.read_class_boxed_apart()?),
+                Utf8Value::NINO_TYPE_ID => Self::Utf8Value(r.read_class_boxed_apart()?),
+                Vec2::NINO_TYPE_ID => Self::Vec2(r.read_boxed_apart()?),
+                VersionSlot::NINO_TYPE_ID => Self::VersionSlot(r.read_class_boxed_apart()?),
+                WrappedArgs::NINO_TYPE_ID => Self::WrappedArgs(r.read_class_boxed_apart()?),
+                Zoo::NINO_TYPE_ID => Self::Zoo(r.read_class_boxed_apart()?),
+                -1580784064 => Self::BoxVec2(r.read_class_boxed_apart()?),
+                -1116656767 => Self::BoxListPoint(r.read_class_boxed_apart()?),
+                -794599344 => Self::BoxInt32(r.read_class_boxed_apart()?),
+                -110345065 => Self::BoxString(r.read_class_boxed_apart()?),
+                -770690324 => Self::CrateInt32(r.read_class_boxed_apart()?),
+                989625803 => Self::CrateString(r.read_class_boxed_apart()?),
+                -1379224514 => Self::HolderInt64(r.read_class_boxed_apart()?),
+                1806773763 => Self::LabeledCrateInt32(r.read_class_boxed_apart()?),
+                1781842924 => Self::LabeledCrateString(r.read_class_boxed_apart()?),
+                2091348491 => Self::ListShelfInt32(r.read_class_boxed_apart()?),
+                511115764 => Self::ListShelfString(r.read_class_boxed_apart()?),
+                -496086954 => Self::WrapDictionaryInt32NullableDouble(r.read_class_boxed_apart()?),
+                -1735446292 => Self::WrapHashSetNullableInt32(r.read_class_boxed_apart()?),
+                -1769649858 => Self::WrapKeyValuePair(r.read_class_boxed_apart()?),
+                -1513080785 => Self::WrapListKeyValuePairInt32String(r.read_class_boxed_apart()?),
+                -261423298 => Self::WrapListNullableVec2(r.read_class_boxed_apart()?),
+                1607602110 => Self::WrapListNullableInt32(r.read_class_boxed_apart()?),
+                1978865399 => Self::WrapNullable(r.read_class_boxed_apart()?),
                 _ => return Err(nino::Error::new(nino::ErrorKind::UnknownTypeId, id)),
             });
         }
@@ -10909,11 +10933,14 @@ impl NinoRead for DictTree {
 
 impl NinoWrite for DictTree {
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        self.0.write(w)
+        Self::write_option(Some(self), w)
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        <indexmap::IndexMap<nino::WideString, Option<DictTree>> as NinoWrite>::write_option(value.map(|v| &v.0), w)
+        w.enter_struct()?;
+        let items = <indexmap::IndexMap<nino::WideString, Option<DictTree>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
+        w.exit_struct();
+        items
     }
 }
 
@@ -10939,11 +10966,14 @@ impl NinoRead for Tree {
 
 impl NinoWrite for Tree {
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        self.0.write(w)
+        Self::write_option(Some(self), w)
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        <Vec<Option<Tree>> as NinoWrite>::write_option(value.map(|v| &v.0), w)
+        w.enter_struct()?;
+        let items = <Vec<Option<Tree>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
+        w.exit_struct();
+        items
     }
 }
 

@@ -35,12 +35,73 @@ namespace Shapes
         public int Value;
     }
 
-    /// <summary>A struct that can hold itself through no class body: its nesting is counted.</summary>
+    /// <summary>A struct that can hold itself: its nesting is counted.</summary>
     [NinoType]
     public struct Recursive
     {
         public int Value;
         public List<Recursive> Children;
+    }
+
+    /// <summary>A struct that can hold itself only through a class: it is counted beside the class's body.</summary>
+    [NinoType]
+    public struct Ring
+    {
+        public int Value;
+        public RingLink Next;
+    }
+
+    [NinoType]
+    public sealed record RingLink(Ring Ring);
+
+    /// <summary>
+    /// A struct that holds one that nests, but never itself: it is not counted, so it holds as many rings as nest alone.
+    /// </summary>
+    [NinoType]
+    public struct RingBox
+    {
+        public string Name;
+        public RingLink First;
+    }
+
+    /// <summary>
+    /// A struct behind a class that is not sealed: a type of another assembly can derive from it and hold the struct, so
+    /// it is counted.
+    /// </summary>
+    [NinoType]
+    public struct UnsealedSlot
+    {
+        public OpenLink Link;
+    }
+
+    [NinoType]
+    public class OpenLink
+    {
+        public int Value;
+    }
+
+    /// <summary>A union that holds rings, never itself: it is not counted.</summary>
+    [NinoType]
+    public union RingCase(RingLink, List<Ring>, string);
+
+    /// <summary>A union that holds itself through a class: it is counted beside the class's body.</summary>
+    [NinoType]
+    public union RingUnion(RingUnionLink, string);
+
+    [NinoType]
+    public sealed record RingUnionLink(RingUnion Next);
+
+    /// <summary>A generic struct that writes no value of its type parameter: it cannot hold itself.</summary>
+    [NinoType]
+    public struct Labelled<T>
+    {
+        public string Label;
+    }
+
+    [NinoType]
+    public sealed class LabelledHolder
+    {
+        public Labelled<int> Label;
     }
 
     /// <summary>A struct written behind a type id, next to a class, in an interface slot.</summary>
@@ -392,7 +453,7 @@ namespace Shapes
         public TrackedPick Next;
     }
 
-    /// <summary>Raw: a case that cannot hold its union again.</summary>
+    /// <summary>A raw case.</summary>
     [NinoType]
     public struct PickPair
     {

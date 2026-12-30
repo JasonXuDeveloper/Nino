@@ -324,6 +324,172 @@ type tagRecordChain struct {
 
 func (tagRecordChain) NinoLayout() string { return "deferrable=false" }
 
+// Structs that hold themselves through a class that is never deferred and through a pointer, and collections of
+// themselves, one with a pair in between.
+type tagHook struct {
+	Next *tagCoupling `nino:"0"`
+}
+
+func (tagHook) NinoLayout() string { return "header=None" }
+
+type tagCoupling struct {
+	Hook tagHook `nino:"0"`
+}
+
+func (tagCoupling) NinoLayout() string { return "deferrable=false" }
+
+type tagMaybe struct {
+	Next []*tagMaybe `nino:"0"`
+}
+
+func (tagMaybe) NinoLayout() string { return "header=None" }
+
+// Structs with an open slot in one level of tagWrap: a class behind a type id, and a type argument.
+type tagOpen struct {
+	Value *tagOpenClass `nino:"0"`
+}
+
+func (tagOpen) NinoLayout() string { return "header=None" }
+
+type tagOpenClass struct {
+	Value int32 `nino:"0"`
+}
+
+func (tagOpenClass) NinoLayout() string { return "header=TypeId; id=0x4D" }
+
+type tagPair[T any] struct {
+	Value T `nino:"0"`
+}
+
+func (tagPair[T]) NinoLayout() string { return "header=None" }
+
+type tagWrap[T any] struct {
+	Inner []tagWrap[T] `nino:"0"`
+	Leaf  T            `nino:"1"`
+}
+
+func (tagWrap[T]) NinoLayout() string { return "header=None" }
+
+type tagGroves []tagGroves
+
+type tagMapGroves []map[string]tagMapGroves
+
+type tagEntries []Entry[int32, tagEntries]
+
+// TestTagDepthLimits: what counts is what .NET counts, whichever of the types is asked for first. Each level is the
+// same bytes before the next, and last is the innermost value.
+func TestTagDepthLimits(t *testing.T) {
+	null := []byte{255, 255, 255, 255}
+	key, err := Marshal("k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := []byte{1, 0, 0, 0}
+	present := append(append([]byte(nil), one...), 1)
+	pair := append(append([]byte(nil), one...), 7, 0, 0, 0)
+	maps := append(append(append([]byte(nil), one...), one...), key...)
+	cases := []struct {
+		name        string
+		target      func() any
+		header      []byte
+		level, last []byte
+		limit       int
+	}{
+		{"struct", func() any { return new(tagTree) }, nil, one, null, 512},
+		{"list of structs", func() any { return new([]tagTree) }, one, one, null, 512},
+		{"optional struct", func() any { return new(tagMaybe) }, nil, present, null, 512},
+		{"list of optional structs", func() any { return new([]*tagMaybe) }, present, present, null, 512},
+		{"through a class", func() any { return new(tagHook) }, nil, []byte{1}, []byte{0}, 256},
+		{"class first", func() any { return new(*tagCoupling) }, []byte{1}, []byte{1}, []byte{0}, 256},
+		{"collection", func() any { return new(tagGroves) }, nil, one, null, 512},
+		{"collection of maps", func() any { return new(tagMapGroves) }, nil, maps, null, 512},
+		{"map of collections", func() any { return new(map[string]tagMapGroves) }, maps[4:], maps, null, 512},
+		{"collection of pairs", func() any { return new(tagEntries) }, nil, pair, null, 512},
+	}
+	bothModes(t, func(t *testing.T) {
+		for _, c := range cases {
+			// Built anew from this type: which one a build meets first must not matter.
+			for i := range caches {
+				caches[i].codecs.Range(func(k, _ any) bool { caches[i].codecs.Delete(k); return true })
+				caches[i].plans = nil
+			}
+			data := func(depth int) []byte {
+				b := append([]byte(nil), c.header...)
+				for i := 1; i < depth; i++ {
+					b = append(b, c.level...)
+				}
+				return append(b, c.last...)
+			}
+			v := c.target()
+			if err := UnmarshalExact(data(c.limit), v); err != nil {
+				t.Fatalf("%s, %d levels: %v", c.name, c.limit, err)
+			}
+			got, err := Marshal(reflect.ValueOf(v).Elem().Interface())
+			if err != nil || !bytes.Equal(got, data(c.limit)) {
+				t.Fatalf("%s, %d levels written back: %v", c.name, c.limit, err)
+			}
+			if err := UnmarshalExact(data(c.limit+1), c.target()); !errors.Is(err, ErrTooDeep) {
+				t.Fatalf("%s, %d levels: %v", c.name, c.limit+1, err)
+			}
+		}
+	})
+	hook := tagHook{}
+	for i := 0; i < 256; i++ {
+		hook = tagHook{Next: &tagCoupling{Hook: hook}}
+	}
+	if _, err := Marshal(hook); !errors.Is(err, ErrTooDeep) {
+		t.Fatalf("257 structs with a class between each: %v", err)
+	}
+}
+
+// TestTagOpenSlotsCount: a struct with an open slot is a level of its own wherever it is, and one that only holds a
+// string is none.
+func TestTagOpenSlotsCount(t *testing.T) {
+	limit := func(read func(data []byte) error, leaf []byte) int {
+		for depth := 1; ; depth++ {
+			var b []byte
+			for i := 1; i < depth; i++ {
+				b = append(b, 1, 0, 0, 0)
+			}
+			b = append(b, 0, 0, 0, 0)
+			for i := 0; i < depth; i++ {
+				b = append(b, leaf...)
+			}
+			if err := read(b); err != nil {
+				if !errors.Is(err, ErrTooDeep) {
+					t.Fatal(err)
+				}
+				return depth - 1
+			}
+		}
+	}
+	null, noText := []byte{0, 0, 0, 0}, []byte{0}
+	if got := limit(func(b []byte) error { return UnmarshalExact(b, new(tagWrap[string])) }, noText); got != 512 {
+		t.Errorf("a string at the bottom: %d levels", got)
+	}
+	if got := limit(func(b []byte) error { return UnmarshalExact(b, new(tagWrap[tagOpen])) }, null); got != 511 {
+		t.Errorf("a class behind a type id at the bottom: %d levels", got)
+	}
+	if got := limit(func(b []byte) error { return UnmarshalExact(b, new(tagWrap[tagPair[string]])) }, noText); got != 511 {
+		t.Errorf("a generic struct at the bottom: %d levels", got)
+	}
+}
+
+// A class whose layout says it holds itself: the layout is checked while its own codec is being built.
+type tagSelf struct {
+	Next *tagSelf `nino:"0"`
+}
+
+func (tagSelf) NinoLayout() string { return "members=Next:Self:type(Self)" }
+
+func TestTagLayoutOfTypeHoldingItself(t *testing.T) {
+	bothModes(t, func(t *testing.T) {
+		if got, err := Marshal(&tagSelf{Next: &tagSelf{}}); err != nil || !bytes.Equal(got, []byte{1, 1, 0}) {
+			t.Fatalf("%v %v", got, err)
+		}
+	})
+}
+
 func TestTagDepth(t *testing.T) {
 	bothModes(t, func(t *testing.T) {
 		// 600 nested struct bodies: past MaxDepth.

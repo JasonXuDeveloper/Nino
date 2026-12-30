@@ -859,11 +859,7 @@ impl NinoRead for Assorted {
         if id == 0 {
             return Ok(Self::Empty);
         }
-        // A case can hold the union again: each level counts toward the depth limit.
-        r.enter_struct()?;
-        let value = Self::read_case(r, id);
-        r.exit_struct();
-        value
+        Self::read_case(r, id)
     }
 }
 impl NinoWrite for Assorted {
@@ -1611,6 +1607,116 @@ impl Keywords {
     nino::type_consts!(0x58F430A5u32 as i32, "Shapes.Keywords", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x58F430A5; deferrable=true; members=Type:int:raw(4);Self:int:raw(4);Match:int:raw(4);Default:string:string;Body:int:raw(4);Key:int:raw(4);Value:int:raw(4);R:int:raw(4);W:int:raw(4);V:int:raw(4)");
 }
 
+/// `Shapes.Labelled<T>`: Positional, header None.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Labelled<T> {
+    pub label: Option<String>,
+    /// Its type parameters no field holds (Rust requires each to be used).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub _params: core::marker::PhantomData<fn() -> (T,)>,
+}
+
+impl<T: NinoRead + NinoWrite + Default + 'static> NinoReadBody for Labelled<T> {
+    const DEFERRABLE: bool = false;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.label)?;
+        Ok(())
+    }
+}
+
+impl<T: NinoRead + NinoWrite + Default + 'static> NinoWriteBody for Labelled<T> {
+    const DEFERRABLE: bool = false;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.label)?;
+        Ok(())
+    }
+}
+
+impl<T: NinoRead + NinoWrite + Default + 'static> NinoRead for Labelled<T> {
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        let mut v = Self::default();
+        v.read_into(r)?;
+        Ok(v)
+    }
+
+    fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        self.read_body(r)
+    }
+}
+
+impl<T: NinoRead + NinoWrite + Default + 'static> NinoWrite for Labelled<T> {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<String> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.label.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.label.prefetch_members();
+    }
+
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        self.write_body(w)
+    }
+}
+
+impl<T> Labelled<T> {
+    nino::type_consts!("Shapes.Labelled<T>", "format=Positional; header=None; trackReferences=false; raw=false; id=0x00000000; deferrable=false; members=Label:string:string");
+}
+
+/// `Shapes.LabelledHolder`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LabelledHolder {
+    pub label: Labelled<i32>,
+}
+
+impl NinoReadBody for LabelledHolder {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.label)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for LabelledHolder {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.label)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for LabelledHolder {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for LabelledHolder {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Labelled<i32> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.label.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.label.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl LabelledHolder {
+    nino::type_consts!(0xF9A1F44Cu32 as i32, "Shapes.LabelledHolder", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xF9A1F44C; deferrable=true; members=Label:Shapes.Labelled<int>:type(Shapes.Labelled<int>)");
+}
+
 /// `Shapes.LongFields`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1716,11 +1822,7 @@ impl NinoRead for Measure {
         if id == 0 {
             return Ok(Self::Empty);
         }
-        // A case can hold the union again: each level counts toward the depth limit.
-        r.enter_struct()?;
-        let value = Self::read_case(r, id);
-        r.exit_struct();
-        value
+        Self::read_case(r, id)
     }
 }
 impl NinoWrite for Measure {
@@ -2409,6 +2511,35 @@ impl OpenHolderUse {
     nino::type_consts!(0x9E569D67u32 as i32, "Shapes.Generic.OpenHolderUse", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x9E569D67; deferrable=true; members=Holder:Shapes.Generic.OpenHolder<long>:type(Shapes.Generic.OpenHolder<long>)");
 }
 
+/// `Shapes.OpenLink`: Positional, header TypeId.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct OpenLink {
+    pub value: i32,
+}
+
+impl NinoReadBody for OpenLink {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.value)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for OpenLink {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.value)?;
+        Ok(())
+    }
+}
+
+impl OpenLink {
+    nino::type_consts!(0xA7155AF3u32 as i32, "Shapes.OpenLink", "format=Positional; header=TypeId; trackReferences=false; raw=false; id=0xA7155AF3; deferrable=true; members=Value:int:raw(4)");
+}
+
 /// `Shapes.Generic.OpenUse`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -2533,7 +2664,7 @@ impl<TKey: NinoRead + NinoWrite + Default + 'static, TValue: NinoRead + NinoWrit
     }
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
-        // It can hold itself through no class body: each level counts toward the depth limit.
+        // It can hold itself: each level counts toward the depth limit.
         r.enter_struct()?;
         let body = self.read_body(r);
         r.exit_struct();
@@ -2564,7 +2695,10 @@ impl<TKey: NinoRead + NinoWrite + Default + 'static, TValue: NinoRead + NinoWrit
     }
 
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        self.write_body(w)
+        w.enter_struct()?;
+        let body = self.write_body(w);
+        w.exit_struct();
+        body
     }
 }
 
@@ -2635,11 +2769,7 @@ impl NinoRead for Pick {
         if id == 0 {
             return Ok(Self::Empty);
         }
-        // A case can hold the union again: each level counts toward the depth limit.
-        r.enter_struct()?;
-        let value = Self::read_case(r, id);
-        r.exit_struct();
-        value
+        Self::read_case(r, id)
     }
 }
 impl NinoWrite for Pick {
@@ -2787,7 +2917,7 @@ impl<T: NinoRead + NinoWrite + Default + 'static> NinoRead for RawPair<T> {
     }
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
-        // It can hold itself through no class body: each level counts toward the depth limit.
+        // It can hold itself: each level counts toward the depth limit.
         r.enter_struct()?;
         let body = self.read_body(r);
         r.exit_struct();
@@ -2818,7 +2948,10 @@ impl<T: NinoRead + NinoWrite + Default + 'static> NinoWrite for RawPair<T> {
     }
 
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        self.write_body(w)
+        w.enter_struct()?;
+        let body = self.write_body(w);
+        w.exit_struct();
+        body
     }
 }
 
@@ -2864,7 +2997,7 @@ impl NinoRead for Recursive {
     }
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
-        // It can hold itself through no class body: each level counts toward the depth limit.
+        // It can hold itself: each level counts toward the depth limit.
         r.enter_struct()?;
         let body = self.read_body(r);
         r.exit_struct();
@@ -2885,7 +3018,10 @@ impl NinoWrite for Recursive {
     }
 
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        self.write_body(w)
+        w.enter_struct()?;
+        let body = self.write_body(w);
+        w.exit_struct();
+        body
     }
 }
 
@@ -2964,6 +3100,429 @@ impl NinoWrite for Renamed {
 
 impl Renamed {
     nino::type_consts!(0xD813B273u32 as i32, "Shapes.Renamed", "format=Keyed; header=Presence; trackReferences=false; raw=false; id=0xD813B273; deferrable=true; members=NewName:int:raw(4):key=0xAC8120CE:former=0x4B4D09F5;Other:string:string:key=0x4D897D71");
+}
+
+/// `Shapes.Ring`: Positional, header None.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Ring {
+    pub value: i32,
+    pub next: Option<Box<RingLink>>,
+}
+
+impl NinoReadBody for Ring {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.value)?;
+        r.read_member_into(&mut self.next, nino::field!(Self, next))?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for Ring {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.value)?;
+        w.write(&self.next)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for Ring {
+    const MAY_DEFER: bool = true;
+
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        let mut v = Self::default();
+        v.read_into(r)?;
+        Ok(v)
+    }
+
+    fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        // It can hold itself: each level counts toward the depth limit.
+        r.enter_struct()?;
+        let body = self.read_body(r);
+        r.exit_struct();
+        body
+    }
+}
+
+impl NinoWrite for Ring {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<Box<RingLink>> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.next.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.next.prefetch_members();
+    }
+
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.enter_struct()?;
+        let body = self.write_body(w);
+        w.exit_struct();
+        body
+    }
+}
+
+impl Ring {
+    nino::type_consts!(0xFB2D72F5u32 as i32, "Shapes.Ring", "format=Positional; header=None; trackReferences=false; raw=false; id=0xFB2D72F5; deferrable=false; members=Value:int:raw(4);Next:Shapes.RingLink:type(Shapes.RingLink)");
+}
+
+/// `Shapes.RingBox`: Positional, header None.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RingBox {
+    pub name: Option<String>,
+    pub first: Option<Box<RingLink>>,
+}
+
+impl NinoReadBody for RingBox {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.name)?;
+        r.read_member_into(&mut self.first, nino::field!(Self, first))?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for RingBox {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.name)?;
+        w.write(&self.first)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for RingBox {
+    const MAY_DEFER: bool = true;
+
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        let mut v = Self::default();
+        v.read_into(r)?;
+        Ok(v)
+    }
+
+    fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        self.read_body(r)
+    }
+}
+
+impl NinoWrite for RingBox {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<String> as NinoWrite>::PREFETCH_BYTES)
+        .saturating_add(<Option<Box<RingLink>> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.name.prefetch();
+        self.first.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.name.prefetch_members();
+        self.first.prefetch_members();
+    }
+
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        self.write_body(w)
+    }
+}
+
+impl RingBox {
+    nino::type_consts!(0x10F3ABD8u32 as i32, "Shapes.RingBox", "format=Positional; header=None; trackReferences=false; raw=false; id=0x10F3ABD8; deferrable=false; members=Name:string:string;First:Shapes.RingLink:type(Shapes.RingLink)");
+}
+
+/// `Shapes.RingCase`, a C# union: the case it holds, or `Empty` (type id 0).
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum RingCase {
+    /// The empty union.
+    #[default]
+    Empty,
+    /// `Shapes.RingLink`.
+    RingLink(Option<Box<RingLink>>),
+    /// `System.Collections.Generic.List<Shapes.Ring>`.
+    ListRing(Option<Vec<Ring>>),
+    /// `System.String`.
+    String(Option<String>),
+}
+impl RingCase {
+    /// The value of the case it holds, where a body deferred inside it is put in place.
+    fn case_value(&mut self) -> Option<&mut dyn core::any::Any> {
+        match self {
+            Self::Empty => None,
+            Self::RingLink(v) => Some(v as &mut dyn core::any::Any),
+            Self::ListRing(v) => Some(v as &mut dyn core::any::Any),
+            Self::String(v) => Some(v as &mut dyn core::any::Any),
+        }
+    }
+    fn read_case(r: &mut nino::Reader<'_>, id: i32) -> nino::Result<Self> {
+        Ok(match id {
+            -691856571 => {
+                let mark = r.defer_mark();
+                let value: Option<Box<RingLink>> = r.read()?;
+                if value.is_none() {
+                    return Err(nino::Error::new(nino::ErrorKind::UnexpectedNull, id));
+                }
+                r.defer_trail(mark, nino::Step::Field(|p| p.downcast_mut::<RingCase>()?.case_value()));
+                Self::RingLink(value)
+            }
+            1932389882 => {
+                let mark = r.defer_mark();
+                let value: Option<Vec<Ring>> = r.read()?;
+                if value.is_none() {
+                    return Err(nino::Error::new(nino::ErrorKind::UnexpectedNull, id));
+                }
+                r.defer_trail(mark, nino::Step::Field(|p| p.downcast_mut::<RingCase>()?.case_value()));
+                Self::ListRing(value)
+            }
+            -65934901 => {
+                let value: Option<String> = r.read()?;
+                if value.is_none() {
+                    return Err(nino::Error::new(nino::ErrorKind::UnexpectedNull, id));
+                }
+                Self::String(value)
+            }
+            _ => return Err(nino::Error::new(nino::ErrorKind::UnknownTypeId, id)),
+        })
+    }
+}
+impl NinoRead for RingCase {
+    const MAY_DEFER: bool = true;
+    const MIN_SIZE: usize = 4;
+    #[inline]
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        let id = r.i32()?;
+        if id == 0 {
+            return Ok(Self::Empty);
+        }
+        Self::read_case(r, id)
+    }
+}
+impl NinoWrite for RingCase {
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        match self {
+            Self::RingLink(v) if v.is_some() => {
+                w.i32(-691856571);
+                w.write(v)
+            }
+            Self::ListRing(v) if v.is_some() => {
+                w.i32(1932389882);
+                w.write(v)
+            }
+            Self::String(v) if v.is_some() => {
+                w.i32(-65934901);
+                w.write(v)
+            }
+            _ => {
+                w.i32(0);
+                Ok(())
+            }
+        }
+    }
+}
+impl RingCase {
+    nino::type_consts!(0x45708651u32 as i32, "Shapes.RingCase", "format=Positional; header=TypeId; trackReferences=false; raw=false; id=0x45708651; deferrable=false; members=[elements]::union(type(Shapes.RingLink),type(System.Collections.Generic.List<Shapes.Ring>),type(string))");
+}
+
+/// `Shapes.RingLink`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RingLink {
+    pub ring: Ring,
+}
+
+impl NinoReadBody for RingLink {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_member_into(&mut self.ring, nino::field!(Self, ring))?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for RingLink {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.ring)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for RingLink {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for RingLink {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Ring as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.ring.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.ring.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl RingLink {
+    nino::type_consts!(0xD6C31B45u32 as i32, "Shapes.RingLink", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xD6C31B45; deferrable=false; members=Ring:Shapes.Ring:type(Shapes.Ring)");
+}
+
+/// `Shapes.RingUnion`, a C# union: the case it holds, or `Empty` (type id 0).
+#[allow(clippy::enum_variant_names)]
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum RingUnion {
+    /// The empty union.
+    #[default]
+    Empty,
+    /// `Shapes.RingUnionLink`.
+    RingUnionLink(Option<Box<RingUnionLink>>),
+    /// `System.String`.
+    String(Option<String>),
+}
+impl RingUnion {
+    /// The value of the case it holds, where a body deferred inside it is put in place.
+    fn case_value(&mut self) -> Option<&mut dyn core::any::Any> {
+        match self {
+            Self::Empty => None,
+            Self::RingUnionLink(v) => Some(v as &mut dyn core::any::Any),
+            Self::String(v) => Some(v as &mut dyn core::any::Any),
+        }
+    }
+    fn read_case(r: &mut nino::Reader<'_>, id: i32) -> nino::Result<Self> {
+        Ok(match id {
+            506017102 => {
+                let mark = r.defer_mark();
+                let value: Option<Box<RingUnionLink>> = r.read()?;
+                if value.is_none() {
+                    return Err(nino::Error::new(nino::ErrorKind::UnexpectedNull, id));
+                }
+                r.defer_trail(mark, nino::Step::Field(|p| p.downcast_mut::<RingUnion>()?.case_value()));
+                Self::RingUnionLink(value)
+            }
+            -65934901 => {
+                let value: Option<String> = r.read()?;
+                if value.is_none() {
+                    return Err(nino::Error::new(nino::ErrorKind::UnexpectedNull, id));
+                }
+                Self::String(value)
+            }
+            _ => return Err(nino::Error::new(nino::ErrorKind::UnknownTypeId, id)),
+        })
+    }
+}
+impl NinoRead for RingUnion {
+    const MAY_DEFER: bool = true;
+    const MIN_SIZE: usize = 4;
+    #[inline]
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        let id = r.i32()?;
+        if id == 0 {
+            return Ok(Self::Empty);
+        }
+        // The union can hold itself: each level counts toward the depth limit.
+        r.enter_struct()?;
+        let value = Self::read_case(r, id);
+        r.exit_struct();
+        value
+    }
+}
+impl NinoWrite for RingUnion {
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        match self {
+            Self::RingUnionLink(v) if v.is_some() => {
+                w.i32(506017102);
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
+            }
+            Self::String(v) if v.is_some() => {
+                w.i32(-65934901);
+                w.enter_struct()?;
+                let case = w.write(v);
+                w.exit_struct();
+                case
+            }
+            _ => {
+                w.i32(0);
+                Ok(())
+            }
+        }
+    }
+}
+impl RingUnion {
+    nino::type_consts!(0x6B8EAB1Eu32 as i32, "Shapes.RingUnion", "format=Positional; header=TypeId; trackReferences=false; raw=false; id=0x6B8EAB1E; deferrable=false; members=[elements]::union(type(Shapes.RingUnionLink),type(string))");
+}
+
+/// `Shapes.RingUnionLink`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RingUnionLink {
+    pub next: RingUnion,
+}
+
+impl NinoReadBody for RingUnionLink {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_member_into(&mut self.next, nino::field!(Self, next))?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for RingUnionLink {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.next)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for RingUnionLink {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for RingUnionLink {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<RingUnion as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.next.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.next.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl RingUnionLink {
+    nino::type_consts!(0x1E29354Eu32 as i32, "Shapes.RingUnionLink", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x1E29354E; deferrable=false; members=Next:Shapes.RingUnion:type(Shapes.RingUnion)");
 }
 
 /// `Shapes.Generic.Twin<T>`: Positional, header Presence.
@@ -3353,6 +3912,64 @@ impl NinoWrite for TwinA {
 
 impl TwinA {
     nino::type_consts!(0x6DDFEB55u32 as i32, "Shapes.Generic.TwinA", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x6DDFEB55; deferrable=true; members=A:int:raw(4)");
+}
+
+/// `Shapes.UnsealedSlot`: Positional, header None.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct UnsealedSlot {
+    pub link: Option<OpenLinkRef>,
+}
+
+impl NinoReadBody for UnsealedSlot {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_member_into(&mut self.link, nino::field!(Self, link))?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for UnsealedSlot {
+    const DEFERRABLE: bool = false;
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.link)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for UnsealedSlot {
+    const MAY_DEFER: bool = true;
+
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        let mut v = Self::default();
+        v.read_into(r)?;
+        Ok(v)
+    }
+
+    fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        // It can hold itself: each level counts toward the depth limit.
+        r.enter_struct()?;
+        let body = self.read_body(r);
+        r.exit_struct();
+        body
+    }
+}
+
+impl NinoWrite for UnsealedSlot {
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.enter_struct()?;
+        let body = self.write_body(w);
+        w.exit_struct();
+        body
+    }
+}
+
+impl UnsealedSlot {
+    nino::type_consts!(0xAA7F016Au32 as i32, "Shapes.UnsealedSlot", "format=Positional; header=None; trackReferences=false; raw=false; id=0xAA7F016A; deferrable=false; members=Link:Shapes.OpenLink:type(Shapes.OpenLink)");
 }
 
 /// `Shapes.Generic.Uses`: Positional, header Presence.
@@ -3774,6 +4391,82 @@ impl NinoWrite for OpenInt64Ref {
     }
 }
 
+/// A `Shapes.OpenLink` slot: a type id, then the body of one of these types.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum OpenLinkRef {
+    OpenLink(Box<OpenLink>),
+}
+
+impl OpenLinkRef {
+    fn body(&mut self) -> &mut dyn core::any::Any {
+        match self {
+            Self::OpenLink(v) => &mut **v,
+        }
+    }
+}
+
+impl NinoRead for OpenLinkRef {
+    const MAY_DEFER: bool = true;
+    const MIN_SIZE: usize = 4;
+
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        Self::read_option(r)?.ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedNull))
+    }
+
+    fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
+        let mut slot = None;
+        Self::read_option_into(&mut slot, r)?;
+        Ok(slot)
+    }
+
+    // The object the slot holds is read into when the data holds its type (and it is not tracked), else replaced.
+    fn read_option_into(slot: &mut Option<Self>, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        let id = r.i32()?;
+        if id == 0 {
+            *slot = None;
+            return Ok(());
+        }
+        let mark = r.defer_mark();
+        let reused = match slot {
+            Some(Self::OpenLink(v)) if id == OpenLink::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            _ => false,
+        };
+        if !reused {
+            *slot = Some(match id {
+                OpenLink::NINO_TYPE_ID => Self::OpenLink(Box::new(r.read_class()?)),
+                _ => return Err(nino::Error::new(nino::ErrorKind::UnknownTypeId, id)),
+            });
+        }
+        r.defer_trail(mark, nino::Step::Field(|p| Some(p.downcast_mut::<OpenLinkRef>()?.body())));
+        Ok(())
+    }
+}
+
+impl NinoWrite for OpenLinkRef {
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        match self {
+            Self::OpenLink(v) => {
+                w.i32(OpenLink::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+        }
+    }
+
+    fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        match value {
+            Some(v) => v.write(w),
+            None => {
+                w.i32(0);
+                Ok(())
+            }
+        }
+    }
+}
+
 /// A `Shapes.Generic.Twin` slot: a type id, then the body of one of these types.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -3872,11 +4565,14 @@ impl NinoRead for Forest {
 
 impl NinoWrite for Forest {
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        self.0.write(w)
+        Self::write_option(Some(self), w)
     }
 
     fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
-        <Vec<Option<Forest>> as NinoWrite>::write_option(value.map(|v| &v.0), w)
+        w.enter_struct()?;
+        let items = <Vec<Option<Forest>> as NinoWrite>::write_option(value.map(|v| &v.0), w);
+        w.exit_struct();
+        items
     }
 }
 
@@ -3906,6 +4602,7 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
         "Shapes.HostHolder" => f.visit::<Option<Box<HostHolder>>>(),
         "Shapes.IThing" => f.visit::<Option<IThingRef>>(),
         "Shapes.Keywords" => f.visit::<Option<Box<Keywords>>>(),
+        "Shapes.LabelledHolder" => f.visit::<Option<Box<LabelledHolder>>>(),
         "Shapes.Left.Item" => f.visit::<Option<Box<ShapesLeftItem>>>(),
         "Shapes.LongFields" => f.visit::<Option<Box<LongFields>>>(),
         "Shapes.Marked" => f.visit::<Marked>(),
@@ -3917,6 +4614,7 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
         "Shapes.NullableGrids" => f.visit::<Option<Box<NullableGrids>>>(),
         "Shapes.NullableSlots" => f.visit::<Option<Box<NullableSlots>>>(),
         "Shapes.OffsetHolder" => f.visit::<Option<Box<OffsetHolder>>>(),
+        "Shapes.OpenLink" => f.visit::<Option<OpenLinkRef>>(),
         "Shapes.Outer+Inner" => f.visit::<Option<Box<OuterInner>>>(),
         "Shapes.Pick" => f.visit::<Pick>(),
         "Shapes.PickPair" => f.visit::<PickPair>(),
@@ -3924,12 +4622,19 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
         "Shapes.Recursive" => f.visit::<Recursive>(),
         "Shapes.Renamed" => f.visit::<Option<Box<Renamed>>>(),
         "Shapes.Right.Item" => f.visit::<Option<Box<ShapesRightItem>>>(),
+        "Shapes.Ring" => f.visit::<Ring>(),
+        "Shapes.RingBox" => f.visit::<RingBox>(),
+        "Shapes.RingCase" => f.visit::<RingCase>(),
+        "Shapes.RingLink" => f.visit::<Option<Box<RingLink>>>(),
+        "Shapes.RingUnion" => f.visit::<RingUnion>(),
+        "Shapes.RingUnionLink" => f.visit::<Option<Box<RingUnionLink>>>(),
         "Shapes.Stamps" => f.visit::<Option<Box<Stamps>>>(),
         "Shapes.Strides" => f.visit::<Option<Box<Strides>>>(),
         "Shapes.ThingClass" => f.visit::<Option<Box<ThingClass>>>(),
         "Shapes.ThingStruct" => f.visit::<ThingStruct>(),
         "Shapes.TrackedPick" => f.visit::<Option<nino::Shared<TrackedPick>>>(),
         "Shapes.TupleCell" => f.visit::<TupleCell>(),
+        "Shapes.UnsealedSlot" => f.visit::<UnsealedSlot>(),
         _ => return None,
     })
 }
@@ -3961,6 +4666,7 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
         "Shapes.HostHolder" => f.visit::<Option<Box<HostHolder>>>(),
         "Shapes.IThing" => f.visit::<Option<IThingRef>>(),
         "Shapes.Keywords" => f.visit::<Option<Box<Keywords>>>(),
+        "Shapes.LabelledHolder" => f.visit::<Option<Box<LabelledHolder>>>(),
         "Shapes.Left.Item" => f.visit::<Option<Box<ShapesLeftItem>>>(),
         "Shapes.LongFields" => f.visit::<Option<Box<LongFields>>>(),
         "Shapes.Marked" => f.visit::<Marked>(),
@@ -3972,6 +4678,7 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
         "Shapes.NullableGrids" => f.visit::<Option<Box<NullableGrids>>>(),
         "Shapes.NullableSlots" => f.visit::<Option<Box<NullableSlots>>>(),
         "Shapes.OffsetHolder" => f.visit::<Option<Box<OffsetHolder>>>(),
+        "Shapes.OpenLink" => f.visit::<Option<OpenLinkRef>>(),
         "Shapes.Outer+Inner" => f.visit::<Option<Box<OuterInner>>>(),
         "Shapes.Pick" => f.visit::<Pick>(),
         "Shapes.PickPair" => f.visit::<PickPair>(),
@@ -3979,12 +4686,19 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
         "Shapes.Recursive" => f.visit::<Recursive>(),
         "Shapes.Renamed" => f.visit::<Option<Box<Renamed>>>(),
         "Shapes.Right.Item" => f.visit::<Option<Box<ShapesRightItem>>>(),
+        "Shapes.Ring" => f.visit::<Ring>(),
+        "Shapes.RingBox" => f.visit::<RingBox>(),
+        "Shapes.RingCase" => f.visit::<RingCase>(),
+        "Shapes.RingLink" => f.visit::<Option<Box<RingLink>>>(),
+        "Shapes.RingUnion" => f.visit::<RingUnion>(),
+        "Shapes.RingUnionLink" => f.visit::<Option<Box<RingUnionLink>>>(),
         "Shapes.Stamps" => f.visit::<Option<Box<Stamps>>>(),
         "Shapes.Strides" => f.visit::<Option<Box<Strides>>>(),
         "Shapes.ThingClass" => f.visit::<Option<Box<ThingClass>>>(),
         "Shapes.ThingStruct" => f.visit::<ThingStruct>(),
         "Shapes.TrackedPick" => f.visit::<Option<nino::Shared<TrackedPick>>>(),
         "Shapes.TupleCell" => f.visit::<TupleCell>(),
+        "Shapes.UnsealedSlot" => f.visit::<UnsealedSlot>(),
         _ => return None,
     })
 }

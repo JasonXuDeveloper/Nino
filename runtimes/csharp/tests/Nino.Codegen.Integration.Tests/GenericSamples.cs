@@ -152,7 +152,8 @@ namespace Nino.Codegen.Integration.Tests
 
         /// <summary>
         /// The deepest data .NET reads of types that nest without a deferred body, and one level more, which it refuses:
-        /// each type alone and in a class, whose body counts too.
+        /// each type alone and in a class, whose body counts too. .NET says where it stops: near 512 where one body a
+        /// level counts, near 256 where a struct and a class both do.
         /// </summary>
         internal static List<(string Type, byte[] Bytes, bool Refused)> DepthLimits()
         {
@@ -164,10 +165,20 @@ namespace Nino.Codegen.Integration.Tests
             Add(default, burrow, 0);
             Add(new Warren(), new Warren { Burrow = burrow }, 1);
             Add(new Grove(), new Grove { new() }, 0);
+            var hook = new Hook { Next = new Coupling(default) };
+            Add(default, hook, 0);
+            int levels = Add(new Coupling(default), new Coupling(hook), 0);
+            // Neither can hold itself, so what they hold nests as deep as alone.
+            Assert.AreEqual(levels, Add(new Bogie { First = new Coupling(default) }, new Bogie { First = new Coupling(hook) }, 4));
+            Assert.AreEqual(levels, Add(new Shunt(new Coupling(default)), new Shunt(new Coupling(hook)), 4));
+            Add(new Train(), new Train { First = hook }, 1);
+            Add(new Wrapping(), new Wrapping { Inside = new Wrapping() }, 0);
+            Add(new Locker(), new Locker { Content = new Locker() }, 0);
+            Add(new Delivery { Parcel = new Wrapping() }, new Delivery { Parcel = new Wrapping { Inside = new Wrapping() } }, 1);
             return cases;
 
             // From the values of one level and of two: after the header, each level writes the same before the next.
-            void Add<T>(T one, T two, int header)
+            int Add<T>(T one, T two, int header)
             {
                 byte[] last = NinoSerializer.Serialize(one), data = NinoSerializer.Serialize(two);
                 var level = data.Skip(header).Take(data.Length - last.Length).ToArray();
@@ -186,10 +197,12 @@ namespace Nino.Codegen.Integration.Tests
                     }
                 }
 
-                int limit = Enumerable.Range(500, 100).TakeWhile(Reads).Last();
+                int limit = Enumerable.Range(200, 400).TakeWhile(Reads).Last();
+                Assert.IsLessThan(599, limit, $"{typeof(T)} has no limit");
                 string type = NinoTypeId.GetRuntimeName(typeof(T));
                 cases.Add((type, Nested(limit), false));
                 cases.Add((type, Nested(limit + 1), true));
+                return limit;
             }
         }
 

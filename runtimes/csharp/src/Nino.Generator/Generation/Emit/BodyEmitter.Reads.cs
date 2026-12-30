@@ -11,12 +11,10 @@ namespace Nino.Generator.Generation.Emit;
 internal sealed partial class BodyEmitter
 {
     /// <summary>
-    /// Whether the read body counts its nesting with the reader's <c>EnterStruct</c>: a struct whose nesting no bound
-    /// covers (<see cref="DepthModel.Bound"/>, a struct that can reach itself or a type that is not known here),
-    /// which opens no class body of its own to count it.
+    /// Whether the read and write bodies count their nesting (<see cref="DepthModel.Counted"/>): the shallow twins,
+    /// used where every depth inside is known, count none.
     /// </summary>
-    private bool CountsStructDepth =>
-        _m.Kind == FormatterKind.Struct && !_mode.Shallow && _m.Depth.Nests && _m.Depth.Bound == TypeFacts.Unbounded;
+    private bool CountsStructDepth => _m.Depth.Counted && !_mode.Shallow;
 
     /// <summary><see cref="TypeModel.ReadTop"/>, for the body of the type's own formatter.</summary>
     private bool ReadTop => !_mode.Shallow && _m.ReadTop;
@@ -148,8 +146,8 @@ internal sealed partial class BodyEmitter
         _w.Open(EmitForwardersReturningSignature("ReadBody", Signature.ReadParameters(T)));
         if (CountsStructDepth)
         {
-            // A struct that can hold itself (through a collection, a nullable, a Lazy or an interface) opens no class
-            // body, so no depth counts its nesting: the reader counts it here, and throws before the stack runs out.
+            // A struct that can hold itself (through a collection, a nullable, an interface or a class) opens no class
+            // body for itself: the reader counts its nesting here, and throws before the stack runs out.
             _w.Line($"reader.EnterStruct(typeof({T}));");
             _w.Open("try");
             EmitReadBodyContents(fresh: false);

@@ -13,6 +13,8 @@ use crate::traits::{NinoWrite, NinoWriteBody};
 pub struct Writer<'a> {
     buf: Vec<u8>,
     pub(crate) depth: u32,
+    /// The open bodies counted with [`Writer::enter_struct`].
+    structs: u32,
     pub(crate) regions: u32,
     pub(crate) defer: Option<Box<WriteDeferrals<'a>>>,
 }
@@ -31,7 +33,7 @@ impl<'a> Writer<'a> {
 
     /// A writer appending to `buf` (its capacity is reused).
     pub fn from_vec(buf: Vec<u8>) -> Self {
-        Self { buf, depth: 0, regions: 0, defer: None }
+        Self { buf, depth: 0, structs: 0, regions: 0, defer: None }
     }
 
     /// The buffer, with everything written.
@@ -310,7 +312,7 @@ impl<'a> Writer<'a> {
             let (position, regions) = (self.position(), self.regions);
             return self.defer.get_or_insert_with(Default::default).defer(value, position, regions);
         }
-        if depth >= MAX_DEPTH {
+        if depth.saturating_add(self.structs) >= MAX_DEPTH {
             return Err(Error::of(ErrorKind::TooDeep));
         }
         self.write_body_at(value, depth)
@@ -327,6 +329,25 @@ impl<'a> Writer<'a> {
             crate::defer::write_top(self)?;
         }
         Ok(())
+    }
+
+    /// Generated code: opens the body of a struct that can hold itself, as [`Reader::enter_struct`] does: what is
+    /// written here is what every reader reads back. Call [`Writer::exit_struct`] after the body.
+    ///
+    /// [`Reader::enter_struct`]: crate::Reader::enter_struct
+    #[inline]
+    pub fn enter_struct(&mut self) -> Result<()> {
+        self.structs = self.structs.saturating_add(1);
+        if self.structs.saturating_add(self.depth) > MAX_DEPTH {
+            return Err(Error::of(ErrorKind::TooDeep));
+        }
+        Ok(())
+    }
+
+    /// Closes a body opened by [`Writer::enter_struct`].
+    #[inline]
+    pub fn exit_struct(&mut self) {
+        self.structs = self.structs.saturating_sub(1);
     }
 
     /// Writes a sealed class: its presence byte, then its body ([`Writer::write_class`]).

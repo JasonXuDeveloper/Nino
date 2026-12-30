@@ -25,8 +25,8 @@ namespace Nino.Codegen.Targets
 
         protected CodegenTarget(CodegenModel model) => _model = model;
 
-        /// <summary><see cref="CodegenModel.Counted"/>, among the types written.</summary>
-        internal bool Counted(TypeModel type) => _model.Counted(type, _supported.Contains);
+        /// <summary><see cref="CodegenModel.Counted"/>.</summary>
+        internal bool Counted(TypeModel type) => _model.Counted(type);
 
         /// <summary><see cref="CodegenModel.OpensBodies"/>, among the types written.</summary>
         internal bool OpensBodies(ValueModel value) => _model.OpensBodies(value, _supported.Contains);

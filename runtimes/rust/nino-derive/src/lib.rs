@@ -733,7 +733,8 @@ fn expand_struct(
                     const MAY_DEFER: bool = false #(|| <#tys as #krate::NinoRead>::MAY_DEFER)*;
                     const MIN_SIZE: usize = #min;
                     #fixed
-                    /// A struct: its members, no header. Counted towards the depth limit, as it may hold itself.
+                    /// A struct: its members, no header. A macro sees no other type, so every struct counts towards the
+                    /// depth limit but one of a fixed size, which cannot hold itself.
                     #[inline]
                     fn read(r: &mut #krate::Reader<'_>) -> #krate::Result<Self> {
                         let mut value = <Self as ::core::default::Default>::default();
@@ -743,6 +744,9 @@ fn expand_struct(
                     /// Each member read into its current value.
                     #[inline]
                     fn read_into(&mut self, r: &mut #krate::Reader<'_>) -> #krate::Result<()> {
+                        if <Self as #krate::NinoRead>::FIXED_SIZE != 0 {
+                            return #krate::NinoReadBody::read_body(self, r);
+                        }
                         r.enter_struct()?;
                         let result = #krate::NinoReadBody::read_body(self, r);
                         r.exit_struct();
@@ -767,7 +771,13 @@ fn expand_struct(
                 #fixed
                 #[inline]
                 fn write<'a>(&'a self, w: &mut #krate::Writer<'a>) -> #krate::Result<()> {
-                    #krate::NinoWriteBody::write_body(self, w)
+                    if <Self as #krate::NinoWrite>::FIXED_SIZE != 0 {
+                        return #krate::NinoWriteBody::write_body(self, w);
+                    }
+                    w.enter_struct()?;
+                    let result = #krate::NinoWriteBody::write_body(self, w);
+                    w.exit_struct();
+                    result
                 }
             }
             }

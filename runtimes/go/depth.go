@@ -242,10 +242,9 @@ func (r *Reader) readTopDeferred() {
 	ctx.topActive = false
 }
 
-// EnterStruct opens the body of a struct that can hold itself (through a collection, a nullable or an interface),
-// or of a collection that holds itself: no class body counts such nesting, so it is counted here with the open
-// class bodies, up to MaxDepth. It returns false (and the reader has failed) past that. Call [Reader.ExitStruct]
-// after the body.
+// EnterStruct opens the body of a struct that can hold itself (through a collection, a nullable, an interface or a
+// class), or of a collection that holds itself: it is counted here with the open class bodies, up to MaxDepth. It
+// returns false (and the reader has failed) past that. Call [Reader.ExitStruct] after the body.
 func (r *Reader) EnterStruct() bool {
 	ctx := r.context()
 	ctx.structs++
