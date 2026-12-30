@@ -648,7 +648,15 @@ where that is so, and its x64 sizes are listings, not throughput.
     stack traffic.
   - .NET 8: `BitOperations.TrailingZeroCount` and `Log2` of constants ran at run time (31 to 49 instructions).
   - .NET 8: a vector intrinsic whose immediate is computed is a call (2 to 3.4 times the time): pass a literal, a
-    constant argument, a `static readonly int` read in place, or a `switch` with constant arms.
+    constant argument, a `static readonly int` read in place, or a `switch` with constant arms. Computed means at
+    import: a lane worked out from a trait's size and handed down through two inlined methods folds on .NET 9 and later
+    only. Writes of 1,000 `Guid?` and `decimal?` took 1.67 and 2.20 of the cycles before #587 there while they were
+    level or faster on .NET 11, and 0.88 and 0.92 once `INinoVectors.TimesLane` had an arm with a literal per lane (M4).
+  - .NET 8: load a loop's constants into locals by value (`a0 = Load(ref table, 0)`), never through `ref` parameters of
+    a helper. The JIT copies a local whose address it has seen anew for every call it inlines, so vectors of a round
+    that share a table got a register move each: 18 instructions a round of 64 bytes for `int?`, 16 by value. Copying
+    one loaded table to the others' locals (`a1 = a2 = a3 = a0`) puts one of the moves back (`NinoRoundPass.Load`,
+    #587).
   - .NET 8: a parameter used as the loop variable kept the loop's test at the top (3 instructions, 6 cycles a round).
   - .NET 10: an empty constant loop with a call in it kept its saved registers. Write `if (Start > 0)` around it (12
     instructions, 26.4 → 21.1 cycles). .NET 8 did the same for a loop of one round with a cold call.

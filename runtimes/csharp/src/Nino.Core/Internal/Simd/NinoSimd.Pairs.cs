@@ -41,6 +41,12 @@ namespace Nino.Core.Internal
                 MoveGroups<TKey, TValue, PairTable<TKey, TValue>, TDirection>(ref key, ref value, ref pairs, count);
                 return;
             }
+
+            if (PairLines<TKey, TValue>.Fits && count >= PairLines<TKey, TValue>.Count)
+            {
+                MoveGroups<TKey, TValue, PairLines<TKey, TValue>, TDirection>(ref key, ref value, ref pairs, count);
+                return;
+            }
 #else
             if (typeof(TDirection) == typeof(PackPairs) && Unsafe.SizeOf<TKey>() == sizeof(int) &&
                 Unsafe.SizeOf<TValue>() == sizeof(int) && count >= NinoKernelHook.MinInterleave)
@@ -140,6 +146,11 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static int Smaller<TKey, TValue>() => Math.Min(Unsafe.SizeOf<TKey>(), Unsafe.SizeOf<TValue>());
 
+        /// <summary>Whether one side is twice as long as the other, of which 16 bytes hold a whole number.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool Doubles<TKey, TValue>() => 16 % Smaller<TKey, TValue>() == 0 &&
+            Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>() == 3 * Smaller<TKey, TValue>();
+
         /// <summary>
         /// Where each byte of a group of <paramref name="bytes"/> bytes comes from: of its pairs in the keys and the values
         /// behind them, or with <paramref name="split"/> of those in the pairs.
@@ -205,7 +216,8 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// The 2 to 16 pairs of three vectors, one side twice as long as the other, by Arm64's table of three registers.
-        /// x64 has none: two loads and stores a pair are faster there than what its shuffles need.
+        /// x64 has none: two loads and stores a pair are faster there than what its shuffles need below AVX-512
+        /// (<see cref="PairLines{TKey,TValue}"/>).
         /// </summary>
         private readonly struct PairTable<TKey, TValue> : IPairGroup
         {
@@ -215,8 +227,7 @@ namespace Nino.Core.Internal
             internal static bool Fits
             {
                 [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                get => HasArm64 && 16 % Smaller<TKey, TValue>() == 0 &&
-                       Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>() == 3 * Smaller<TKey, TValue>();
+                get => HasArm64 && Doubles<TKey, TValue>();
             }
 
             public static int Count => 16 / Smaller<TKey, TValue>();
@@ -254,6 +265,89 @@ namespace Nino.Core.Internal
                 first.StoreUnsafe(ref keys);
                 second.StoreUnsafe(ref Middle(ref keys, ref values));
                 third.StoreUnsafe(ref values, KeyBytes == 16 ? 16u : 0u);
+            }
+        }
+
+        /// <summary>
+        /// The 4 to 16 pairs of three 64-byte vectors, one side twice as long as the other, by AVX-512's permutes of two
+        /// vectors. Of the arrays' three vectors 0 and 1 are the longer side's, 2 is the shorter's.
+        /// </summary>
+        // For AVX-512 alone, where it gains much: 16 pairs of 4 and 8 bytes take four permutes and three stores, pair by
+        // pair 32 stores, two a cycle at best. AVX2 has no permute of two vectors.
+        internal readonly struct PairLines<TKey, TValue> : IPairGroup
+        {
+            private static readonly Vector512<byte> Pack0 = Lanes(false, 0, 2), PackBoth = Lanes(false, 1, 1),
+                Pack1 = Lanes(false, 1, 2, onto: true), Pack2 = Lanes(false, 2, 2);
+            private static readonly Vector512<byte> Split0 = Lanes(true, 0, 1), Split1 = Lanes(true, 1, 2),
+                SplitBoth = Lanes(true, 2, 1), Split2 = Lanes(true, 2, 2, onto: true);
+
+            internal static bool Fits
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => Prefer512 && Smaller<TKey, TValue>() >= sizeof(uint) && Doubles<TKey, TValue>();
+            }
+
+            public static int Count => 64 / Smaller<TKey, TValue>();
+
+            private static bool KeysAreLonger => Unsafe.SizeOf<TKey>() > Unsafe.SizeOf<TValue>();
+
+            /// <summary>
+            /// The indices by which a permute of two makes vector <paramref name="to"/>: the 32-bit lanes that lie in
+            /// vector <paramref name="second"/> come from its second operand, the others from its first, where they lie as
+            /// in their own vector or, with <paramref name="onto"/>, in their places already. A vector with lanes of all
+            /// three takes two permutes.
+            /// </summary>
+            private static Vector512<byte> Lanes(bool split, int to, int second, bool onto = false)
+            {
+                // PairMap has the keys before the values, a group its longer side before the shorter.
+                int turn = KeysAreLonger ? 0 : 1;
+                byte[] map = PairMap(Unsafe.SizeOf<TKey>(), Unsafe.SizeOf<TValue>(), 3 * 64, split);
+                var lanes = new uint[16];
+                for (int i = 0; i < lanes.Length; i++)
+                {
+                    int from = map[(split ? (to + turn) % 3 : to) * 64 + i * 4] / 4, vector = from / 16;
+                    if (!split)
+                        vector = (vector + 3 - turn) % 3;
+                    lanes[i] = (uint)(vector == second ? 16 + from % 16 : onto ? i : from % 16);
+                }
+
+                return Vector512.Create<uint>(lanes).AsByte();
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static Vector512<byte> PermuteTwo(Vector512<byte> first, Vector512<byte> second,
+                Vector512<byte> lanes) => NinoVectors512.PermuteTwo(first, second, lanes, words: true);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Pack(ref byte keys, ref byte values, ref byte pairs)
+            {
+                ref byte longer = ref KeysAreLonger ? ref keys : ref values;
+                ref byte shorter = ref KeysAreLonger ? ref values : ref keys;
+                var first = Vector512.LoadUnsafe(ref longer);
+                var second = Vector512.LoadUnsafe(ref longer, 64);
+                var third = Vector512.LoadUnsafe(ref shorter);
+                var low = PermuteTwo(first, third, Pack0);
+                var middle = PermuteTwo(PermuteTwo(first, second, PackBoth), third, Pack1);
+                var high = PermuteTwo(second, third, Pack2);
+                low.StoreUnsafe(ref pairs);
+                middle.StoreUnsafe(ref pairs, 64);
+                high.StoreUnsafe(ref pairs, 128);
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public static void Split(ref byte keys, ref byte values, ref byte pairs)
+            {
+                ref byte longer = ref KeysAreLonger ? ref keys : ref values;
+                ref byte shorter = ref KeysAreLonger ? ref values : ref keys;
+                var first = Vector512.LoadUnsafe(ref pairs);
+                var second = Vector512.LoadUnsafe(ref pairs, 64);
+                var third = Vector512.LoadUnsafe(ref pairs, 128);
+                var low = PermuteTwo(first, second, Split0);
+                var high = PermuteTwo(second, third, Split1);
+                var other = PermuteTwo(PermuteTwo(first, second, SplitBoth), third, Split2);
+                low.StoreUnsafe(ref longer);
+                high.StoreUnsafe(ref longer, 64);
+                other.StoreUnsafe(ref shorter);
             }
         }
 #endif

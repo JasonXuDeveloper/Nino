@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Intrinsics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
 namespace Nino.UnitTests
@@ -64,6 +63,10 @@ namespace Nino.UnitTests
             yield return Struct(48, (0, 8, 8), (16, 24, 8), (32, 32, 8), (40, 40, 6));
             yield return Struct(32, (0, 0, 8), (8, 9, 7), (16, 16, 4), (20, 21, 1));
             yield return Struct(36, (0, 4, 16), (20, 24, 4), (28, 32, 4));
+            // A round's last vector under one flag: a 32-bit lane of its own, which one, and part of a lane.
+            yield return Struct(28, (0, 4, 4), (8, 12, 16));
+            yield return Struct(32, (0, 4, 4), (8, 16, 16));
+            yield return Struct(24, (0, 1, 1), (2, 4, 20));
         }
 
         [TestMethod]
@@ -122,7 +125,7 @@ namespace Nino.UnitTests
                     var destination = new byte[to + total + 70];
                     destination.AsSpan().Fill(0xAB);
                     pass.Copy(ref destination[to], ref run[0], (nuint)total);
-                    string step = Step(pass, widest, ref destination[to], (nuint)total);
+                    string step = Step(pass, new NinoRound(length, widest), ref destination[to], (nuint)total);
                     steps.Add(step);
                     string name = $"{step} {layout.Name}, {widest}-byte vectors, {count} elements from {where} to {to}";
                     Assert.IsTrue(destination.AsSpan(to, total).SequenceEqual(expected), name);
@@ -160,13 +163,17 @@ namespace Nino.UnitTests
             return expected;
         }
 
-        /// <summary>The step a run takes: a long one may leave <paramref name="pass"/> for the one in lines.</summary>
-        private static string Step(NinoVectorPass pass, int widest, ref byte destination, nuint total)
+        /// <summary>The step a run takes: a pass with rounds has one for these and one for the runs without.</summary>
+        private static string Step(NinoVectorPass pass, NinoRound round, ref byte destination, nuint total)
         {
-            nuint head = NinoUnsafe.BytesToAligned(ref destination, (nuint)widest);
-            var taken = pass.OnBoundary is { } lines && total >= (nuint)lines.Least && !pass.StartsAt(head) &&
-                        lines.StartsAt(head) ? lines : pass;
-            return taken.GetType().GetGenericArguments()[0].Name.Split('`')[0];
+            bool rounds = total > (nuint)(4 * round.Width) && total >= (nuint)round.Bytes &&
+                !(pass is NinoLinesPass<FlagsWithin<Vector512<byte>, NinoVectors512>, OneTable> lines &&
+                  lines.TakesRounds(ref destination, total));
+            var taken = pass.GetType();
+            while (taken.GetGenericTypeDefinition() is var type && type != typeof(NinoPairPass<,,,,>) &&
+                   !(rounds && type == typeof(NinoRoundPass<,,,,,,,>)))
+                taken = taken.BaseType;
+            return taken.GetGenericArguments()[0].Name.Split('`')[0];
         }
     }
 }

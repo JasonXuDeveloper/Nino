@@ -172,6 +172,16 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   nothing to lose either: with 12 instructions as with 15 its store port is full at 4.0 cycles per 128 bytes (OSACA,
   Haswell). What allocating and zeroing the destination costs is no part of the loop: 50-75 % of most reads of classes
   and strings, the same for every library.
+- Load four vectors, then store four, in a round of the shared copy (`NinoUnsafe.CopyVectors`), and count what runs once
+  around the loop: 512 bytes are three rounds. Why: #587 made copies of more than 128 bytes safe for runs that overlap,
+  and the first form of that ran 7 to 13 instructions more a call on x64: `Guid[32]` and `decimal[32]` wrote in 1.02 to
+  1.13 of the time there (0.2 to 1.3 ns), on N2 in 0.97, 16,000 bytes level everywhere (run 52664430690). Instructions
+  for 512 bytes before #587 / first form / now: AVX-512 59 / 72 / 54, AVX2 87 / 94 / 80 (crossgen2); with AVX2 under
+  Rosetta 1.01 of the cycles then and 0.97 now, M4 level; owed a runner A/B. What lost: two loads and two stores twice a
+  round, six instructions fewer and 1.07 to 1.36 of the cycles (Rosetta); the first and last two vectors kept in
+  registers and stored last (no better, seven registers); a local that only the aliasing path behind a call reads (four
+  instructions in every AVX-512 copy); on Arm64 eight orders of the loads and stores around the loop, 1.01 to 1.08 of
+  the cycles of a `Guid[32]` write, and a round of two pairs, 0.985 at 16,000 bytes and nothing at 512 (M4).
 - Leave the destination of raw wire copies on Arm64 where the length header put it. Aligning it from 512 bytes to 64
   KiB (first vector as it lies, then both cursors moved to the next 16-byte destination boundary) won on Apple M4 at
   payload phase 4 with tiering off: 1,000 ints 62 to 49 ns, longs 114 to 98, Guids 247 to 207. Under default tiering

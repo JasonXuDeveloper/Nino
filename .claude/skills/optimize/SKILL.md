@@ -715,6 +715,12 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   Leave the profile on (`DOTNET_TieredPGO`) for a loop with a cold call in it. Without one, as in NativeAOT, the
   registers go to the cold path as well: the write of a `LinkedList<string>` read 60 instructions and 7 stack accesses
   an element without a profile and 50 and 2 with it (`NinoNodes.WriteEach`).
+- **Before llvm-mca reads a listing, turn its register moves into `nop` and give every value a register of its own.**
+  Why: mca eliminates `mov rdi, rax` and `vmovaps`, and then lets a later read of the copy wait for every later write of
+  the source: the way to a loop, with its moves, read up to 10 cycles too long (#587). It also spreads operations over
+  the ports ideally and knows no access that crosses a line: a loop that one port or split accesses bind is slower than
+  it says. Two forms of a clearing step, five and four operations a line, read the same there and were 0.55 to 0.85
+  cycles a line apart on Zen 4 (run 52664430690). Count the operations a port must take beside its cycles.
 - **Check a stack access or a call the cross JIT shows inside a CoreLib method before you fix it.** The program under
   the cross JIT is the Mac's: `X.IsSupported` answers for x64, but the CoreLib it compiles is the Arm64 build, whose
   methods with `if (Avx.IsSupported)` inside have only the fallback left (`Vector256.Create(low, high)` through the

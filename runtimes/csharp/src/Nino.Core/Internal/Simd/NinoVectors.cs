@@ -82,6 +82,12 @@ namespace Nino.Core.Internal
         /// <summary><paramref name="value"/> less that: its bytes whose flag is 0.</summary>
         TVector LessTimes(TVector value, TVector flags);
 
+        /// <summary>
+        /// The 32-bit lanes of <paramref name="value"/> times that <paramref name="lane"/> of <paramref name="flags"/> (2 or
+        /// 3), each 16 bytes by their own. Arm64's, which looks no flag up for it.
+        /// </summary>
+        TVector TimesLane(TVector value, TVector flags, int lane);
+
         /// <summary>The first byte of <paramref name="value"/> in every byte.</summary>
         TVector First(Vector128<byte> value);
 
@@ -221,6 +227,15 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector128<byte> LessTimes(Vector128<byte> value, Vector128<byte> flags) =>
             AdvSimd.IsSupported ? AdvSimd.MultiplySubtract(value, value, flags) : value ^ Times(value, flags);
+
+        // The lane as literals: for one it had to compute .NET 8's JIT calls the instruction's method, in every round.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> TimesLane(Vector128<byte> value, Vector128<byte> flags, int lane)
+        {
+            if (lane == 2)
+                return AdvSimd.MultiplyBySelectedScalar(value.AsUInt32(), flags.AsUInt32(), 2).AsByte();
+            return AdvSimd.MultiplyBySelectedScalar(value.AsUInt32(), flags.AsUInt32(), 3).AsByte();
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector128<byte> First(Vector128<byte> value) =>
@@ -399,6 +414,11 @@ namespace Nino.Core.Internal
         public Vector256<byte> LessTimes(Vector256<byte> value, Vector256<byte> flags) => value ^ Times(value, flags);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> TimesLane(Vector256<byte> value, Vector256<byte> flags, int lane) =>
+            Vector256.Create(default(NinoVectors128).TimesLane(value.GetLower(), flags.GetLower(), lane),
+                default(NinoVectors128).TimesLane(value.GetUpper(), flags.GetUpper(), lane));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<byte> First(Vector128<byte> value) =>
             Avx2.IsSupported ? Avx2.BroadcastScalarToVector256(value) : Vector256.Create(value.ToScalar());
 
@@ -554,6 +574,11 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<byte> LessTimes(Vector512<byte> value, Vector512<byte> flags) => value ^ Times(value, flags);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<byte> TimesLane(Vector512<byte> value, Vector512<byte> flags, int lane) =>
+            Vector512.Create(default(NinoVectors256).TimesLane(value.GetLower(), flags.GetLower(), lane),
+                default(NinoVectors256).TimesLane(value.GetUpper(), flags.GetUpper(), lane));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<byte> First(Vector128<byte> value) =>

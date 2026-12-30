@@ -146,9 +146,9 @@ namespace Nino.Core.Internal
                     return null;
                 // Whether flags keep every byte (nothing is kept whatever the data), and whether the first byte alone does.
                 bool all = Array.IndexOf(flags, Always) < 0, first = all && Array.TrueForAll(flags, flag => flag <= 0);
-                // A store across two 64-byte lines costs about as much as the operations that find the flags at any phase.
-                var lines = tests == null && first && width == NinoVectorPass.Line && length is 8 or 16 or 24
-                    ? Lines() : null;
+                // For elements that tile a lane only to store on a line's boundary: across two a store costs about as much
+                // as the operations that find the flags at any phase. For the others every long run (Across).
+                bool lines = tests == null && first && width == NinoVectorPass.Line && length is 8 or 12 or 16 or 20 or 24;
                 if (all && Vector128<byte>.Count % length == 0)
                     return Within<TVector, TOps>(round, lines);
                 if (first && length == FlagsPermuted.Length && width == Vector256<byte>.Count && !Avx512F.IsSupported)
@@ -168,16 +168,18 @@ namespace Nino.Core.Internal
             private int Place(int at, int phase) =>
                 flags[at % flags.Length] - at % flags.Length + (at - phase) % 16;
 
-            private NinoVectorPass Within<TVector, TOps>(NinoRound round, NinoVectorPass lines)
+            private NinoVectorPass Within<TVector, TOps>(NinoRound round, bool lines)
                 where TVector : struct
                 where TOps : struct, INinoVectors<TVector>
             {
                 var index = new byte[Vector128<byte>.Count]; // every lane's
                 for (int at = 0; at < index.Length; at++)
                     index[at] = flags[at % flags.Length] < 0 ? Nothing : (byte)Place(at, 0);
-                return NinoVectorPass.Create<FlagsWithin<TVector, TOps>, OneTable, TMode, TVector, TOps>(
-                    new FlagsWithin<TVector, TOps>(flags.Length), round.Repeat(index), round.Repeat(tests), round,
-                    onBoundary: lines);
+                byte[] tables = round.Repeat(index);
+                var rounds = NinoVectorPass.Create<FlagsWithin<TVector, TOps>, OneTable, TMode, TVector, TOps>(
+                    new FlagsWithin<TVector, TOps>(flags.Length), tables, round.Repeat(tests), round);
+                return lines ? Lines<FlagsWithin<Vector512<byte>, NinoVectors512>, OneTable>(
+                    new FlagsWithin<Vector512<byte>, NinoVectors512>(flags.Length), tables, rounds) : rounds;
             }
 
             private NinoVectorPass Permuted(NinoRound round)
@@ -223,14 +225,18 @@ namespace Nino.Core.Internal
             /// <summary>
             /// The pass whose tables are the indices of the flags in a vector's own lanes and, behind them, of those in the
             /// 16 bytes before each; null where some flag is further. Arm64 looks both up at once: its first indices count
-            /// from the 16 bytes before.
+            /// from the 16 bytes before, and those behind them are in the vector alone, for a round's first, which starts
+            /// with an element. Where no flag of the round's last vector is in that vector, one lookup serves it too, or on
+            /// Arm64 none (<see cref="LaneOfLast"/>).
+            /// With <paramref name="lines"/> these take every run of more than four vectors.
             /// </summary>
-            private NinoVectorPass Across<TVector, TOps>(NinoRound round, NinoVectorPass lines)
+            private NinoVectorPass Across<TVector, TOps>(NinoRound round, bool lines)
                 where TVector : struct
                 where TOps : struct, INinoVectors<TVector>
             {
                 int row = round.Row;
-                bool carries = round.Width == Vector128<byte>.Count, atOnce = carries && AdvSimd.Arm64.IsSupported;
+                bool carries = Unsafe.SizeOf<TVector>() == Vector128<byte>.Count,
+                    atOnce = carries && AdvSimd.Arm64.IsSupported, ends = carries;
                 var tables = new byte[2 * row];
                 for (int at = 0; at < row; at++)
                 {
@@ -238,44 +244,88 @@ namespace Nino.Core.Internal
                     int place = Place(at, 0), before = place + 16;
                     if (kept && before < 0)
                         return null;
-                    tables[at] = kept && atOnce ? (byte)before : kept && place >= 0 ? (byte)place : Nothing;
-                    tables[row + at] = kept && place < 0 ? (byte)before : Nothing;
+                    byte own = kept && place >= 0 ? (byte)place : Nothing;
+                    tables[at] = kept && atOnce ? (byte)before : own;
+                    tables[row + at] = atOnce ? own : kept && place < 0 ? (byte)before : Nothing;
+                    if (own != Nothing && at >= round.Bytes - round.Width && at < round.Bytes)
+                        ends = false;
                 }
 
-                return atOnce ? Across<TVector, TOps, OneTableCarried>(tables, round, lines)
-                    : carries ? Across<TVector, TOps, TwoTablesCarried>(tables, round, lines)
-                    : Across<TVector, TOps, TwoTablesBehind>(tables, round, lines);
+                // A mode that compares has what the step took from the vector before, not what it left.
+                if (atOnce && ends && (Unsafe.SizeOf<TMode>() & PassMode.Compares) == 0)
+                    switch (LaneOfLast(tables, round))
+                    {
+                        case 2:
+                            return Across<TVector, TOps, OneTableCarriedLane2>(tables, round);
+                        case 3:
+                            return Across<TVector, TOps, OneTableCarriedLane3>(tables, round);
+                    }
+
+                if (atOnce)
+                    return ends ? Across<TVector, TOps, OneTableCarriedEnds>(tables, round)
+                        : Across<TVector, TOps, OneTableCarried>(tables, round);
+                if (carries)
+                    return ends ? Across<TVector, TOps, TwoTablesCarriedEnds>(tables, round)
+                        : Across<TVector, TOps, TwoTablesCarried>(tables, round);
+                // This step loads every vector twice, FlagLines once, wherever the run lies.
+                return lines ? Lines<FlagsAcross<Vector512<byte>, NinoVectors512, TwoTablesBehind>, TwoTablesBehind>(default,
+                    tables) : Across<TVector, TOps, TwoTablesBehind>(tables, round);
             }
 
-            private NinoVectorPass Across<TVector, TOps, TTraits>(byte[] tables, NinoRound round, NinoVectorPass lines)
+            private NinoVectorPass Across<TVector, TOps, TTraits>(byte[] tables, NinoRound round)
                 where TVector : struct
                 where TOps : struct, INinoVectors<TVector>
                 where TTraits : struct, IStepTraits =>
                 NinoVectorPass.Create<FlagsAcross<TVector, TOps, TTraits>, TTraits, TMode, TVector, TOps>(default, tables,
-                    round.Repeat(tests), round, onBoundary: lines);
+                    round.Repeat(tests), round);
+
+            /// <summary>
+            /// The 32-bit lane of the vector before a round's last that is 0 or 1 once cleared, the flag of all of that last
+            /// one (<see cref="StepTraits.OneFlag"/>); -1 for none.
+            /// </summary>
+            private int LaneOfLast(byte[] tables, NinoRound round)
+            {
+                int last = round.Bytes - round.Width, flag = tables[last];
+                if (flag == Nothing || flag % 4 != 0)
+                    return -1;
+                for (int at = last; at < round.Bytes; at++)
+                    if (tables[at] != flag)
+                        return -1;
+                for (int at = last - round.Width + flag + 1; at % 4 != 0; at++)
+                    if (flags[at % flags.Length] != Never)
+                        return -1;
+                return flag / 4;
+            }
 
             /// <summary>
             /// The pass of <see cref="FlagLines"/>, two rows of tables for each 4-byte place in an element a line can start
             /// at: the indices of the 32-bit lanes that hold each lane's flag (0 to 15 in the line before, 16 to 31 in its
-            /// own), then the bytes kept.
+            /// own), then for each byte kept that of its lane's first. A line's flags are looked up in all of it and the one
+            /// before, more than a run of up to four vectors may have: these go by <paramref name="few"/> with its
+            /// <paramref name="tablesOfFew"/>, and the long ones that do not need lines by its <paramref name="rounds"/>.
             /// </summary>
-            private NinoVectorPass Lines()
+            private NinoVectorPass Lines<TStep, TTraits>(TStep few, byte[] tablesOfFew, NinoVectorPass rounds = null)
+                where TStep : struct, IVectorStep<Vector512<byte>, TTraits>
+                where TTraits : struct, IStepTraits
             {
                 int length = flags.Length;
                 var round = new NinoRound(length, NinoVectorPass.Line);
                 int row = round.Row;
-                var tables = new byte[length / 4 * 2 * row];
-                for (int phase = 0, to = 0; phase < length; phase += 4, to += 2 * row)
+                var tables = new byte[length / 4 * FlagLines.Rows];
+                for (int phase = 0, to = 0; phase < length; phase += 4, to += FlagLines.Rows)
                     for (int at = 0; at < row; at++)
                     {
                         if (at % 4 == 0)
                             BitConverter.TryWriteBytes(tables.AsSpan(to + at),
                                 16 + at % round.Width / 4 - (phase + at) % length / 4);
-                        tables[to + row + at] = flags[(phase + at) % length] < 0 ? (byte)0 : (byte)0xFF;
+                        tables[to + row + at] = flags[(phase + at) % length] < 0 ? Nothing : (byte)(at & 12);
                     }
 
-                return NinoVectorPass.Create<FlagLines, TwoTablesCarried, Changed, Vector512<byte>, NinoVectors512>(
-                    new FlagLines(length, 2 * row), tables, null, round, round.Bytes + NinoVectorPass.Aligned);
+                var lines = new FlagLines(length);
+                return rounds != null
+                    ? new NinoLinesPass<TStep, TTraits>(lines, tables, round.Bytes, few, tablesOfFew, rounds)
+                    : NinoVectorPass.Create<FlagLines, TwoTablesCarried, Changed, Vector512<byte>, NinoVectors512, TStep,
+                        TTraits>(lines, tables, null, round, few, tablesOfFew);
             }
         }
 #endif

@@ -20,7 +20,7 @@ namespace Nino.UnitTests;
 /// around its vector widths, its source placed against a guard page (<see cref="GuardedMemory"/>) so a read past it
 /// crashes, its destination followed by bytes that must stay untouched; kernels that reject data get one invalid
 /// element at the first, a middle and the last position. Hosts without the instructions report inconclusive.
-/// The narrowing and the widening of text and the zips of pairs are one kernel for every width, so the narrower ones are
+/// The narrowing and the widening of text and the moves of pairs are one kernel for every width, so the narrower ones are
 /// checked here too, on any host.
 /// </summary>
 [TestClass]
@@ -74,8 +74,9 @@ public class Vector512KernelTests
         }
     }
 
-    // NinoSimd.Pairs.cs: keys and values of one size zipped into pairs and unzipped, a group of vectors at a time, at
-    // every width. The 64-byte groups run in software where the host has no AVX-512.
+    // NinoSimd.Pairs.cs: keys and values made into pairs and split again, a group of vectors at a time: of one size zipped
+    // at every width, of two sizes, one twice the other, in 64-byte vectors. The 64-byte groups run in software where the
+    // host has no AVX-512.
 
     [TestMethod]
     public void PairsOfOneSizeZipAndUnzipAtEveryWidth()
@@ -86,50 +87,61 @@ public class Vector512KernelTests
         CheckZips<long>();
     }
 
+    [TestMethod]
+    public void PairsOfTwoSizesMoveIn64ByteVectors()
+    {
+        CheckPairs<int, long, NinoSimd.PairLines<int, long>>();
+        CheckPairs<long, int, NinoSimd.PairLines<long, int>>();
+        CheckPairs<long, Guid, NinoSimd.PairLines<long, Guid>>();
+        CheckPairs<Guid, long, NinoSimd.PairLines<Guid, long>>();
+        CheckPairs<Guid, Vector256<byte>, NinoSimd.PairLines<Guid, Vector256<byte>>>();
+        CheckPairs<Vector256<byte>, Guid, NinoSimd.PairLines<Vector256<byte>, Guid>>();
+    }
+
     private static void CheckZips<T>() where T : unmanaged
     {
         if (NinoSimd.HasArm64 || Ssse3.IsSupported)
-            CheckZips<T, NinoSimd.PairZip<T, Vector128<byte>, NinoVectors128>>();
+            CheckPairs<T, T, NinoSimd.PairZip<T, Vector128<byte>, NinoVectors128>>();
         if (Avx2.IsSupported)
-            CheckZips<T, NinoSimd.PairZip<T, Vector256<byte>, NinoVectors256>>();
-        CheckZips<T, NinoSimd.PairZip<T, Vector512<byte>, NinoVectors512>>();
+            CheckPairs<T, T, NinoSimd.PairZip<T, Vector256<byte>, NinoVectors256>>();
+        CheckPairs<T, T, NinoSimd.PairZip<T, Vector512<byte>, NinoVectors512>>();
     }
 
-    private static void CheckZips<T, TGroup>() where T : unmanaged where TGroup : struct, NinoSimd.IPairGroup
+    private static void CheckPairs<TKey, TValue, TGroup>() where TKey : unmanaged where TValue : unmanaged
+        where TGroup : struct, NinoSimd.IPairGroup
     {
-        int size = Unsafe.SizeOf<T>();
+        int key = Unsafe.SizeOf<TKey>(), value = Unsafe.SizeOf<TValue>();
         foreach (int count in Lengths(TGroup.Count, TGroup.Count))
         {
-            string what = $"{size}+{size}, groups of {TGroup.Count}, x {count}";
-            int bytes = count * size;
-            byte[] keys = new byte[bytes], values = new byte[bytes], pairs = new byte[2 * bytes];
+            string what = $"{key}+{value}, groups of {TGroup.Count}, x {count}";
+            byte[] keys = new byte[count * key], values = new byte[count * value], pairs = new byte[count * (key + value)];
             var random = new Random(count);
             random.NextBytes(keys);
             random.NextBytes(values);
             for (int i = 0; i < count; i++)
             {
-                keys.AsSpan(i * size, size).CopyTo(pairs.AsSpan(2 * i * size));
-                values.AsSpan(i * size, size).CopyTo(pairs.AsSpan((2 * i + 1) * size));
+                keys.AsSpan(i * key, key).CopyTo(pairs.AsSpan(i * (key + value)));
+                values.AsSpan(i * value, value).CopyTo(pairs.AsSpan(i * (key + value) + key));
             }
 
             // Either source against the guard page in turn.
             foreach (bool keysLast in new[] { false, true })
             {
                 var both = Guard((keysLast ? values.Concat(keys) : keys.Concat(values)).ToArray());
-                var packed = Room(2 * bytes);
-                NinoSimd.MoveGroups<T, T, TGroup, NinoSimd.PackPairs>(ref both[keysLast ? bytes : 0],
-                    ref both[keysLast ? 0 : bytes], ref packed[0], count);
-                AssertBytes(pairs, packed.AsSpan(0, 2 * bytes), what);
-                AssertUntouched(packed.AsSpan(2 * bytes), what);
+                var packed = Room(pairs.Length);
+                NinoSimd.MoveGroups<TKey, TValue, TGroup, NinoSimd.PackPairs>(ref both[keysLast ? values.Length : 0],
+                    ref both[keysLast ? 0 : keys.Length], ref packed[0], count);
+                AssertBytes(pairs, packed.AsSpan(0, pairs.Length), what);
+                AssertUntouched(packed.AsSpan(pairs.Length), what);
             }
 
-            byte[] first = Room(bytes), second = Room(bytes);
-            NinoSimd.MoveGroups<T, T, TGroup, NinoSimd.UnpackPairs>(ref first[0], ref second[0],
+            byte[] first = Room(keys.Length), second = Room(values.Length);
+            NinoSimd.MoveGroups<TKey, TValue, TGroup, NinoSimd.UnpackPairs>(ref first[0], ref second[0],
                 ref MemoryMarshal.GetReference(Guard(pairs)), count);
-            AssertBytes(keys, first.AsSpan(0, bytes), $"keys of {what}");
-            AssertBytes(values, second.AsSpan(0, bytes), $"values of {what}");
-            AssertUntouched(first.AsSpan(bytes), $"keys of {what}");
-            AssertUntouched(second.AsSpan(bytes), $"values of {what}");
+            AssertBytes(keys, first.AsSpan(0, keys.Length), $"keys of {what}");
+            AssertBytes(values, second.AsSpan(0, values.Length), $"values of {what}");
+            AssertUntouched(first.AsSpan(keys.Length), $"keys of {what}");
+            AssertUntouched(second.AsSpan(values.Length), $"values of {what}");
         }
 
         static byte[] Room(int bytes)

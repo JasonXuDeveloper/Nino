@@ -158,24 +158,28 @@ namespace Nino.Core.CompilerServices
             }
 
 #if NET8_0_OR_GREATER
-            if (AdvSimd.Arm64.IsSupported)
+            // Each limit with most, a constant, in its test: CopyToNew has one loop.
+            if (AdvSimd.Arm64.IsSupported && size <= (most < MaxArm64VectorCopy ? most : MaxArm64VectorCopy))
             {
-                if (size <= (most < MaxArm64VectorCopy ? most : MaxArm64VectorCopy))
-                {
-                    CopyVectors<Vector128<byte>>(ref destination, ref source, size);
-                    return;
-                }
+                CopyVectors<Vector128<byte>>(ref destination, ref source, size);
+                return;
             }
-            else if (Vector256.IsHardwareAccelerated && size <= (most < MaxVector256Copy ? most : MaxVector256Copy) &&
-                     (Vector512.IsHardwareAccelerated || size >= 256))
+
+            if (Vector512.IsHardwareAccelerated &&
+                (size < MinAliasing || size <= (most < MaxVectorCopy ? most : MaxVectorCopy)))
             {
-                // The widest loop for copies the first two caches hold (most is a constant: CopyToNew has one loop).
-                if (!Vector512.IsHardwareAccelerated || most > MaxVectorCopy && size > MaxVectorCopy)
-                    CopyVectors<Vector256<byte>>(ref destination, ref source, size);
-                else if (size >= MinAliasing && Aliases(ref destination, ref source))
+                if (size >= MinAliasing && Aliases(ref destination, ref source))
                     CopyVectorsDown(ref destination, ref source, (uint)size);
                 else
                     CopyVectors<Vector512<byte>>(ref destination, ref source, size);
+                return;
+            }
+
+            if (Vector256.IsHardwareAccelerated &&
+                (Vector512.IsHardwareAccelerated ? most > MaxVectorCopy : size >= 256) &&
+                size <= (most < MaxVector256Copy ? most : MaxVector256Copy))
+            {
+                CopyVectors<Vector256<byte>>(ref destination, ref source, size);
                 return;
             }
 #endif
@@ -215,8 +219,13 @@ namespace Nino.Core.CompilerServices
         /// side aligned. A compacting collection may change the address: slower then, never wrong.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static unsafe nuint BytesToAligned(ref byte at, nuint width) =>
-            width - ((nuint)Unsafe.AsPointer(ref at) & (width - 1));
+        internal static nuint BytesToAligned(ref byte at, nuint width) => (nuint)(-BackFromAligned(ref at, (nint)width));
+
+        /// <summary>
+        /// Minus <see cref="BytesToAligned"/>, which the bits of an address give at once: every one above the width set.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static unsafe nint BackFromAligned(ref byte at, nint width) => (nint)Unsafe.AsPointer(ref at) | -width;
 
 #if NET8_0_OR_GREATER
         /// <summary>
@@ -245,9 +254,9 @@ namespace Nino.Core.CompilerServices
         private const uint MaxArm64VectorCopy = 64 * 1024;
 
         /// <summary>
-        /// The loop of every width (<typeparamref name="TVector"/>) for more than two vectors, on Arm64 four: the first
-        /// one as it lies, then four at a time from the next vector boundary, then what is left and the last one, which
-        /// may overlap.
+        /// The loop of every width (<typeparamref name="TVector"/>) for more than two vectors, on Arm64 four, of runs that
+        /// share no byte: the first one as it lies, then four at a time from the next vector boundary, then what is left
+        /// and the last two (Arm64: the last four), which may overlap.
         /// </summary>
         /// <remarks>
         /// x64 aligns the stores: one across two cache lines costs it more. Measured on an AVX-512 Xeon against Memmove
@@ -259,39 +268,39 @@ namespace Nino.Core.CompilerServices
         /// to 1.00, 64,000 and more the same. Without aligning the loads the loop was faster than memcpy from an aligned
         /// source but up to 1.31 times slower from one 4 bytes past it.
         /// </remarks>
-        // Inlined into CopyOver64 and CopyToNew (Tier1, so their static readonly tests fold): one call per copy.
+        // Inlined into CopyOver64 and CopyToNew (Tier1, so their static readonly tests fold): one call per copy. What is
+        // outside the loop counts: 512 bytes are one round of 64-byte vectors.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void CopyVectors<TVector>(ref byte destination, ref byte source, nuint size) where TVector : struct
+        internal static void CopyVectors<TVector>(ref byte destination, ref byte source, nuint size) where TVector : struct
         {
-            nuint width = (nuint)Unsafe.SizeOf<TVector>(), step = 4 * width;
+            nint width = Unsafe.SizeOf<TVector>(), step = 4 * width;
             Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<TVector>(ref source));
-            nuint start = BytesToAligned(ref AdvSimd.Arm64.IsSupported ? ref source : ref destination, width);
-            ref byte from = ref Unsafe.Add(ref source, start), to = ref Unsafe.Add(ref destination, start);
-            // Whole vectors before the last byte, which the last vector moves. Counted, never compared with an address:
-            // the one behind the run can lie in the next object, which moves.
-            nuint before = size - start - 1;
-            for (nuint steps = before / step; steps != 0; steps--)
+            nint back = BackFromAligned(ref AdvSimd.Arm64.IsSupported ? ref source : ref destination, width);
+            ref byte from = ref Unsafe.Subtract(ref source, back), to = ref Unsafe.Subtract(ref destination, back);
+            // The bytes behind the next round, less the last one, which the last vector moves. Counted, never compared
+            // with an address: the one behind the run can lie in the next object, which moves.
+            nint left = (nint)size + back - step - 1;
+            for (; left >= 0; left -= step)
             {
-                CopyFour<TVector>(ref to, ref from, step);
+                // Four loads, then four stores: two and two took x64 code on an Apple M4 7 to 36 % more cycles.
+                CopyFour<TVector>(ref to, ref from, (nuint)step);
                 from = ref Unsafe.Add(ref from, step);
                 to = ref Unsafe.Add(ref to, step);
             }
 
+            nint last = (nint)size - (AdvSimd.Arm64.IsSupported ? step : 2 * width);
+            source = ref Unsafe.Add(ref source, last);
+            destination = ref Unsafe.Add(ref destination, last);
             if (AdvSimd.Arm64.IsSupported)
             {
-                CopyFour<TVector>(ref Unsafe.Add(ref destination, size - step), ref Unsafe.Add(ref source, size - step), step);
+                // Four, whatever is left: no test to guess wrong.
+                CopyFour<TVector>(ref destination, ref source, (nuint)step);
                 return;
             }
 
-            for (nuint vectors = before % step / width; vectors != 0; vectors--)
-            {
-                Unsafe.WriteUnaligned(ref to, Unsafe.ReadUnaligned<TVector>(ref from));
-                from = ref Unsafe.Add(ref from, width);
-                to = ref Unsafe.Add(ref to, width);
-            }
-
-            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, size - width),
-                Unsafe.ReadUnaligned<TVector>(ref Unsafe.Add(ref source, size - width)));
+            if (left >= -2 * width)
+                CopyTwo<TVector>(ref to, ref from, (uint)(2 * width));
+            CopyTwo<TVector>(ref destination, ref source, (uint)(2 * width));
         }
 
         /// <summary>

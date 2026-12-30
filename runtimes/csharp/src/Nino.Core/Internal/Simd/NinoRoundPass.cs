@@ -1,24 +1,38 @@
 using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics.Arm;
+#endif
 using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
     /// <summary>
     /// The loop of every long run of a <see cref="NinoVectorPass"/>: rounds whose tables stay in registers, and as the end
-    /// one more that ends where the run does and may overlap the one before, or the last two vectors of that.
+    /// one more that ends where the run does and may overlap the one before, or the last two vectors of that. A run of up
+    /// to four vectors, or of less than a round, goes by <typeparamref name="TFew"/>: the same step, or for one that needs
+    /// more of a run than that has another that makes the same of it.
     /// </summary>
-    internal sealed class NinoRoundPass<TStep, TTraits, TMode, TRound, TVector, TOps>
-        : NinoPairPass<TStep, TTraits, TMode, TVector, TOps>
+    // One object for both steps, whose class the caller knows: a pass that handed its long runs to a second one had them
+    // wait for that one's fields and tables, 7 of the 49 cycles of 32 decimal? (llvm-mca, Zen 4).
+    internal class NinoRoundPass<TStep, TTraits, TMode, TRound, TVector, TOps, TFew, TFewTraits>
+        : NinoPairPass<TFew, TFewTraits, TMode, TVector, TOps>
         where TStep : struct, IVectorStep<TVector, TTraits>
         where TTraits : struct, IStepTraits
         where TMode : struct, IPassMode
         where TRound : struct, IPassRound
         where TVector : struct
         where TOps : struct, INinoVectors<TVector>
+        where TFew : struct, IVectorStep<TVector, TFewTraits>
+        where TFewTraits : struct, IStepTraits
     {
-        public NinoRoundPass(TStep step, byte[] tables, byte[] tests, int round, int least, NinoVectorPass onBoundary)
-            : base(step, tables, tests, round, least, onBoundary)
+        private readonly TStep _step;
+        private readonly byte[] _tables;
+
+        public NinoRoundPass(TStep step, byte[] tables, byte[] tests, int round, TFew few, byte[] tablesOfFew, int least)
+            : base(few, tablesOfFew, tests, round, least)
         {
+            _step = step;
+            _tables = tables;
         }
 
         /// <summary>The bytes from which a run has a round, behind its first vector where rounds start late.</summary>
@@ -29,14 +43,30 @@ namespace Nino.Core.Internal
                 ((Unsafe.SizeOf<TTraits>() & StepTraits.StartsLate) != 0 ? 1 : 0)) * Unsafe.SizeOf<TVector>();
         }
 
+        /// <summary>
+        /// Whether a round is loaded before its first lookup. Arm64 looks up in two registers that are neighbors, as the
+        /// JIT makes those of vectors loaded one after another; it copied those of one pair and the next together, up to
+        /// six moves a round, and a Neoverse N2, whose two vector pipes take these too, needed 1.3 of the time.
+        /// </summary>
+        private static bool Ahead
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#if NET8_0_OR_GREATER
+            get => AdvSimd.Arm64.IsSupported && (Unsafe.SizeOf<TTraits>() & StepTraits.Carries) != 0 &&
+                (Unsafe.SizeOf<TRound>() & PassRound.Same) == 0;
+#else
+            get => false;
+#endif
+        }
+
         [MethodImpl(Kernel)]
         internal override unsafe void CopyMany(ref byte destination, ref byte source, nuint total)
         {
-            var step = Step;
+            var step = _step;
             ref byte tests = ref NinoUnsafe.GetArrayDataReference(
-                    (Unsafe.SizeOf<TMode>() & PassMode.Gathers) != 0 ? Tests : Tables),
+                    (Unsafe.SizeOf<TMode>() & PassMode.Gathers) != 0 ? Tests : _tables),
                 tables = ref (Unsafe.SizeOf<TTraits>() & StepTraits.Table) != 0
-                    ? ref NinoUnsafe.GetArrayDataReference(Tables) : ref tests;
+                    ? ref NinoUnsafe.GetArrayDataReference(_tables) : ref tests;
             nuint argument = total;
             nuint* outcome = Outcome(ref total);
             nuint width = (nuint)Unsafe.SizeOf<TVector>(),
@@ -47,23 +77,12 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Before the first vector is loaded: a call preserves none, and the loops then had theirs on the stack.
-            if (Unsafe.SizeOf<TVector>() == Line && (Unsafe.SizeOf<TMode>() & PassMode.Gathers) == 0 &&
-                total >= round + (nuint)Aligned && OnBoundary is { } other)
-            {
-                nuint line = NinoUnsafe.BytesToAligned(ref destination, width);
-                if (!step.StartsAt(line) && other.StartsAt(line) && total >= (nuint)other.Least)
-                {
-                    other.CopyMany(ref destination, ref source, total);
-                    return;
-                }
-            }
-
             var ops = default(TOps);
             TVector before = default, bad = default;
             ref byte table = ref tables, test = ref tests;
             nuint reach = (Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0 ? step.Reach : 0,
-                start = Start(ref destination, ref source, total, round, ref tables, ref tests, ref step, ref before, ref bad);
+                start = NinoPairPass<TStep, TTraits, TMode, TVector, TOps>.Start(ref destination, ref source, total,
+                    round, ref tables, ref tests, ref step, ref before, ref bad);
             if (start != 0)
             {
                 source = ref Unsafe.Add(ref source, start);
@@ -81,29 +100,70 @@ namespace Nino.Core.Internal
                 TVector a0 = default, a1 = default, a2 = default, a3 = default, a4 = default, a5 = default, a6 = default,
                     b0 = default, b1 = default, b2 = default, b3 = default, b4 = default, b5 = default, b6 = default;
                 if ((Unsafe.SizeOf<TTraits>() & StepTraits.Table) != 0)
-                    LoadRound(ref table, ref a0, ref a1, ref a2, ref a3, ref a4, ref a5, ref a6);
+                {
+                    a0 = Load(ref table, 0);
+                    a1 = Load(ref table, 1);
+                    a2 = Load(ref table, 2);
+                    a3 = Load(ref table, 3);
+                    a4 = Load(ref table, 4);
+                    a5 = Load(ref table, 5);
+                    a6 = Load(ref table, 6);
+                }
+
                 if ((Unsafe.SizeOf<TTraits>() & StepTraits.Second) != 0)
-                    LoadRound(ref Unsafe.Add(ref table, round + 2 * width), ref b0, ref b1, ref b2, ref b3, ref b4, ref b5,
-                        ref b6);
+                {
+                    ref byte second = ref Unsafe.Add(ref table, round + 2 * width);
+                    b0 = Load(ref second, 0);
+                    b1 = Load(ref second, 1);
+                    b2 = Load(ref second, 2);
+                    b3 = Load(ref second, 3);
+                    b4 = Load(ref second, 4);
+                    b5 = Load(ref second, 5);
+                    b6 = Load(ref second, 6);
+                }
+                else if ((Unsafe.SizeOf<TTraits>() & StepTraits.First) != 0)
+                {
+                    a0 = Load(ref Unsafe.Add(ref table, round + 2 * width), 0);
+                }
 
                 // What each place of a round gathers: tested behind the loop, and no chain from one vector to the next.
                 TVector g0 = default, g1 = default, g2 = default, g3 = default, g4 = default, g5 = default, g6 = default;
                 do
                 {
-                    Two(ref destination, ref source, 0, ref before, a0, a1, b0, b1, reach, ref step, ref g0, ref g1, ref test,
-                        0, false);
+                    TVector v0 = default, v1 = default, v2 = default, v3 = default, v4 = default, v5 = default, v6 = default;
+                    if (Ahead)
+                    {
+                        v0 = Load(ref source, 0);
+                        v1 = Load(ref source, 1);
+                        v2 = Load(ref source, 2);
+                        v3 = Load(ref source, 3);
+                        v4 = Load(ref source, 4);
+                        v5 = Load(ref source, 5);
+                        v6 = Load(ref source, 6);
+                    }
+
+                    NinoPairPass<TStep, TTraits, TMode, TVector, TOps>.Two(ref destination, ref source, 0, ref before,
+                        a0, a1, b0, b1, reach, ref step, ref g0, ref g1, ref test, 0, false,
+                        (Unsafe.SizeOf<TTraits>() & StepTraits.First) | (Unsafe.SizeOf<TTraits>() & StepTraits.Last) >>
+                            ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) - 2), Ahead, v0, v1);
                     if ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) > 3)
-                        Two(ref destination, ref source, 2 * width, ref before, a2, a3, b2, b3, reach, ref step, ref g2,
-                            ref g3, ref test, 2 * width, false);
+                        NinoPairPass<TStep, TTraits, TMode, TVector, TOps>.Two(ref destination, ref source, 2 * width,
+                            ref before, a2, a3, b2, b3, reach, ref step, ref g2, ref g3, ref test, 2 * width, false,
+                            (Unsafe.SizeOf<TTraits>() & StepTraits.Last) >>
+                                ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) - 4), Ahead, v2, v3);
                     if ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) > 5)
-                        Two(ref destination, ref source, 4 * width, ref before, a4, a5, b4, b5, reach, ref step, ref g4,
-                            ref g5, ref test, 4 * width, false);
+                        NinoPairPass<TStep, TTraits, TMode, TVector, TOps>.Two(ref destination, ref source, 4 * width,
+                            ref before, a4, a5, b4, b5, reach, ref step, ref g4, ref g5, ref test, 4 * width, false,
+                            (Unsafe.SizeOf<TTraits>() & StepTraits.Last) >>
+                                ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) - 6), Ahead, v4, v5);
                     if ((Unsafe.SizeOf<TRound>() & 1) != 0)
                     {
                         if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0)
-                            before = Behind(ref source, round - width, round - width, reach, ref step);
-                        One(ref destination, ref source, round - width, ref before, a6, b6, ref step, ref g6, ref test, 0,
-                            false);
+                            before = NinoPairPass<TStep, TTraits, TMode, TVector, TOps>.Behind(ref source, round - width,
+                                round - width, reach, ref step);
+                        NinoPairPass<TStep, TTraits, TMode, TVector, TOps>.One(ref destination, ref source, round - width,
+                            ref before, a6, b6, ref step, ref g6, ref test, 0, false,
+                            Unsafe.SizeOf<TTraits>() & StepTraits.Last, Ahead, v6);
                     }
 
                     source = ref Unsafe.Add(ref source, round);
@@ -114,22 +174,19 @@ namespace Nino.Core.Internal
 
                 if ((Unsafe.SizeOf<TMode>() & PassMode.Gathers) != 0)
                 {
-                    TVector t0 = default, t1 = default, t2 = default, t3 = default, t4 = default, t5 = default,
-                        t6 = default;
-                    LoadRound(ref test, ref t0, ref t1, ref t2, ref t3, ref t4, ref t5, ref t6);
                     if ((Unsafe.SizeOf<TRound>() & PassRound.Same) != 0)
                     {
-                        bad = ops.Or(bad, ops.And(ops.Or(ops.Or(g0, g1), ops.Or(g2, g3)), t0));
+                        bad = ops.Or(bad, ops.And(ops.Or(ops.Or(g0, g1), ops.Or(g2, g3)), Load(ref test, 0)));
                     }
                     else
                     {
-                        bad = ops.Or(bad, ops.Or(ops.And(g0, t0), ops.And(g1, t1)));
+                        bad = ops.Or(bad, ops.Or(ops.And(g0, Load(ref test, 0)), ops.And(g1, Load(ref test, 1))));
                         if ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) > 3)
-                            bad = ops.Or(bad, ops.Or(ops.And(g2, t2), ops.And(g3, t3)));
+                            bad = ops.Or(bad, ops.Or(ops.And(g2, Load(ref test, 2)), ops.And(g3, Load(ref test, 3))));
                         if ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) > 5)
-                            bad = ops.Or(bad, ops.Or(ops.And(g4, t4), ops.And(g5, t5)));
+                            bad = ops.Or(bad, ops.Or(ops.And(g4, Load(ref test, 4)), ops.And(g5, Load(ref test, 5))));
                         if ((Unsafe.SizeOf<TRound>() & 1) != 0)
-                            bad = ops.Or(bad, ops.And(g6, t6));
+                            bad = ops.Or(bad, ops.And(g6, Load(ref test, 6)));
                     }
                 }
 
@@ -155,8 +212,9 @@ namespace Nino.Core.Internal
                         b1 = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref tables, place + round + 3 * width));
                     if ((Unsafe.SizeOf<TTraits>() & StepTraits.Carries) != 0)
                         before = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref source, place - width));
-                    Two(ref destination, ref source, place, ref before, a0, a1, b0, b1, reach, ref step, ref bad, ref bad,
-                        ref tests, place, true);
+                    NinoPairPass<TStep, TTraits, TMode, TVector, TOps>.Two(ref destination, ref source, place, ref before,
+                        a0, a1, b0, b1, reach, ref step, ref bad, ref bad, ref tests, place, true,
+                        Unsafe.SizeOf<TTraits>() & StepTraits.Last);
                     break;
                 }
 
@@ -170,36 +228,19 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// The tables of a round's vectors, of the last one of an odd number in <paramref name="v6"/>.
+        /// A vector of a <paramref name="round"/> of the run, or of a row of its tables, of which the round may have one for
+        /// all: 0 to 5 are those of its pairs, 6 is the last one of an odd number. None where it has fewer.
         /// </summary>
+        // Its value, not a local to fill by reference: of one whose address it has seen .NET 8's JIT makes a copy for each
+        // call it inlines, two register moves a round where all vectors share a table.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void LoadRound(ref byte table, ref TVector v0, ref TVector v1, ref TVector v2, ref TVector v3,
-            ref TVector v4, ref TVector v5, ref TVector v6)
+        private static TVector Load(ref byte round, int at)
         {
-            nuint width = (nuint)Unsafe.SizeOf<TVector>();
-            v0 = Unsafe.As<byte, TVector>(ref table);
-            if ((Unsafe.SizeOf<TRound>() & PassRound.Same) != 0)
-            {
-                v1 = v2 = v3 = v0;
-                return;
-            }
-
-            v1 = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref table, width));
-            if ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) > 3)
-            {
-                v2 = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref table, 2 * width));
-                v3 = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref table, 3 * width));
-            }
-
-            if ((Unsafe.SizeOf<TRound>() & PassRound.Vectors) > 5)
-            {
-                v4 = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref table, 4 * width));
-                v5 = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref table, 5 * width));
-            }
-
-            if ((Unsafe.SizeOf<TRound>() & 1) != 0)
-                v6 = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref table,
-                    (nuint)((Unsafe.SizeOf<TRound>() & PassRound.Vectors) - 1) * width));
+            if (at == 6 ? (Unsafe.SizeOf<TRound>() & 1) == 0 : (at | 1) >= (Unsafe.SizeOf<TRound>() & PassRound.Vectors))
+                return default;
+            return Unsafe.As<byte, TVector>(ref Unsafe.Add(ref round, (nuint)Unsafe.SizeOf<TVector>() *
+                (nuint)((Unsafe.SizeOf<TRound>() & PassRound.Same) != 0 ? 0
+                    : at == 6 ? (Unsafe.SizeOf<TRound>() & PassRound.Vectors) - 1 : at)));
         }
     }
 }

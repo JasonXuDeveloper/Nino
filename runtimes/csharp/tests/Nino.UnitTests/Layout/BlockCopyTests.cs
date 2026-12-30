@@ -2,8 +2,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
@@ -129,7 +131,38 @@ namespace Nino.UnitTests
         public void CopyWritesTheBlockAtEveryGap() => Check(Copies[0]);
 
 #if !NINO_CORE_NETSTANDARD
-        // The downward copy is in Nino.Core's .NET 8+ builds only.
+        // These loops are in Nino.Core's .NET 8+ builds only. Copy takes one of the widths; 64-byte vectors run in
+        // software where the CPU has none.
+        [TestMethod]
+        public void TheLoopOfEveryWidthCopiesEverySize()
+        {
+            CheckLoop<Vector128<byte>>();
+            CheckLoop<Vector256<byte>>();
+            CheckLoop<Vector512<byte>>();
+        }
+
+        private static void CheckLoop<TVector>() where TVector : struct
+        {
+            const int around = 1024;
+            int width = Unsafe.SizeOf<TVector>();
+            var original = new byte[around + 3 * 13 * 64];
+            new Random(13).NextBytes(original);
+            var memory = new byte[original.Length];
+            var expected = new byte[original.Length];
+            for (int size = AdvSimd.Arm64.IsSupported ? 4 * width : 2 * width + 1; size < 13 * width; size++)
+            for (int shift = 0; shift < width; shift += 5)
+            foreach (int distance in new[] { size, size + 7, -size, -size - 7 })
+            {
+                int source = around + shift;
+                original.CopyTo(memory, 0);
+                original.CopyTo(expected, 0);
+                Array.Copy(original, source, expected, source + distance, size);
+                NinoUnsafe.CopyVectors<TVector>(ref memory[source + distance], ref memory[source], (nuint)size);
+                if (!memory.AsSpan().SequenceEqual(expected))
+                    Assert.Fail($"{width}, size {size}, shift {shift}, distance {distance}");
+            }
+        }
+
         [TestMethod]
         public void DownwardCopyWritesTheBlockAtEveryGap()
         {

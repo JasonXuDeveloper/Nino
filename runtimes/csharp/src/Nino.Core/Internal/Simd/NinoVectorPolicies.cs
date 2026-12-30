@@ -39,9 +39,10 @@ namespace Nino.Core.Internal
         /// <summary>
         /// The bytes to store for <paramref name="value"/>, or those of its bytes the step clears
         /// (<paramref name="taken"/>, <see cref="PassMode.Compares"/>). <paramref name="before"/>: the vector the step looks
-        /// back at, any bytes where that lies before the run.
+        /// back at, any bytes where that lies before the run. <paramref name="end"/>: <see cref="StepTraits.First"/> or
+        /// <see cref="StepTraits.Last"/> where the step has that trait and the vector is that one of its round.
         /// </summary>
-        TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken);
+        TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken, int end);
     }
 
     /// <summary>
@@ -69,6 +70,27 @@ namespace Nino.Core.Internal
         /// The run's first vector needs bytes from before the run for that, whatever they hold: rounds start behind it.
         /// </summary>
         public const int StartsLate = 32;
+
+        /// <summary>
+        /// A round's last vector needs nothing of itself, only of the one before it: one lookup serves it. Shifted right
+        /// it says nothing: for a pair with more of its round behind it.
+        /// </summary>
+        public const int Last = 64;
+
+        /// <summary>
+        /// A round's first vector needs nothing of the one before it, as every round starts with an element. With one
+        /// table its own is in a second row.
+        /// </summary>
+        public const int First = 128;
+
+        /// <summary>
+        /// And that last vector is all under one flag, which what the step makes of the vector before has in a 32-bit lane
+        /// of its own, 0 or 1: the loops give the step that as the one before. For steps whose result is stored.
+        /// </summary>
+        public const int OneFlag = 256;
+
+        /// <summary>That lane, 2 or 3, times this.</summary>
+        public const int Lane = 512;
     }
 
     /// <summary>Traits of <see cref="StepTraits"/>.</summary>
@@ -112,6 +134,32 @@ namespace Nino.Core.Internal
     {
     }
 
+    [StructLayout(LayoutKind.Sequential,
+        Size = StepTraits.Table | StepTraits.Carries | StepTraits.First | StepTraits.Last)]
+    internal readonly struct OneTableCarriedEnds : IStepTraits
+    {
+    }
+
+    /// <summary>Of a <c>decimal?</c>, and of what ends with one.</summary>
+    [StructLayout(LayoutKind.Sequential, Size = StepTraits.Table | StepTraits.Carries | StepTraits.First |
+        StepTraits.Last | StepTraits.OneFlag | 2 * StepTraits.Lane)]
+    internal readonly struct OneTableCarriedLane2 : IStepTraits
+    {
+    }
+
+    /// <summary>Of a <c>Guid?</c>.</summary>
+    [StructLayout(LayoutKind.Sequential, Size = StepTraits.Table | StepTraits.Carries | StepTraits.First |
+        StepTraits.Last | StepTraits.OneFlag | 3 * StepTraits.Lane)]
+    internal readonly struct OneTableCarriedLane3 : IStepTraits
+    {
+    }
+
+    [StructLayout(LayoutKind.Sequential,
+        Size = StepTraits.Table | StepTraits.Second | StepTraits.Carries | StepTraits.First | StepTraits.Last)]
+    internal readonly struct TwoTablesCarriedEnds : IStepTraits
+    {
+    }
+
     /// <summary>A vector as it is: a copy, or a check of bits alone.</summary>
     internal readonly struct Plain<TVector> : IVectorStep<TVector, NoTable> where TVector : struct
     {
@@ -127,7 +175,7 @@ namespace Nino.Core.Internal
         public nuint Phase(nuint at) => 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken) => value;
+        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken, int end) => value;
     }
 
     /// <summary>

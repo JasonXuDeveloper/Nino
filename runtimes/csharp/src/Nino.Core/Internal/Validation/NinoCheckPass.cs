@@ -94,7 +94,7 @@ namespace Nino.Core.Internal
         public nuint Phase(nuint at) => at;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken)
+        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken, int end)
         {
             var ops = default(TOps);
             TVector masked = ops.And(value, table);

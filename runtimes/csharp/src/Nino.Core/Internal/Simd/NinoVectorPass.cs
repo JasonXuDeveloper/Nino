@@ -18,12 +18,6 @@ namespace Nino.Core.Internal
         /// <summary>The bytes from which a run takes this pass.</summary>
         public readonly int Least;
 
-        /// <summary>
-        /// The pass for long runs whose destination has its cache lines where this one cannot start rounds, or null: only
-        /// for vectors as long as a line, whose every store crosses two there.
-        /// </summary>
-        internal readonly NinoVectorPass OnBoundary;
-
         /// <summary>Whether a vector takes one table and nothing else.</summary>
         public readonly bool TakesOneTable;
 
@@ -36,13 +30,12 @@ namespace Nino.Core.Internal
         /// <summary>Bytes of a cache line.</summary>
         internal const int Line = 64;
 
-        private protected NinoVectorPass(int width, int least, bool takesOneTable, byte[] tables, NinoVectorPass onBoundary)
+        private protected NinoVectorPass(int width, int least, bool takesOneTable, byte[] tables)
         {
             _mostOfFew = 4 * (nuint)width;
             Least = least;
             TakesOneTable = takesOneTable;
             Tables = tables;
-            OnBoundary = onBoundary;
         }
 
         /// <summary>
@@ -103,9 +96,6 @@ namespace Nino.Core.Internal
         /// <summary>A longer run.</summary>
         internal abstract void CopyMany(ref byte destination, ref byte source, nuint total);
 
-        /// <summary>Whether rounds can start <paramref name="at"/> bytes into a run, up to a vector.</summary>
-        public abstract bool StartsAt(nuint at);
-
         /// <summary>
         /// The bytes more than a round from which a run has its rounds on vector boundaries: fewer save less than finding
         /// one costs, 2 to 4 % of 512 to 768 bytes on an Apple M4. x64 pays more for a store across two lines, one in
@@ -164,48 +154,67 @@ namespace Nino.Core.Internal
         /// run. It takes runs from <paramref name="least"/> bytes on, by default from one vector of the narrowest it has.
         /// </summary>
         internal static NinoVectorPass Create<TStep, TTraits, TMode, TVector, TOps>(TStep step, byte[] tables, byte[] tests,
-            NinoRound round, int least = 0, NinoVectorPass onBoundary = null)
+            NinoRound round, int least = 0)
+            where TStep : struct, IVectorStep<TVector, TTraits>
+            where TTraits : struct, IStepTraits
+            where TMode : struct, IPassMode
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector> =>
+            Create<TStep, TTraits, TMode, TVector, TOps, TStep, TTraits>(step, tables, tests, round, step, tables, least);
+
+        /// <summary>
+        /// The same with <paramref name="few"/> and its <paramref name="tablesOfFew"/>, for the same round, for the runs of
+        /// up to four vectors or less than a round.
+        /// </summary>
+        internal static NinoVectorPass Create<TStep, TTraits, TMode, TVector, TOps, TFew, TFewTraits>(TStep step,
+            byte[] tables, byte[] tests, NinoRound round, TFew few, byte[] tablesOfFew, int least = 0)
             where TStep : struct, IVectorStep<TVector, TTraits>
             where TTraits : struct, IStepTraits
             where TMode : struct, IPassMode
             where TVector : struct
             where TOps : struct, INinoVectors<TVector>
+            where TFew : struct, IVectorStep<TVector, TFewTraits>
+            where TFewTraits : struct, IStepTraits
         {
             if (least == 0)
                 least = Narrowest;
             return round.Same
-                ? new NinoRoundPass<TStep, TTraits, TMode, SameRound, TVector, TOps>(step, tables, tests, round.Bytes, least,
-                    onBoundary)
-                : CreateRounds<TStep, TTraits, TMode, TVector, TOps>(step, tables, tests, round.Bytes, least, onBoundary);
+                ? new NinoRoundPass<TStep, TTraits, TMode, SameRound, TVector, TOps, TFew, TFewTraits>(step, tables, tests,
+                    round.Bytes, few, tablesOfFew, least)
+                : CreateRounds<TStep, TTraits, TMode, TVector, TOps, TFew, TFewTraits>(step, tables, tests, round.Bytes, few,
+                    tablesOfFew, least);
         }
 
         // Apart: compiling this loads all of these classes.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static NinoPairPass<TStep, TTraits, TMode, TVector, TOps> CreateRounds<TStep, TTraits, TMode, TVector, TOps>(
-            TStep step, byte[] tables, byte[] tests, int round, int least, NinoVectorPass onBoundary)
+        private static NinoPairPass<TFew, TFewTraits, TMode, TVector, TOps>
+            CreateRounds<TStep, TTraits, TMode, TVector, TOps, TFew, TFewTraits>(TStep step, byte[] tables, byte[] tests,
+                int round, TFew few, byte[] tablesOfFew, int least)
             where TStep : struct, IVectorStep<TVector, TTraits>
             where TTraits : struct, IStepTraits
             where TMode : struct, IPassMode
             where TVector : struct
             where TOps : struct, INinoVectors<TVector>
+            where TFew : struct, IVectorStep<TVector, TFewTraits>
+            where TFewTraits : struct, IStepTraits
         {
             // Registers for the tables of a round and for what each of its places gathers: not for both in a long one.
             bool gathers = (Unsafe.SizeOf<TMode>() & PassMode.Gathers) != 0,
                 fits = !gathers || (Unsafe.SizeOf<TTraits>() & StepTraits.Table) == 0;
             return (round / Unsafe.SizeOf<TVector>()) switch
             {
-                3 => new NinoRoundPass<TStep, TTraits, TMode, Round3, TVector, TOps>(step, tables, tests, round, least,
-                    onBoundary),
-                4 => new NinoRoundPass<TStep, TTraits, TMode, Round4, TVector, TOps>(step, tables, tests, round, least,
-                    onBoundary),
-                5 when fits => new NinoRoundPass<TStep, TTraits, TMode, Round5, TVector, TOps>(step, tables, tests, round,
-                    least, onBoundary),
-                6 when fits => new NinoRoundPass<TStep, TTraits, TMode, Round6, TVector, TOps>(step, tables, tests, round,
-                    least, onBoundary),
+                3 => new NinoRoundPass<TStep, TTraits, TMode, Round3, TVector, TOps, TFew, TFewTraits>(step, tables, tests,
+                    round, few, tablesOfFew, least),
+                4 => new NinoRoundPass<TStep, TTraits, TMode, Round4, TVector, TOps, TFew, TFewTraits>(step, tables, tests,
+                    round, few, tablesOfFew, least),
+                5 when fits => new NinoRoundPass<TStep, TTraits, TMode, Round5, TVector, TOps, TFew, TFewTraits>(step, tables,
+                    tests, round, few, tablesOfFew, least),
+                6 when fits => new NinoRoundPass<TStep, TTraits, TMode, Round6, TVector, TOps, TFew, TFewTraits>(step, tables,
+                    tests, round, few, tablesOfFew, least),
                 7 when fits && (Unsafe.SizeOf<TTraits>() & StepTraits.Second) == 0 =>
-                    new NinoRoundPass<TStep, TTraits, TMode, Round7, TVector, TOps>(step, tables, tests, round, least,
-                        onBoundary),
-                _ => new NinoPairPass<TStep, TTraits, TMode, TVector, TOps>(step, tables, tests, round, least, onBoundary),
+                    new NinoRoundPass<TStep, TTraits, TMode, Round7, TVector, TOps, TFew, TFewTraits>(step, tables, tests,
+                        round, few, tablesOfFew, least),
+                _ => new NinoPairPass<TFew, TFewTraits, TMode, TVector, TOps>(few, tablesOfFew, tests, round, least),
             };
         }
     }

@@ -24,7 +24,7 @@ namespace Nino.Core.Internal
         public nuint Phase(nuint at) => at;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken) =>
+        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken, int end) =>
             default(TOps).And(value, table);
     }
 
@@ -50,7 +50,7 @@ namespace Nino.Core.Internal
         public nuint Phase(nuint at) => 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken)
+        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken, int end)
         {
             var ops = default(TOps);
             TVector flags = ops.Shuffle(value, table);
@@ -81,7 +81,7 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<byte> Apply(Vector256<byte> value, Vector256<byte> before, Vector256<byte> table,
-            Vector256<byte> second, bool taken)
+            Vector256<byte> second, bool taken, int end)
         {
             var both = Avx2.IsSupported ? Avx2.Permute4x64(before.AsInt64(), 0b11_00_11_00)
                 : Vector256.Shuffle(before.AsInt64(), Vector256.Create(0L, 3, 0, 3));
@@ -121,7 +121,7 @@ namespace Nino.Core.Internal
         public nuint Phase(nuint at) => (at & 15) * _rows + at;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken)
+        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken, int end)
         {
             var ops = default(TOps);
             TVector flags = ops.Or(ops.Shuffle(before, table), second);
@@ -131,7 +131,9 @@ namespace Nino.Core.Internal
 
     /// <summary>
     /// The flags of the vector's own lanes and of the 16 bytes before each: two lookups joined, or with one table Arm64's
-    /// one lookup in two registers.
+    /// one lookup in two registers. One in one register for a round's first vector and its last where these have all their
+    /// flags in themselves and in the vector before (<see cref="StepTraits.First"/>, <see cref="StepTraits.Last"/>), and
+    /// none for a last one whose only flag is a whole lane there (<see cref="StepTraits.OneFlag"/>).
     /// </summary>
     internal readonly struct FlagsAcross<TVector, TOps, TTraits> : IVectorStep<TVector, TTraits>
         where TVector : struct
@@ -150,29 +152,47 @@ namespace Nino.Core.Internal
         public nuint Phase(nuint at) => at;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken)
+        public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken, int end)
         {
             var ops = default(TOps);
-            TVector flags = (Unsafe.SizeOf<TTraits>() & StepTraits.Second) == 0 ? ops.ShuffleTwo(before, value, table)
-                : ops.Or(ops.Shuffle(value, table), ops.Shuffle(before, second));
+            if ((end & StepTraits.Last) != 0 && (Unsafe.SizeOf<TTraits>() & StepTraits.OneFlag) != 0)
+                return ops.TimesLane(value, before, Unsafe.SizeOf<TTraits>() / StepTraits.Lane);
+            TVector flags;
+            if ((end & StepTraits.First) != 0)
+                flags = ops.Shuffle(value, table);
+            else if ((end & StepTraits.Last) != 0 && (Unsafe.SizeOf<TTraits>() & StepTraits.Second) != 0)
+                flags = ops.Shuffle(before, second);
+            else if ((end & StepTraits.Last) != 0)
+                flags = ops.Shuffle(before, table);
+            else if ((Unsafe.SizeOf<TTraits>() & StepTraits.Second) != 0)
+                flags = ops.Or(ops.Shuffle(value, table), ops.Shuffle(before, second));
+            else
+                flags = ops.ShuffleTwo(before, value, table);
             return taken ? ops.LessTimes(value, flags) : ops.Times(value, flags);
         }
     }
 
     /// <summary>
     /// Elements of whole 32-bit lanes under one flag, their first byte, from any lane on: each lane given its element's
-    /// first one, from its line or the one before (vpermt2d), whose lowest bit is the flag; that bit spread over the lane
-    /// keeps it. AVX-512F alone, one operation of a line's four on port 5.
+    /// first one, from its line or the one before (vpermt2d), and each byte of it that one's first (vpshufb), the flag.
     /// </summary>
     internal readonly struct FlagLines : IVectorStep<Vector512<byte>, TwoTablesCarried>
     {
-        private readonly uint _length, _rows;
+        /// <summary>
+        /// Bytes from one place's two rows of tables to the next one's: a shift, with room for rounds of six vectors.
+        /// </summary>
+        internal const int Rows = 1024;
 
-        /// <param name="rows">Bytes of the two rows of tables for each place in an element.</param>
-        public FlagLines(int length, int rows)
+        // Four bits for each 32-bit lane of a line: its place in an element where a run starts with the line.
+        private readonly ulong _phases;
+
+        /// <param name="length">Bytes of an element, 64 at most.</param>
+        public FlagLines(int length)
         {
-            _length = (uint)length;
-            _rows = (uint)rows;
+            ulong phases = 0;
+            for (int at = 0; at < NinoVectorPass.Line; at += 4)
+                phases |= (ulong)(at % length / 4) << at;
+            _phases = phases;
         }
 
         public nuint Reach => 64;
@@ -183,22 +203,17 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool StartsAt(nuint at) => (at & 3) == 0;
 
+        // Looked up, not divided: the loop's first tables wait for it, and 32-bit divisions take 10 to 15 cycles.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public nuint Phase(nuint at) => (uint)at % _length / 4 * _rows;
+        public nuint Phase(nuint at) => (nuint)((uint)(_phases >> (int)at) & 15) * Rows;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<byte> Apply(Vector512<byte> value, Vector512<byte> before, Vector512<byte> table,
-            Vector512<byte> second, bool taken)
+            Vector512<byte> second, bool taken, int end)
         {
-            Vector512<uint> line = value.AsUInt32(), last = before.AsUInt32(), index = table.AsUInt32(),
-                kept = second.AsUInt32();
-            var flags = Avx512F.IsSupported ? Avx512F.PermuteVar16x32x2(last, index, line)
-                : Vector512.Shuffle(last, index) | Vector512.Shuffle(line, index - Vector512.Create(16u));
-            var present = Vector512.ShiftRightArithmetic(Vector512.ShiftLeft(flags, 31).AsInt32(), 31).AsUInt32();
-            if (taken)
-                return (line & ~(present & kept)).AsByte();
-            return (Avx512F.IsSupported ? Avx512F.TernaryLogic(line, present, kept, 0x80)
-                : line & present & kept).AsByte();
+            var ops = default(NinoVectors512);
+            var flags = ops.Shuffle(NinoVectors512.PermuteTwo(before, value, table, words: true), second);
+            return taken ? ops.LessTimes(value, flags) : ops.Times(value, flags);
         }
     }
 #endif

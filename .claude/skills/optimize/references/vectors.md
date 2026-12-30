@@ -172,6 +172,13 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
   table register is a micro-op on Neoverse cores: give each lookup only the registers its bytes come from (the plan's
   `Cost`, `NinoLanes`), and store only the bytes the values fill; check each shape, as types that compile to the
   same code can differ by the data (`(byte, int)` took twice as long as `(short, int)`).
+  - Load the whole round first where the loop is written over pairs of vectors too (`NinoRoundPass.Ahead`), and count
+    the `mov v` of an Arm64 loop even when a Mac shows no loss: a vector move takes one of Neoverse-N2's two vector
+    pipes, an M4 has four. Evidence (#587): loaded pair by pair between the lookups, a round of the `Guid?` write had 6
+    moves in 26 instructions, one of `decimal?` 3 in 17; on N2 they took 1.31 and 1.24 times the time of the loops
+    before (run 52664430690), on the M4 0.89 and 0.99 of the cycles. Loaded first, with one lookup less, 20 and 14
+    instructions and no move: 7.5 and 4.5 cycles a round in llvm-mca's N2 model against 10.5 and 6.0, the loops before
+    #587 8.0 and 4.5 (owed a runner A/B).
 - Give an operation whose two results share their work both results at once (`out low, out high`): as two methods that
   each did both AVX2 unpacks, a pair zip relied on the JIT to join them and kept two register copies a round (14
   instructions against 12, `INinoVectors.Zip`, #587).

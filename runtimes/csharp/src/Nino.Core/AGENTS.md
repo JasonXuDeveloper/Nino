@@ -507,7 +507,8 @@ NinoSimd.Latin1.cs           the managed text kernels: chars narrowed and bytes 
 NinoSimd.Latin1.Legacy.cs    netstandard2.1 numeric-vector text kernels
 NinoSimd.Utf8.cs             UTF-8 encoded and decoded (three-byte groups per instruction set, mixed text)
 NinoSimd.Pairs.cs            keys and values between their two arrays and packed pairs (MovePairs): groups of vectors
-                             (zips, or Arm64's lookup in three registers), else a scalar loop; the Burst hook
+                             (zips, Arm64's lookup in three registers, AVX-512's permutes of two), else a scalar loop;
+                             the Burst hook
 NinoSimd.KeyOrder.cs         whether keys ascend: while pairs are split (Arm64), over an array of numbers, over 128-bit
                              integers
 NinoVectors.cs               INinoVectors: the operations of each width (128, 256, 512; Vector<byte> in the
@@ -518,7 +519,9 @@ NinoVectorPass.cs            the one way over whole vectors that changes or chec
 NinoPairPass.cs              its short runs: up to four vectors from both ends without a loop; longer ones in pairs that
                              load their tables, the first vector on a boundary and the last pair overlapping
 NinoRoundPass.cs             its long runs: rounds with their tables in registers, the last round or its last two vectors
-                             ending with the run
+                             ending with the run; the step of its short runs may be another (FlagLines)
+NinoLinesPass.cs             the rounds that store whole cache lines (FlagLines) for elements that tile one, and which
+                             long runs take them or those of the elements' own step
 NinoVectorPolicies.cs        what a pass is made of: the step (IVectorStep: what becomes of a vector), what the loops load
                              and keep for it (StepTraits), the mode (PassMode: stored, kept, checked) and the round
 NinoKernelHook.cs            registered native function pointers and call thresholds for Burst and WebGL

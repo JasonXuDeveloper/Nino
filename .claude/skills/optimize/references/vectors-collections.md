@@ -22,6 +22,8 @@ queues](#priority-queues).
   on Apple Arm64 (M4 and AVX2 guest).
 - Move pairs of every size through one loop of groups, the group a static policy; choose the width once before the loop,
   end with one more group that overlaps, keep one offset (M4 and AVX2 guest; #587's x64 groups listings only).
+- Move pairs of two sizes one by one, except where a group of three vectors holds them: Arm64's three-register table,
+  AVX-512's permutes of two vectors (runners for the first; listings only for AVX-512).
 - Validate four priority-queue children against their parent per vector compare and store the groups straight into the
   backing array; keep the 128-bit check on x64 (M4 and AVX2 guest).
 
@@ -137,7 +139,8 @@ queues](#priority-queues).
   bytes beyond the vector prefix in the Burst kernel tests.
 - Move pairs of every size, both ways, through one loop (`NinoSimd.MoveGroups`) whose group is a static policy
   (`IPairGroup`: how many pairs, how to pack and to split them): `PairZip` for keys and values of one size at any vector
-  width, `PairTable` for Arm64's three registers. The zip itself is an operation of the vector policies
+  width, `PairTable` for Arm64's three registers, `PairLines` for three 64-byte vectors. The zip itself is an operation
+  of the vector policies
   (`INinoVectors.Zip`, `Unzip`), and one builder (`PairMap`) makes every byte map. It took the place of six width
   structs, a wide and a narrow loop each way and a shuffle walk (#587, 320 lines fewer) in the same or fewer
   instructions a round: AVX2 packs of 8-byte sides 14 to 12, splits of 4-byte ones 14 to 12, AVX-512 13 to 11 for both,
@@ -164,7 +167,11 @@ queues](#priority-queues).
   fixed-alignment A/B medians stayed within 4% (`c0025a12`). A sorted list's write moves 4 to 10 % between builds whose
   pair code is the same (`SerializeSortedListIntLong`, #587): list the kernel before believing it.
 - Move pairs of two sizes one by one, four a step so that the JIT emits copies at fixed offsets, unless Arm64's
-  three-register table holds a group (one side twice the other; 1, 2, 4 or 8 bytes the smaller). A shuffle for any two
+  three-register table holds a group (one side twice the other; 1, 2, 4 or 8 bytes the smaller) or, from 4 bytes the
+  smaller, AVX-512's permutes do (`PairLines`): 16 pairs of 4 and 8 bytes are 3 loads, 4 `vpermt2d` and 3 stores there,
+  one by one 32 loads and 32 stores, 16 cycles at two stores a cycle. #587's loop of four wrote `SortedList<long, int>`
+  in 1.12 of the time on the Xeon 6975P for the same loads and stores (run 52664430690); the groups are owed a runner
+  A/B (crossgen2 listings and tests in software only). A shuffle for any two
   sizes loses nearly everywhere. A/B 48868841939: mixed 4+8 and 8+4 writes with it were 0.39–0.48x on x64 and 2.47–2.49x
   with the table on Neoverse-N2, and a 2+8 write 0.72x there, whose group needs five output vectors. A/B 48924007546:
   the two mixed-width reads lost on AMD, where the plan loads source windows and masks per output lane, runs `pshufb`
