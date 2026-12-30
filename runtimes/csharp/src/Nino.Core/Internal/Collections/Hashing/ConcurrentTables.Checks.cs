@@ -88,20 +88,6 @@ namespace Nino.Core.Internal
                         budget, At(t, ref t._buckets),
                         At(t, ref t._locks), At(t, ref t._countPerLock), -1);
                 },
-                d =>
-                {
-                    var m = new DictionaryFramework();
-                    var t = new TablesFramework();
-                    int budget = ObjectFields.At<int>(d, At(m, ref m.m_budget));
-                    if (budget < ProbeCapacity || budget > 4 * ProbeCapacity ||
-                        ObjectFields.At<bool>(d, At(m, ref m.m_growLockArray)) ||
-                        ObjectFields.At<int>(d, At(m, ref m.m_serializationCapacity)) != 0)
-                        return null;
-                    // The comparer is kept in the table (and, before .NET Framework 4.5, in the dictionary as well).
-                    return Tables(d, At(m, ref m.m_tables), -1, At(m, ref m.m_growLockArray), budget,
-                        At(t, ref t.m_buckets), At(t, ref t.m_locks),
-                        At(t, ref t.m_countPerLock), At(t, ref t.m_comparer));
-                },
             };
             Offsets? found = null;
             foreach (var candidate in candidates)
@@ -223,14 +209,14 @@ namespace Nino.Core.Internal
             for (int i = 0; i < count; i++)
                 pairs[i] = new KeyValuePair<TKey, TValue>(key(i), value(i));
             IntPtr nodeType = IntPtr.Zero;
-            var dictionary = Build<TKey, TValue, NinoGather.Decoded>(ref pairs[0], count, ref nodeType);
+            var dictionary = Build<TKey, TValue, Decoded>(ref pairs[0], count, ref nodeType);
             var builder = new Builder<TKey, TValue>(dictionary, nodeType);
-            if (builder.TryAdd(key(7), value(7)) || dictionary.Count != count)
+            if (builder.TryAdd(Made(7)) || dictionary.Count != count)
                 return false;
             // Distinct hashes in the same bucket. Removing its new head must expose the original node.
             long collision = BucketsOf(dictionary).Length;
             if (!ReferenceEquals(Head(dictionary, key(0)), Head(dictionary, key(collision))) ||
-                !builder.TryAdd(key(collision), value(collision)) ||
+                !builder.TryAdd(Made(collision)) ||
                 !dictionary.TryRemove(key(collision), out var head) || !values.Equals(head, value(collision)) ||
                 !dictionary.TryGetValue(key(0), out var original) || !values.Equals(original, value(0)))
                 return false;
@@ -254,6 +240,8 @@ namespace Nino.Core.Internal
             }
 
             return dictionary.Count == 4 * count - (count + 2) / 3 && BucketsOf(dictionary).Length > count;
+
+            Node<TKey, TValue> Made(long i) => new() { _key = key(i), _value = value(i) };
         }
     }
 }

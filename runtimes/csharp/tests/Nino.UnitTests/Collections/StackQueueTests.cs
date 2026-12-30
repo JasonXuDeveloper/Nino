@@ -27,12 +27,12 @@ public class StackQueueTests
             where TFormatter : struct, INinoFormatter<T>
         {
             int cap = NinoGather<T>.Length;
-            foreach (int count in new[] { cap, cap + 1, 2 * cap, 2 * cap + 3 })
+            foreach (int count in new[] { 0, 3, cap, cap + 1, 2 * cap, 2 * cap + 3 })
             {
                 var items = Enumerable.Range(0, count).Select(create).ToArray();
                 using var buffer = new NinoArrayBufferWriter();
                 var writer = new Writer(buffer);
-                StackFormatter<Stack<T>, T, TFormatter>.WriteReversed(new Stack<T>(items), count, ref writer);
+                StackFormatter<Stack<T>, T, TFormatter>.WriteReversed(new Stack<T>(items), ref writer);
                 writer.Flush();
                 CollectionAssert.AreEqual(NinoSerializer.Serialize(items), buffer.WrittenSpan.ToArray());
             }

@@ -27,24 +27,15 @@ namespace Nino.Immutable
 
         public void Deserialize(ref Reader reader, ref TInterface value)
         {
-            if (typeof(TInterface) == typeof(IImmutableSet<T>))
-            {
-                ImmutableHashSet<T> set = null;
-                default(ImmutableHashSetFormatter<T, TFormatter>).Deserialize(ref reader, ref set);
-                NinoRecycler.Replace(ref value, (TInterface)(object)set);
-                return;
-            }
-
             object result;
-            if (typeof(TInterface) == typeof(IImmutableStack<T>))
+            if (typeof(TInterface) == typeof(IImmutableSet<T>))
+                result = ImmutableHashSetFormatter<T, TFormatter>.Read(ref reader);
+            else if (typeof(TInterface) == typeof(IImmutableStack<T>))
                 result = ImmutableStackFormatter<T, TFormatter>.Read(ref reader);
             else if (typeof(TInterface) == typeof(IImmutableQueue<T>))
                 result = ImmutableQueueFormatter<T, TFormatter>.Read(ref reader);
             else
-            {
-                var items = ImmutableCollections.Read<T, TFormatter>(ref reader);
-                result = items == null ? null : ImmutableList.CreateRange(items);
-            }
+                result = ImmutableListFormatter<T, TFormatter>.Read(ref reader);
             NinoRecycler.Replace(ref value, (TInterface)result);
         }
     }
@@ -68,12 +59,8 @@ namespace Nino.Immutable
                 IEnumerator<KeyValuePair<TKey, TValue>>>>(new(value.GetEnumerator()), value.Count, ref writer);
         }
 
-        public void Deserialize(ref Reader reader, ref IImmutableDictionary<TKey, TValue> value)
-        {
-            ImmutableDictionary<TKey, TValue> result = null;
-            default(ImmutableDictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>)
-                .Deserialize(ref reader, ref result);
-            NinoRecycler.Replace(ref value, result);
-        }
+        public void Deserialize(ref Reader reader, ref IImmutableDictionary<TKey, TValue> value) =>
+            NinoRecycler.Replace(ref value,
+                ImmutableDictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(ref reader));
     }
 }

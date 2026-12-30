@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 
@@ -18,6 +20,35 @@ public class ReuseItem
 {
     public int Value;
     public List<int> Data;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class ReuseRow
+{
+    public int Value;
+    public List<int> Data;
+}
+
+/// <summary><see cref="ReuseRow"/> as an older version wrote it.</summary>
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class ReuseRowV1
+{
+    public int Value;
+}
+
+/// <summary>As <see cref="ReuseRow"/>, without a reference.</summary>
+[NinoType(format: NinoFormat.VersionTolerant)]
+public struct ReusePoint
+{
+    public int Value;
+    public long Extra;
+}
+
+/// <summary><see cref="ReusePoint"/> as an older version wrote it.</summary>
+[NinoType(format: NinoFormat.VersionTolerant)]
+public struct ReusePointV1
+{
+    public int Value;
 }
 
 public class ReuseItemList : List<ReuseItem>
@@ -264,6 +295,41 @@ public class RefReuseTests
                 Assert.AreSame(sameDerived, derived, message);
                 Check(expected, before, derived, $"derived list: {message}");
             }
+        }
+    }
+
+    [TestMethod]
+    public void ARejectedReadLeavesNothingToTheNextOne()
+    {
+        // Elements are read into the collection's own slots, where those of a rejected read stay past its count: a
+        // member the next data does not have is at its default, not what the rejected data gave it.
+        CheckAll(i => new ReuseRow { Value = i, Data = new List<int> { i } }, i => new ReuseRowV1 { Value = i },
+            row => row.Data == null ? row.Value : -1);
+        CheckAll(i => new ReusePoint { Value = i, Extra = i }, i => new ReusePointV1 { Value = i },
+            point => point.Extra == 0 ? point.Value : -1);
+
+        static void CheckAll<TRow, TOlder>(Func<int, TRow> row, Func<int, TOlder> older, Func<TRow, int> read)
+        {
+            int[] numbers = { 1, 2, 3, 4 };
+            TRow[] rows = numbers.Select(row).ToArray();
+            TOlder[] olderRows = numbers.Select(older).ToArray();
+            Check(new Stack<TRow>(8), rows, olderRows, stack => stack.Select(read));
+            Check(new Queue<TRow>(8), rows, olderRows, queue => queue.Select(read));
+            Check(new ReadOnlyCollectionBuilder<TRow>(8), rows, olderRows, builder => builder.Select(read));
+            Check(new SortedList<int, TRow>(8), numbers.ToDictionary(i => i, row), numbers.ToDictionary(i => i, older),
+                list => list.Values.Select(read));
+            Check(new Dictionary<int, TRow>(8), numbers.ToDictionary(i => i, row), numbers.ToDictionary(i => i, older),
+                map => map.Values.Select(read));
+        }
+
+        static void Check<T, TRows, TOlder>(T target, TRows rows, TOlder older, Func<T, IEnumerable<int>> read)
+        {
+            byte[] data = NinoSerializer.Serialize(rows);
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                NinoDeserializer.Deserialize(data.AsSpan(0, data.Length - 1), ref target));
+            Assert.AreEqual(0, read(target).Count(), typeof(T).ToString());
+            NinoDeserializer.Deserialize(NinoSerializer.Serialize(older), ref target);
+            CollectionAssert.AreEquivalent(new[] { 1, 2, 3, 4 }, read(target).ToArray(), typeof(T).ToString());
         }
     }
 

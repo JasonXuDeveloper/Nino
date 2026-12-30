@@ -90,7 +90,7 @@ namespace Nino.Core
                 if (staged != null)
                     target.Add(staged.AsSpan(0, total));
                 else
-                    NinoGather.Read<T, TFormatter, ArrayTarget>(ref target, total, ref reader);
+                    target.Read(total, ref reader);
 #endif
             }
 
@@ -143,8 +143,9 @@ namespace Nino.Core
 
         private static bool SameShape(Array array, ReadOnlySpan<int> lengths)
         {
+            ref int first = ref MemoryMarshal.GetReference(lengths);
             for (int i = 0; i < lengths.Length; i++)
-                if (array.GetLength(i) != lengths[i])
+                if (array.GetLength(i) != Unsafe.Add(ref first, i))
                     return false;
             return true;
         }
@@ -152,7 +153,7 @@ namespace Nino.Core
 #if !NET8_0_OR_GREATER
         // Older runtimes expose no public ref to the first element of an arbitrary rectangular array.
         // Go through Array's public API and keep the codec on the shared run loops.
-        private readonly struct ArrayTarget : INinoGatherTarget<T>
+        private readonly struct ArrayTarget
         {
             private readonly Array _array;
             private readonly int[] _indices, _lower, _upper;
@@ -170,20 +171,32 @@ namespace Nino.Core
                 }
             }
 
-            public void Add(Span<T> chunk)
+            public void Read(int length, ref Reader reader)
             {
-                foreach (var item in chunk)
+                var items = new NinoReads<T, TFormatter>(length, ref reader);
+                for (int i = 0; i < length; i++)
+                    Add(items.Next(i));
+                items.Close(ref reader);
+            }
+
+            public void Add(ReadOnlySpan<T> items)
+            {
+                ref T first = ref MemoryMarshal.GetReference(items);
+                for (int i = 0; i < items.Length; i++)
+                    Add(Unsafe.Add(ref first, i));
+            }
+
+            private void Add(T item)
+            {
+                _array.SetValue(item, _indices);
+                for (int i = _indices.Length - 1; i >= 0; i--)
                 {
-                    _array.SetValue(item, _indices);
-                    for (int i = _indices.Length - 1; i >= 0; i--)
+                    if (_indices[i] < _upper[i])
                     {
-                        if (_indices[i] < _upper[i])
-                        {
-                            _indices[i]++;
-                            break;
-                        }
-                        _indices[i] = _lower[i];
+                        _indices[i]++;
+                        break;
                     }
+                    _indices[i] = _lower[i];
                 }
             }
         }
@@ -193,7 +206,7 @@ namespace Nino.Core
             var target = new ArrayTarget(array);
             if (NinoElements.ReadOverwrites<T, TFormatter>())
             {
-                NinoGather.Read<T, TFormatter, ArrayTarget>(ref target, length, ref reader);
+                target.Read(length, ref reader);
                 return;
             }
 
@@ -209,7 +222,7 @@ namespace Nino.Core
                 target.Add(part);
                 left -= count;
             }
-            NinoGather<T>.Return(chunk, Math.Min(length, span.Length));
+            NinoGather<T>.Return(chunk, length);
         }
 
 #endif

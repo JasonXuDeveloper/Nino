@@ -19,6 +19,9 @@ public static partial class SettingsProbes
         var target = new HashSet<string>(3);
         if (!HashTables.CanFillStringSet(target, 3))
             return "the checked fill should remain available under a lower collision limit";
+        if (!HashTables.Plan<long>.Inserts || !HashTables.Plan<object>.Inserts ||
+            !HashTables.Plan<long, int>.Inserts || !HashTables.Plan<object, string>.Inserts)
+            return "the keys of the startup checks should not count against the limit";
 
         var layout = CollectionViews.HashSetOffsets.Value;
         int capacity = target.EnsureCapacity(3);

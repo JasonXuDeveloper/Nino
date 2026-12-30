@@ -10,7 +10,7 @@ using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
-    /// <summary>Writes CoreLib's frozen work-stealing rings in the reverse of snapshot order.</summary>
+    /// <summary>A bag's work-stealing rings: written frozen, in the reverse of snapshot order, and read into.</summary>
     internal static class ConcurrentBagQueues<T>
     {
         private static int _queues, _next, _array, _head, _added, _stolen;
@@ -42,12 +42,12 @@ namespace Nino.Core.Internal
             {
                 Freeze(bag, ref taken);
                 int size = NinoGather.FixedSize<T, TFormatter>();
-                int remaining = Count(bag);
+                int count = Count(bag), remaining = count, lead = NinoGather.Lead<T, TFormatter>(count);
                 // Growing the buffer can invoke a user-supplied ArrayPool while the bag is frozen.
                 writer.FreeSpace(out int available);
-                if ((long)remaining * size + NinoWire.LengthSize > available)
+                if ((long)count * size + NinoWire.LengthSize + lead > available)
                     return false;
-                ref byte destination = ref writer.ReserveCounted(remaining, size);
+                ref byte destination = ref writer.ReserveCounted(count, size);
                 for (object queue = ObjectFields.At<object>(bag, _queues); queue != null;
                      queue = ObjectFields.At<object>(queue, _next))
                 {
@@ -61,13 +61,14 @@ namespace Nino.Core.Internal
 
                     int start = ObjectFields.At<int>(queue, _head) & (items.Length - 1);
                     int first = Math.Min(length, items.Length - start);
-                    ref byte output = ref Unsafe.Add(ref destination, (nint)remaining * size);
+                    ref byte output = ref Unsafe.Add(ref destination, (nint)remaining * size + lead);
                     ref T source = ref NinoUnsafe.GetArrayDataReference(items);
                     NinoElements.WriteBlockRanges<T, TFormatter>(ref output, ref Unsafe.Add(ref source, start), first,
                         ref source, length - first, size, mappedOnly: true);
                 }
                 if (remaining != 0)
                     NinoThrow.ModifiedDuringWrite();
+                NinoGather.Settle<T, TFormatter>(ref destination, lead, count);
                 return true;
             }
             finally
@@ -76,12 +77,17 @@ namespace Nino.Core.Internal
             }
         }
 
+        /// <summary>
+        /// A new bag of the elements that follow, read into this thread's ring, or null where the layout is another or
+        /// the ring would take far more memory than the data. The ring is empty until the last is read.
+        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static ConcurrentBag<T> TryReadNative(int length, ref Reader reader)
+        internal static ConcurrentBag<T> TryRead<TFormatter>(int length, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
         {
-            if (!Usable || _local == null || length >= 1 << 30)
+            if (!Usable || _local == null || length >= 1 << 30 ||
+                !NinoElements.FitsRented(length, Unsafe.SizeOf<T>(), reader.Remaining))
                 return null;
-            ref byte source = ref reader.ReadElements(length, Unsafe.SizeOf<T>());
             var bag = new ConcurrentBag<T>();
             if (length == 0)
                 return bag;
@@ -90,13 +96,15 @@ namespace Nino.Core.Internal
             var items = ObjectFields.At<T[]>(queue, _array);
             if (items.Length <= length)
             {
-                items = GC.AllocateUninitializedArray<T>((int)BitOperations.RoundUpToPowerOf2((uint)length + 1));
+                int capacity = (int)BitOperations.RoundUpToPowerOf2((uint)length + 1);
+                items = NinoElements.ReadOverwrites<T, TFormatter>()
+                    ? GC.AllocateUninitializedArray<T>(capacity)
+                    : new T[capacity];
                 ObjectFields.At<T[]>(queue, _array) = items;
                 ObjectFields.At<int>(queue, _mask) = items.Length - 1;
             }
 
-            NinoUnsafe.Copy(ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(items)), ref source,
-                (uint)length * (uint)Unsafe.SizeOf<T>());
+            NinoRuns.ReadFresh<T, TFormatter>(items.AsSpan(0, length), ref reader);
             ObjectFields.At<int>(queue, _tail) = length;
             ObjectFields.At<int>(queue, _added) = length;
             return bag;
@@ -136,8 +144,7 @@ namespace Nino.Core.Internal
                 fields, binder: null, new[] { typeof(bool) }, modifiers: null);
             var tail = type.GetField("_tailIndex", fields);
             var mask = type.GetField("_mask", fields);
-            if (local?.ReturnType == type && tail?.FieldType == typeof(int) && mask?.FieldType == typeof(int) &&
-                !RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            if (local?.ReturnType == type && tail?.FieldType == typeof(int) && mask?.FieldType == typeof(int))
             {
                 _tail = ObjectFields.OffsetOfField<int>(queue, tail);
                 _mask = ObjectFields.OffsetOfField<int>(queue, mask);

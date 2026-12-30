@@ -9,8 +9,11 @@ namespace Nino.Core
     public struct FrozenSetFormatter<T, TFormatter> : INinoFormatter<FrozenSet<T>>
         where TFormatter : struct, INinoFormatter<T>
     {
-        public void Serialize(FrozenSet<T> value, ref Writer writer) =>
-            NinoCollections.WriteInterface<T, TFormatter>(value, ref writer);
+        public void Serialize(FrozenSet<T> value, ref Writer writer)
+        {
+            if (!writer.TryWriteNullLength(value))
+                NinoCollections.WriteEnumerable<T, TFormatter>(value, ref writer);
+        }
 
         public void Deserialize(ref Reader reader, ref FrozenSet<T> value)
         {

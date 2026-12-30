@@ -49,29 +49,21 @@ namespace Nino.Core
                 .WriteItems(value.UnorderedItems, ref writer);
         }
 
+        /// <summary>The fewest bytes a pair takes, which bounds what a queue allocates ahead of them.</summary>
         internal static int MinPairSize =>
             NinoElements.MinSingleSize<TElement, TElementFormatter>() +
             NinoElements.MinSingleSize<TPriority, TPriorityFormatter>();
 
         public void Deserialize(ref Reader reader, ref PriorityQueue<TElement, TPriority> value)
         {
-            // Each pair takes at least its fewest bytes, which bounds what the queue allocates ahead of them.
-            int minPair = MinPairSize;
-            if (!reader.TryReadLengthOrDiscard(ref value, minPair, out int length))
+            if (!reader.TryReadLengthOrDiscard(ref value, MinPairSize, out int length))
                 return;
 
             var queue = value;
             bool fresh = queue == null;
             if (fresh)
             {
-                // Sized for the pairs, unless they would take far more memory than the data (large elements or
-                // priorities): then it grows as they are added.
-                queue = new PriorityQueue<TElement, TPriority>(
-                    Unsafe.SizeOf<(TElement, TPriority)>() > 2 * NinoElements.Amplification &&
-                    NinoElements.Heavy(Unsafe.SizeOf<(TElement, TPriority)>(), minPair)
-                        ? NinoElements.Capacity(length, Unsafe.SizeOf<(TElement, TPriority)>(), reader.Remaining)
-                        : length);
-                value = queue;
+                value = queue = Create(length, reader.Remaining);
             }
             else
             {
@@ -80,18 +72,30 @@ namespace Nino.Core
                 queue.Clear();
             }
 
-            if (length == 0)
-                return;
             Read(queue, length, ref reader, fresh);
         }
 
         /// <summary>
+        /// A queue sized for the pairs, unless they would take far more memory than the data (large elements or
+        /// priorities): then it grows as they are added.
+        /// </summary>
+        internal static PriorityQueue<TElement, TPriority> Create(int length, int remaining) =>
+            new(Unsafe.SizeOf<(TElement, TPriority)>() > 2 * NinoElements.Amplification &&
+                NinoElements.Heavy(Unsafe.SizeOf<(TElement, TPriority)>(), MinPairSize)
+                    ? NinoElements.Capacity(length, Unsafe.SizeOf<(TElement, TPriority)>(), remaining)
+                    : length);
+
+        /// <summary>
         /// Read into its heap and published where the pairs are in heap order under its comparer, as Nino writes them
-        /// (<see cref="PriorityQueueHeap.Adopt"/>), else enqueued a chunk at a time.
+        /// (<see cref="PriorityQueueHeap.Adopt"/>), else enqueued as they are read. Either way a read rejected half way
+        /// leaves the queue empty.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Read(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader, bool fresh)
+        internal static void Read(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader, bool fresh)
         {
+            if (length == 0)
+                return;
+
             if (PriorityQueueHeap.Plan<TElement, TPriority>.Usable)
             {
                 // An existing queue's heap grown for them as enqueuing them would grow it (step by step, to the same
@@ -113,10 +117,24 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void ReadPublic(PriorityQueue<TElement, TPriority> queue, int length, ref Reader reader)
         {
-            NinoCollections.AddAll<PriorityQueue<TElement, TPriority>, (TElement, TPriority),
-                ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>,
-                PriorityQueueHeap.Enqueue<TElement, TPriority>>(
-                queue, length, ref reader);
+            bool read = false;
+            try
+            {
+                var pairs = new NinoReads<(TElement, TPriority),
+                    ValueTupleFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>>(length, ref reader);
+                for (int i = 0; i < length; i++)
+                {
+                    var (element, priority) = pairs.Next(i);
+                    queue.Enqueue(element, priority);
+                }
+                pairs.Close(ref reader);
+                read = true;
+            }
+            finally
+            {
+                if (!read)
+                    queue.Clear();
+            }
         }
     }
 
@@ -155,9 +173,10 @@ namespace Nino.Core
             if (!reader.TryReadLengthOrDiscard(ref value, minPair, out int length))
                 return;
 
-            var queue = new PriorityQueue<TElement, TPriority>();
+            var queue = PriorityQueueFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>
+                .Create(length, reader.Remaining);
             PriorityQueueFormatter<TElement, TPriority, TElementFormatter, TPriorityFormatter>
-                .ReadPublic(queue, length, ref reader);
+                .Read(queue, length, ref reader, fresh: true);
             NinoRecycler.Replace(ref value, queue.UnorderedItems);
         }
     }

@@ -89,6 +89,11 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   reads 1 to 8 elements first. .NET compiles what the first calls skipped as cold (`optimize`, references/jit.md, "Give
   a loop that small collections skip"), and the two can disagree about which build is faster: the same build read a
   `HashSet<double>` of 1,000 at 1.14 and at 0.80 of main's speed, and 32 events in place at 1.16 and at 0.81 (#587).
+- **Time reads of strings with payloads that change, with one that repeats and with equal lengths before believing a
+  loss**: the predictor learns one payload read again and again, and learns less of it in a loop with more branches per
+  element. 1,000 `(int, string)` into a `LinkedList` read one at a time instead of through a chunk: +19 % on one
+  repeated payload, -2 % on 32 in turn, -3 % with equal lengths; the chunk that "cured" it ran 5 to 12 % more
+  instructions and made `(string, string)` 5 to 13 %, a `ConcurrentQueue` 3 to 8 % and 4 elements 25 to 40 % slower.
 - On a Mac that other work shares, count instead of timing: `proc_pid_rusage(getpid(), 4, buffer)` from
   `libSystem.dylib` gives the process's instructions and cycles without privileges (`ulong` 31 and 32 of the buffer).
   Sleep 2 ms before each query, which brings the counters up to date, and take the least of 8 to 10 stretches. Both

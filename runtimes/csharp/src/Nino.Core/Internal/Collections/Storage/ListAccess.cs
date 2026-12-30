@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using Nino.Core.CompilerServices;
 #if NET8_0_OR_GREATER
@@ -95,6 +96,41 @@ namespace Nino.Core.Internal
             if (Direct)
                 Open(list, count, overwritten: true, out _);
             return list;
+        }
+
+        /// <summary>
+        /// The elements of the list or the array <paramref name="items"/> is, or that the runtime's own wrappers lie
+        /// around, and the list (null: an array). Each by its exact type: one derived from it may enumerate anything.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryUnwrap<T>(object items, out ReadOnlySpan<T> span, out List<T> list)
+        {
+            while (CollectionViews.Collection && CollectionViews.List && items != null)
+            {
+                if (items.GetType() == typeof(List<T>))
+                {
+                    list = Unsafe.As<List<T>>(items);
+                    span = AsSpan(list);
+                    return true;
+                }
+
+                if (items.GetType() == typeof(T[]))
+                {
+                    list = null;
+                    span = Unsafe.As<T[]>(items);
+                    return true;
+                }
+
+                if (items.GetType() != typeof(ReadOnlyCollection<T>) && items.GetType() != typeof(Collection<T>) &&
+                    items.GetType() != typeof(ObservableCollection<T>) &&
+                    items.GetType() != typeof(ReadOnlyObservableCollection<T>))
+                    break;
+                items = CollectionFields.Wrapped(items);
+            }
+
+            list = null;
+            span = default;
+            return false;
         }
 
         /// <summary>The list's elements as a span (a copy unless <see cref="Direct"/>), to read.</summary>

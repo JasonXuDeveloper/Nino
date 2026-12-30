@@ -100,34 +100,20 @@ namespace Nino.Immutable
             if (typeof(TBuilder) == typeof(ImmutableArray<T>.Builder))
                 builder = ReadArray(ref reader);
             else if (typeof(TBuilder) == typeof(ImmutableList<T>.Builder))
-            {
-                ImmutableList<T> list = null;
-                default(ImmutableListFormatter<T, TFormatter>).Deserialize(ref reader, ref list);
-                builder = list?.ToBuilder();
-            }
+                builder = ImmutableListFormatter<T, TFormatter>.Read(ref reader)?.ToBuilder();
             else if (typeof(TBuilder) == typeof(ImmutableHashSet<T>.Builder))
             {
                 var comparer = (value as ImmutableHashSet<T>.Builder)?.KeyComparer;
-                if (comparer == null || ReferenceEquals(comparer, ImmutableHashSet<T>.Empty.KeyComparer))
-                {
-                    ImmutableHashSet<T> set = null;
-                    default(ImmutableHashSetFormatter<T, TFormatter>).Deserialize(ref reader, ref set);
-                    builder = set?.ToBuilder();
-                }
-                else
-                    builder = AddAll(ImmutableHashSet.CreateBuilder(comparer), ref reader);
+                builder = comparer == null || ReferenceEquals(comparer, ImmutableHashSet<T>.Empty.KeyComparer)
+                    ? ImmutableHashSetFormatter<T, TFormatter>.Read(ref reader)?.ToBuilder()
+                    : AddAll(ImmutableHashSet.CreateBuilder(comparer), ref reader);
             }
             else
             {
                 var comparer = (value as ImmutableSortedSet<T>.Builder)?.KeyComparer;
-                if (comparer == null || ReferenceEquals(comparer, ImmutableSortedSet<T>.Empty.KeyComparer))
-                {
-                    ImmutableSortedSet<T> set = null;
-                    default(ImmutableSortedSetFormatter<T, TFormatter>).Deserialize(ref reader, ref set);
-                    builder = set?.ToBuilder();
-                }
-                else
-                    builder = AddAll(ImmutableSortedSet.CreateBuilder(comparer), ref reader);
+                builder = comparer == null || ReferenceEquals(comparer, ImmutableSortedSet<T>.Empty.KeyComparer)
+                    ? ImmutableSortedSetFormatter<T, TFormatter>.Read(ref reader)?.ToBuilder()
+                    : AddAll(ImmutableSortedSet.CreateBuilder(comparer), ref reader);
             }
 
             Store(ref value, (TBuilder)builder);
@@ -192,42 +178,35 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableDictionary<TKey, TValue>.Builder map, ref Writer writer)
         {
-            if (BuilderFields.Usable)
+            if (!BuilderFields.Usable)
             {
-                int version = BuilderFields.VersionOf(map);
-                if (ImmutableDictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.TryWriteTree(
-                        BuilderFields.RootOf(map), map.Count, ref writer))
-                {
-                    BuilderFields.Unchanged(BuilderFields.VersionOf(map) == version);
-                    return;
-                }
+                WriteEnumerated(map.GetEnumerator(), map.Count, ref writer);
+                return;
             }
 
-            WriteEnumerated(map.GetEnumerator(), map.Count, ref writer);
+            int version = BuilderFields.VersionOf(map);
+            DictionaryTree<TKey, TValue>.Write<TKeyFormatter, TValueFormatter>(BuilderFields.RootOf(map), map.Count, ref writer);
+            BuilderFields.Unchanged(BuilderFields.VersionOf(map) == version);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableSortedDictionary<TKey, TValue>.Builder map, ref Writer writer)
         {
-            if (BuilderFields.Usable)
+            if (!BuilderFields.Usable)
             {
-                int version = BuilderFields.VersionOf(map);
-                if (ImmutableSortedDictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.TryWriteTree(
-                        BuilderFields.RootOf(map), map.Count, ref writer))
-                {
-                    BuilderFields.Unchanged(BuilderFields.VersionOf(map) == version);
-                    return;
-                }
+                WriteEnumerated(map.GetEnumerator(), map.Count, ref writer);
+                return;
             }
 
-            WriteEnumerated(map.GetEnumerator(), map.Count, ref writer);
+            int version = BuilderFields.VersionOf(map);
+            SortedDictionaryTree<TKey, TValue>.Write<TKeyFormatter, TValueFormatter>(BuilderFields.RootOf(map), map.Count, ref writer);
+            BuilderFields.Unchanged(BuilderFields.VersionOf(map) == version);
         }
 
         private static void WriteEnumerated<TEnumerator>(TEnumerator pairs, int count, ref Writer writer)
             where TEnumerator : IEnumerator<KeyValuePair<TKey, TValue>> =>
             NinoGathered.Enumerated<KeyValuePair<TKey, TValue>, TEnumerator>
-                .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(pairs, count, ref writer,
-                    NinoGathered.WritesNodes<TKeyFormatter, TValueFormatter>());
+                .Write<KeyValuePairFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>>(pairs, count, ref writer);
 
         public void Deserialize(ref Reader reader, ref TBuilder value)
         {
@@ -236,31 +215,21 @@ namespace Nino.Immutable
             {
                 var empty = ImmutableSortedDictionary<TKey, TValue>.Empty;
                 var old = value as ImmutableSortedDictionary<TKey, TValue>.Builder;
-                if (old == null || ReferenceEquals(old.KeyComparer, empty.KeyComparer) &&
-                    ReferenceEquals(old.ValueComparer, empty.ValueComparer))
-                {
-                    ImmutableSortedDictionary<TKey, TValue> map = null;
-                    default(ImmutableSortedDictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>)
-                        .Deserialize(ref reader, ref map);
-                    builder = map?.ToBuilder();
-                }
-                else
-                    builder = AddAll(empty.WithComparers(old.KeyComparer, old.ValueComparer).ToBuilder(), ref reader);
+                builder = old == null || ReferenceEquals(old.KeyComparer, empty.KeyComparer) &&
+                    ReferenceEquals(old.ValueComparer, empty.ValueComparer)
+                        ? ImmutableSortedDictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(ref reader)
+                            ?.ToBuilder()
+                        : AddAll(empty.WithComparers(old.KeyComparer, old.ValueComparer).ToBuilder(), ref reader);
             }
             else
             {
                 var empty = ImmutableDictionary<TKey, TValue>.Empty;
                 var old = value as ImmutableDictionary<TKey, TValue>.Builder;
-                if (old == null || ReferenceEquals(old.KeyComparer, empty.KeyComparer) &&
-                    ReferenceEquals(old.ValueComparer, empty.ValueComparer))
-                {
-                    ImmutableDictionary<TKey, TValue> map = null;
-                    default(ImmutableDictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>)
-                        .Deserialize(ref reader, ref map);
-                    builder = map?.ToBuilder();
-                }
-                else
-                    builder = AddAll(empty.WithComparers(old.KeyComparer, old.ValueComparer).ToBuilder(), ref reader);
+                builder = old == null || ReferenceEquals(old.KeyComparer, empty.KeyComparer) &&
+                    ReferenceEquals(old.ValueComparer, empty.ValueComparer)
+                        ? ImmutableDictionaryFormatter<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(ref reader)
+                            ?.ToBuilder()
+                        : AddAll(empty.WithComparers(old.KeyComparer, old.ValueComparer).ToBuilder(), ref reader);
             }
 
             if (builder == null)

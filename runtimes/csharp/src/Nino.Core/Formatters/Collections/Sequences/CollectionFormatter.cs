@@ -67,7 +67,6 @@ namespace Nino.Core
             if (BclCollections<T, TFormatter>.TryRead(collection, length, ref reader))
                 return;
 
-            // A chunk at a time where the run's read loop moves several, then added.
             NinoCollections.AddAll<TCollection, T, TFormatter, Adder>(collection, length, ref reader);
         }
 

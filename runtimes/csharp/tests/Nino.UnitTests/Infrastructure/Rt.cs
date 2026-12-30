@@ -16,6 +16,25 @@ internal static class Rt
     public static void Into<T>(T source, ref T target) =>
         NinoDeserializer.Deserialize(NinoSerializer.Serialize(source), ref target);
 
+    /// <summary>The bytes <typeparamref name="TFormatter"/> itself writes, whatever formatter is registered.</summary>
+    public static byte[] Write<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
+    {
+        using var buffer = new NinoArrayBufferWriter();
+        var writer = new Writer(buffer);
+        default(TFormatter).Serialize(value, ref writer);
+        writer.Flush();
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    /// <summary>What <typeparamref name="TFormatter"/> itself reads, over <paramref name="value"/>, from all the bytes.</summary>
+    public static T Read<T, TFormatter>(byte[] bytes, T value = default) where TFormatter : struct, INinoFormatter<T>
+    {
+        var reader = new Reader(bytes);
+        default(TFormatter).Deserialize(ref reader, ref value);
+        Assert.AreEqual(0, reader.Remaining);
+        return value;
+    }
+
     /// <summary>
     /// A writer one byte past its start, so a test writes at an unaligned offset (the fast paths' unaligned stores);
     /// its data is <c>WrittenSpan.Slice(1)</c>.

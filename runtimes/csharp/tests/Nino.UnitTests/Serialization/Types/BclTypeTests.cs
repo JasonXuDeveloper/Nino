@@ -640,7 +640,7 @@ public class BclTypeTests
 
         var observed = new ReadOnlyObservableCollection<string>(new ObservableCollection<string> { "x", "y" });
         CollectionAssert.AreEqual(observed, RoundTrip(observed));
-        // A collection of raw elements that can copy them out is written as one block, the bytes of enumerating it.
+        // A wrapper is written as the list it lies around: the bytes of enumerating it.
         foreach (int n in new[] { 1, 7, 300 })
         {
             var values = Enumerable.Range(0, n).ToList();
@@ -650,7 +650,7 @@ public class BclTypeTests
             CollectionAssert.AreEqual(enumerated, NinoSerializer.Serialize<ICollection<int>>(new Collection<int>(values)));
         }
 
-        // Elements written one by one are copied out from NinoCollections.CopiedFrom on: the same bytes either way.
+        // Elements of no fixed size too.
         foreach (int n in new[] { 3, 16, 300 })
         {
             var names = Enumerable.Range(0, n).Select(i => i % 5 == 0 ? null : "name" + i).ToList();

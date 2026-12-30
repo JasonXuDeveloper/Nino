@@ -98,6 +98,25 @@ namespace Nino.Core.Internal
                 : default(NinoScalarCursor<T, TFormatter>).UnsafeWrite(ref item, ref cursor, at, space, 0, ref writer);
         }
 
+        /// <summary>Whether <see cref="Write{T,TFormatter}"/> takes it: a string, or a raw value, a block or a slot. A
+        /// JIT-time constant.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool Writes<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+            Item<T, TFormatter>() && (!typeof(T).IsValueType || !RuntimeHelpers.IsReferenceOrContainsReferences<T>());
+
+        /// <summary>Writes the item that lies at <paramref name="item"/> at the cursor of a loop, after one check of the
+        /// room for it.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write<T, TFormatter>(ref byte item, scoped ref NinoWriteCursor cursor, ref Writer writer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int space = WriteSpace<T, TFormatter>();
+            cursor.Room(space, ref writer);
+            cursor.Advance(FormatterItem<TFormatter>()
+                ? default(TFormatter).UnsafeWrite(ref item, ref cursor, 0, space, 0, ref writer)
+                : default(NinoScalarCursor<T, TFormatter>).UnsafeWrite(ref item, ref cursor, 0, space, 0, ref writer));
+        }
+
         // The known formatter shapes fold even in a loop instantiated over a class. The optional capability
         // is queried once per formatter type outside the loop.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

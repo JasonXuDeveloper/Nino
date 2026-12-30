@@ -202,14 +202,7 @@ namespace Nino.Core
                 return;
             }
 
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-            {
-                staged.AsSpan().CopyTo(MemoryMarshal.CreateSpan(ref first, staged.Length));
-                return;
-            }
-
-            for (int i = 0; i < staged.Length; i++)
-                Unsafe.Add(ref first, i) = staged[i];
+            staged.AsSpan().CopyTo(MemoryMarshal.CreateSpan(ref first, staged.Length));
         }
 
         /// <summary>Whether a value of <paramref name="shape"/> is read into <paramref name="array"/>: it has these
