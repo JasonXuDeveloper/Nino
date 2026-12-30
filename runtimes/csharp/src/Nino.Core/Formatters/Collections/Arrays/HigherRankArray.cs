@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -86,7 +87,7 @@ namespace Nino.Core
         {
             var target = new ArrayTarget(array);
             if (fresh || NinoElements.ReadOverwrites<T, TFormatter>())
-                NinoGather.Read<T, TFormatter, ArrayTarget>(ref target, array.Length, ref reader);
+                target.Read(array.Length, ref reader);
             else
                 ReadOver(array, ref target, ref reader);
         }
@@ -106,10 +107,10 @@ namespace Nino.Core
                 target.Add(part);
                 left -= count;
             }
-            NinoGather<T>.Return(chunk, Math.Min(array.Length, span.Length));
+            NinoGather<T>.Return(chunk, array.Length);
         }
 
-        private readonly struct ArrayTarget : INinoGatherTarget<T>
+        private readonly struct ArrayTarget
         {
             private readonly Array _array;
             private readonly int[] _indices, _lower, _upper;
@@ -127,20 +128,32 @@ namespace Nino.Core
                 }
             }
 
-            public void Add(Span<T> chunk)
+            public void Read(int length, ref Reader reader)
             {
-                foreach (var item in chunk)
+                var items = new NinoReads<T, TFormatter>(length, ref reader);
+                for (int i = 0; i < length; i++)
+                    Add(items.Next(i));
+                items.Close(ref reader);
+            }
+
+            public void Add(ReadOnlySpan<T> items)
+            {
+                ref T first = ref MemoryMarshal.GetReference(items);
+                for (int i = 0; i < items.Length; i++)
+                    Add(Unsafe.Add(ref first, i));
+            }
+
+            private void Add(T item)
+            {
+                _array.SetValue(item, _indices);
+                for (int i = _indices.Length - 1; i >= 0; i--)
                 {
-                    _array.SetValue(item, _indices);
-                    for (int i = _indices.Length - 1; i >= 0; i--)
+                    if (_indices[i] < _upper[i])
                     {
-                        if (_indices[i] < _upper[i])
-                        {
-                            _indices[i]++;
-                            break;
-                        }
-                        _indices[i] = _lower[i];
+                        _indices[i]++;
+                        break;
                     }
+                    _indices[i] = _lower[i];
                 }
             }
         }

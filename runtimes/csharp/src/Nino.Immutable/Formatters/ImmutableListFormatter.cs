@@ -25,8 +25,8 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableList<T> value, ref Writer writer)
         {
-            // Its tree walked in order a chunk at a time (SortedTrees), each chunk written by Nino.Core's run loops (raw
-            // elements as one block): its enumerator rents a stack and checks it per element. Else that enumerator.
+            // From its nodes in order (SortedTrees): its enumerator rents a stack and checks it per element. Else that
+            // enumerator.
             if (SortedTrees.Usable)
                 ListTree<T>.Write<TFormatter>(ListTree<T>.ViewOf(value)._root, value.Count, ref writer);
             else
@@ -34,47 +34,20 @@ namespace Nino.Immutable
                     value.GetEnumerator(), value.Count, ref writer);
         }
 
-        public void Deserialize(ref Reader reader, ref ImmutableList<T> value) =>
-            value = NinoTreeInput<T>.ReadsRaw<TFormatter>()
-                ? ReadRaw(ref reader)
-                : ImmutableCollections.ReadItems<T, TFormatter, ImmutableList<T>, Builder>(ref reader);
+        public void Deserialize(ref Reader reader, ref ImmutableList<T> value) => value = Read(ref reader);
 
+        // As Write.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ImmutableList<T> ReadRaw(ref Reader reader)
-        {
-            if (ImmutableCollections.TryReadCached<T, ImmutableList<T>, Builder>(ref reader, Unsafe.SizeOf<T>(),
-                    out var payload, out var value))
-                return value;
-
-            var input = NinoTreeInput<T>.FromWire<TFormatter>(payload);
-            var built = SortedTrees.Usable ? ListTree<T>.Create(input) : BuildPublic(input);
-            return ImmutableReadCache<ImmutableList<T>>.Remember(payload, built);
-        }
+        internal static ImmutableList<T> Read(ref Reader reader) =>
+            ImmutableCollections.ReadTree<T, TFormatter, ImmutableList<T>, Builder>(ref reader,
+                ImmutableCollections.RawSize<T, TFormatter>());
 
         private readonly struct Builder : IImmutableBuilder<T, ImmutableList<T>>
         {
             public ImmutableList<T> Empty => ImmutableList<T>.Empty;
 
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ImmutableList<T> Build(T[] items, int count) =>
-                SortedTrees.Usable
-                    ? ListTree<T>.Create(new NinoTreeInput<T>(items.AsSpan(0, count)))
-                    : ImmutableList.CreateRange(new ArraySegment<T>(items, 0, count));
+            public ImmutableList<T> Build(NinoTreeInput<T> items) =>
+                SortedTrees.Usable ? ListTree<T>.Create(items) : ImmutableList.CreateRange(items.ToArray());
         }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ImmutableList<T> BuildPublic(NinoTreeInput<T> input)
-        {
-            var items = ImmutableCollections.RentAligned(input);
-            try
-            {
-                return ImmutableList.CreateRange(new ArraySegment<T>(items, 0, input.Count));
-            }
-            finally
-            {
-                NinoTreeInput<T>.ReturnRented(items);
-            }
-        }
-
     }
 }

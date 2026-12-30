@@ -122,7 +122,8 @@ namespace Nino.Core
                 if (count >= LegacyItems.BulkCount)
                     list.AddRange(items.Length == count ? items : items.AsSpan(0, count).ToArray());
                 else
-                    new NinoGather.Adds<StringCollection, string, LegacyItems.StringCollectionAdder>(list).Add(items.AsSpan(0, count));
+                    foreach (string item in items.AsSpan(0, count))
+                        list.Add(item);
                 NinoRecycler.Replace(ref value, list);
             }
             finally
@@ -143,8 +144,9 @@ namespace Nino.Core
             NinoGather.Write<T, TFormatter, Enumerated<T, TProjection, ProjectUntilEnd>>(new(value.GetEnumerator()),
                 value is ICollection counted ? counted.Count : -1, ref writer);
 
-        internal interface ITarget<T> : NinoGather.INativeTarget<T>
+        internal interface ITarget<T>
         {
+            void Add(T item);
             void Clear();
         }
 
@@ -156,7 +158,9 @@ namespace Nino.Core
             bool filled = false;
             try
             {
-                NinoGather.Deliver<T, TTarget>(ref target, items);
+                ref T first = ref MemoryMarshal.GetReference(items);
+                for (int i = 0; i < items.Length; i++)
+                    target.Add(Unsafe.Add(ref first, i));
                 guard?.UpdateBuckets();
                 filled = true;
             }
@@ -185,17 +189,22 @@ namespace Nino.Core
             else if (list.IsFixedSize)
             {
                 // A fixed-size list cannot be cleared. Keep the replaced prefix in the consumed slots.
-                var target = new AssignListItems(list, items);
+                int index = 0;
                 bool filled = false;
                 try
                 {
-                    NinoGather.Deliver<object, AssignListItems>(ref target, items.AsSpan(0, count));
+                    while (index < count)
+                    {
+                        object item = items[index];
+                        items[index] = list[index];
+                        list[index++] = item;
+                    }
                     filled = true;
                 }
                 finally
                 {
-                    if (!filled)
-                        target.Restore();
+                    while (!filled && index > 0)
+                        list[--index] = items[index];
                 }
             }
             else
@@ -219,33 +228,6 @@ namespace Nino.Core
             public IEnumerator GetEnumerator() => new RentedItems<object>(_items, Count);
         }
 
-        private struct AssignListItems : NinoGather.INativeTarget<object>
-        {
-            private readonly IList _list;
-            private readonly object[] _items;
-            private int _index;
-
-            public AssignListItems(IList list, object[] items)
-            {
-                _list = list;
-                _items = items;
-                _index = 0;
-            }
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(object item)
-            {
-                _items[_index] = _list[_index];
-                _list[_index++] = item;
-            }
-
-            public void Restore()
-            {
-                while (_index > 0)
-                    _list[--_index] = _items[_index];
-            }
-        }
-
         public readonly struct Push : ITarget<object>
         {
             private readonly Stack _stack;
@@ -264,12 +246,6 @@ namespace Nino.Core
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Add(object item) => _queue.Enqueue(item);
-        }
-
-        public readonly struct StringCollectionAdder : INinoAdder<StringCollection, string>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(StringCollection collection, string item) => collection.Add(item);
         }
 
         private readonly struct Append : ITarget<object>

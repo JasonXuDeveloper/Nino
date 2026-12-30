@@ -58,6 +58,10 @@ the runtime it targets.
   and publish once whole (`runtime-internals`, "Fill the storage, then publish"); `GatherTests.ARejectedReadLeavesTheCollectionEmpty`
   covers `LinkedList`, `SortedList` and `PriorityQueue`. A chunk of the gather (`NinoGather`) a read threw out of is
   never given back, so the next read never reads into its half-filled values.
+- Storage read into before it is published: what a rejected read put there lies past the count, where no `Clear`
+  reaches, and must not come out under the next data. Such a read clears an array it keeps, of structs without
+  references too (`optimize`, references/nodes.md); `RefReuseTests.ARejectedReadLeavesNothingToTheNextOne` covers
+  `Stack`, `Queue`, `SortedList`, `ReadOnlyCollectionBuilder` and `Dictionary`.
 - A check or copy that reads a run of strided values as whole strides (vectors over `count * stride` bytes): the
   run's last value need not be followed by the rest of a stride. The values of raw dictionary pairs start a key into
   each pair and end a key before the next, maybe on the data's last byte, so `NinoValueChecks`' vector passes read up

@@ -644,6 +644,11 @@ public static class Program
         BagWalked("ConcurrentBag<int>", ints);
         BagWalked("ConcurrentBag<(int,long)>", ints.Select(i => (i, (long)i << 34)).ToArray());
         Case("ConcurrentStack", new ConcurrentStack<int>(ints));
+        // Written from the end of a copy where their nodes are not walked: a run with a negative stride (Mono, #631).
+        Case("ConcurrentStack<string>", new ConcurrentStack<string>(strs));
+        Case("ConcurrentStack<Shape>", new ConcurrentStack<RtShape>(Enumerable.Range(0, 50).Select(Shape)));
+        Case("ConcurrentStack<EventLog>", new ConcurrentStack<EventLog>(Enumerable.Range(0, 9).Select(_ => new EventLog())));
+        Case("ConcurrentStack<(i,s)>", new ConcurrentStack<(int, string)>(ints.Take(40).Select(i => (i, "t" + i))));
         Case("ObservableColl", new ObservableCollection<int>(ints));
         Built("Observable events", new ObservableCollection<int>(ints), collection =>
         {

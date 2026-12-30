@@ -10,6 +10,7 @@ using Nino.Core;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 using Nino.UnitTests.Subset;
+using static Nino.UnitTests.Rt;
 
 namespace Nino.UnitTests
 {
@@ -226,24 +227,6 @@ namespace Nino.UnitTests
 
             writer.Flush();
             return buffer.ToArray();
-        }
-
-        private static byte[] Write<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
-        {
-            var buffer = new NinoArrayBufferWriter();
-            var writer = new Writer(buffer);
-            default(TFormatter).Serialize(value, ref writer);
-            writer.Flush();
-            return buffer.ToArray();
-        }
-
-        private static T Read<T, TFormatter>(byte[] bytes, T value = default)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            var reader = new Reader(bytes);
-            default(TFormatter).Deserialize(ref reader, ref value);
-            Assert.AreEqual(0, reader.Remaining);
-            return value;
         }
 
         /// <summary>

@@ -20,7 +20,7 @@ public class LinkedListFastPathTests
     [TestMethod]
     public void LinkedListsAreWalkedNodeByNode()
     {
-        foreach (int n in new[] { 0, 1, 2, 17, 31, 32, 33, 1000 })
+        foreach (int n in new[] { 0, 1, 2, 3, 4, 5, 6, 7, 17, 31, 32, 33, 1000 })
         {
             var ints = new LinkedList<int>(Enumerable.Range(0, n).Select(i => i * 31));
             if (ints.Last is { } last)

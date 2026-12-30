@@ -32,12 +32,10 @@ namespace Nino.Immutable
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Write(ImmutableStack<T> value, ref Writer writer)
         {
-            // One walk of the nodes, top to bottom, into the gather's chunks, written in reverse: counting them first
-            // walked the linked nodes twice, and the walk, not the copy, is what costs (#305: ImmutableStack<int> of
-            // 1,000 written at 0.48x LuminPack's speed on EPYC 7763, 0.81x on Neoverse-N2). The nodes through the mirror
-            // (StackNodes), where its enumerator calls Pop and Peek per element; that enumerator where it does not match.
+            // Its nodes where their layout was checked (StackNodes), else its enumerator, which calls Pop and Peek per
+            // element.
             if (StackNodes.Usable)
-                NinoGathered.WriteReversed<T, TFormatter, StackItems<T>>(new(StackNode<T>.Of(value), null), ref writer);
+                NinoGathered.WriteChainReversed<T, TFormatter>(value, end: ImmutableStack<T>.Empty, ref writer);
             else
                 WriteEnumerated(value, ref writer);
         }
@@ -63,8 +61,14 @@ namespace Nino.Immutable
 
         public void Deserialize(ref Reader reader, ref ImmutableStack<T> value) => value = Read(ref reader);
 
-        internal static ImmutableStack<T> Read(ref Reader reader) =>
-            ImmutableCollections.TryReadSequence<T, TFormatter>(ref reader, out var items)
-                ? ImmutableStack.Create<T>(items) : null;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ImmutableStack<T> Read(ref Reader reader)
+        {
+            if (StackNodes.Usable)
+                return Unsafe.As<ImmutableStack<T>>(
+                    NinoGathered.ReadChainReversed<T, TFormatter>(end: ImmutableStack<T>.Empty, ref reader));
+            var items = ImmutableCollections.Read<T, TFormatter>(ref reader);
+            return items == null ? null : ImmutableStack.Create(items);
+        }
     }
 }

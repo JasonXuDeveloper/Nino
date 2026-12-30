@@ -408,6 +408,58 @@ public class SortedCollectionFastPathTests
         }
     }
 
+    // The entries of a hash tree are sorted in one of several ways, by how many there are and where their hashes differ:
+    // the items come out as the BCL's own tree gives them, those of one hash in the order they came in.
+    [TestMethod]
+    public void HashTreesKeepTheOrderOfTheirHashesWhateverOrderTheItemsHave()
+    {
+        // The hash of a long is its two halves combined: one hash, two keys.
+        static long Key(int hash, int other) => (long)other << 32 | (uint)(hash ^ other);
+        var random = new Random(29);
+        var shapes = new (string Name, Func<int, int, int> Hash)[]
+        {
+            ("random", (_, _) => random.Next(int.MinValue, int.MaxValue)),
+            ("close", (_, count) => random.Next(count)),
+            ("around zero", (_, count) => random.Next(-count, count)),
+            ("clusters", (_, count) => random.Next(-2, 2) << 30 | random.Next(count)),
+            ("falling", (i, count) => (count / 2 - i) << 4),
+            ("falling, one shared", (i, count) => (count / 2 - Math.Min(i, count - 2)) << 4),
+            ("rising, the first one last", (i, count) => i == count - 1 ? -1 : i),
+            ("the same bytes but one", (_, _) => random.Next(-128, 128) << 8 | 0x55),
+            ("one", (_, _) => -5),
+        };
+        foreach (var (name, hash) in shapes)
+        foreach (int count in new[] { 2, 3, 31, 32, 33, 100, 192, 193, 1000 })
+        {
+            if (name == "one" && count > 100)
+                continue;
+            var shared = new Dictionary<int, int>();
+            var keys = new long[count];
+            for (int i = 0; i < count; i++)
+            {
+                int hashOfKey = hash(i, count);
+                shared.TryGetValue(hashOfKey, out int other);
+                shared[hashOfKey] = other + 1;
+                keys[i] = Key(hashOfKey, other);
+            }
+
+            string text = $"{name}, {count}";
+            var pairs = keys.Select(key => KeyValuePair.Create(key, key.ToString())).ToArray();
+            var set = NinoDeserializer.Deserialize<ImmutableHashSet<long>>(NinoSerializer.Serialize(keys));
+            var map = NinoDeserializer.Deserialize<ImmutableDictionary<long, string>>(NinoSerializer.Serialize(pairs));
+            CollectionAssert.AreEqual(ImmutableHashSet.CreateRange(keys).ToArray(), set.ToArray(), text);
+            CollectionAssert.AreEqual(ImmutableDictionary.CreateRange(pairs).ToArray(), map.ToArray(), text);
+            foreach (long key in keys)
+            {
+                Assert.IsTrue(set.Contains(key), text);
+                Assert.AreEqual(key.ToString(), map[key], text);
+            }
+
+            Assert.AreEqual(count - 1, set.Remove(keys[count / 2]).Count, text);
+            Assert.AreEqual(count - 1, map.Remove(keys[count / 2]).Count, text);
+        }
+    }
+
     // The JIT sees a mirror node's declared class, not its real one, so a direct build can be right in Tier0 and wrong
     // once optimized (ImmutableSortedSet<int> trapped in Tier1). The sleeps let the tier-up timer run between bursts,
     // and every payload differs, so the last-instance cache never answers.

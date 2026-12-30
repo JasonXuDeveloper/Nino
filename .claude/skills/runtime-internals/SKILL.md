@@ -52,11 +52,13 @@ the fallback (the enumerator) out of line.
 
 ## Building a runtime's objects without its public API
 
-- **Fill the storage, then publish** (#350, #355 step 6): read a chunk at a time straight into the collection's own
-  arrays (`SortedList`'s keys and values, a .NET 10 `PriorityQueue`'s heap, a `LinkedList`'s new nodes), check what
+- **Fill the storage, then publish** (#350, #355 step 6): read straight into the collection's own storage
+  (`SortedList`'s keys and values, a .NET 10 `PriorityQueue`'s heap, new nodes of a `LinkedList`, a stack or a
+  `ConcurrentDictionary`), check what
   its comparer requires (keys strictly ascending, each priority at least its parent's), and only then set its size,
   head and version; out of order, add them through the public API. Until then the collection is empty, so a read
-  rejected half way leaves nothing in it. Grow an existing queue's heap the way enqueuing would
+  rejected half way publishes nothing; what it read stays in the slots, so the next read clears an array it keeps
+  (`optimize`, references/nodes.md). Grow an existing queue's heap the way enqueuing would
   (`EnsureCapacity(capacity + 1)` until it fits), not to the count: `PriorityQueueReadsRawHeapWithoutChangingInsertionOrder`
   pins the capacity a refill leaves.
 - Check closed layouts where typed field accessors are available. `SortedList` compares the closed type's field
@@ -64,9 +66,10 @@ the fallback (the enumerator) out of line.
   after one enqueue, which does not call the priority comparer. The mixed-size probes run in `FastPaths` (#350).
 - Check the owner of `PriorityQueue.UnorderedItems` against the queue that produced the view before sharing the
   heap writer (`PriorityQueueHeap.Items`).
-- Fill an `OrderedDictionary`'s entries as every map's (`NinoEntries`), link them as every map's (`HashTables.Link`),
+- Fill an `OrderedDictionary`'s entries as every map's (`NinoEntries`), link them as every map's (`HashLinks`),
   move the version last (`OrderedStorage`), and guard the fill as every reachable table's (`NinoFill`). Its entry holds
-  `Next` before the hash code (`linkFirst`), buckets are one-based and -1 ends a chain, so check the closed entry's
+  `Next` before the hash code (a constant of its shape, `OrderedStorage.Shape`), buckets are one-based and -1 ends a
+  chain, so check the closed entry's
   offsets per key and value (`OrderedStorage.Plan`), not only one probe type: the `FastPaths` string pair caught a
   probe that assumed the first bucket field at offset zero. Hash a string key with the comparer the map stores, and
   past the collision limit replay the pairs through the public `Add` (`NinoEntries.Replay`), which switches the map to
@@ -90,8 +93,9 @@ the fallback (the enumerator) out of line.
 `Nino.Immutable/HashTrees.cs` (an `ImmutableDictionary` or `ImmutableHashSet` built as its tree, instead of one
 builder `Add` at a time); `SortedSetNodes` in Nino.Core (a `SortedSet<T>`'s red-black tree); `ReadLinked` (a
 `LinkedList<T>`'s ring of nodes); `ConcurrentTables.Builder` (a `ConcurrentDictionary`'s bucket chains);
-`ConcurrentStackNodes`, and on .NET 10+ `ConcurrentQueueSegments` (a queue's snapshot segments) and
-`ConcurrentBagQueues` (a bag's frozen work-stealing rings), for writes. One way for
+`ConcurrentStackNodes` (a stack's chain), `StackNodes` in Nino.Immutable (an `ImmutableStack`'s chain and an
+`ImmutableQueue`'s two), and on .NET 10+ `ConcurrentQueueSegments` (a queue's segments) and `ConcurrentBagQueues` (a
+bag's work-stealing rings), for reads and writes. One way for
 every runtime where one works, and a separate way per runtime (behind `#if` or a startup check) only where none does.
 What works everywhere so far:
 
@@ -110,19 +114,21 @@ What works everywhere so far:
   (13 ns on .NET 10 but 77 on .NET 8, FormatterServices 59 on Mono) and needs nothing IL2CPP may lack. The type word
   sits where the reference points (CoreCLR: method table, one header word; Mono and IL2CPP: vtable or class, then the
   monitor, two words), found at startup; call `GetType()` on a retyped object out of line (`NoInlining`), or the JIT
-  folds it to the type it allocated (Arm32 did).
+  folds it to the type it allocated (Arm32 did). The nodes of a chain are made so too (`NinoChainNode<T>`,
+  `NinoNodes.ReadChain`): prove them at startup by reading a made collection back through the public API
+  (`StackNodes.Usable`).
 - **Build a startup check's collections from enumerables, never through a `params` call** (`ImmutableList.Create(a,
   b)`, `ImmutableHashSet.Create(...)`): C# 13 binds it to the `ReadOnlySpan<T>` overload of the System.Collections.Immutable
   the build compiles against, which Mono's lacks, so the check throws `MissingMethodException` there, `Passes` reads it
   as a failed layout and the path is silently off (#355 non-contiguous step: `HashTrees.Usable` and
   `SortedTrees.Usable` were false under Mono until the checks took `CreateRange` of an enumerable; the `FastPaths` row
   caught it).
-- **Walk a tree through `NinoTreeWalk`** (#355, `CompilerServices`): every binary tree a write walks (a `SortedSet`'s,
-  the immutable trees) is a node class with its children at offsets measured from a mirror instance
-  (`NinoTreeWalk.OffsetOf`), ending at null or at the tree's empty node; a collection adds only what a node's element is
-  (`INinoTreeNodes<T>`; a hash bucket of several keys ends the fill after its node, and the collection walks its further
-  items before the next fill; why it is recursive and takes its stack only when a fill stops, with the numbers:
-  `optimize`).
+- **Describe a tree to `NinoTreeWalk`, never walk it in the collection** (#355, `CompilerServices`): every binary tree a
+  write walks (a `SortedSet`'s, the immutable trees) is a node class whose children and element, or key and value, lie
+  at offsets measured from a mirror instance (`NinoGathered.OffsetOf`; `ObjectFields.OffsetOf` in Nino.Core), and so
+  does the tree of a hash bucket's further items (`NinoTreeOffsets.More`). A `readonly struct` that is not generic over
+  the element holds them with the node that ends a subtree (`INinoTreeNodes`); which walk an element takes, with the
+  numbers: `optimize`, references/nodes.md.
   A tree whose subtrees end at an empty node is walked with that node as the end, so a null child there is a tree
   changed during the write, never a crash.
 - **Build trees directly from native-layout wire runs.** Check the count and the formatter's raw layout first.
@@ -149,8 +155,8 @@ What works everywhere so far:
   `Dictionary` that `HashTables.CanInsert` accepts reads its values into the entries with `NinoEntries` (each entry
   the element, a storage element: raw items and blocks scattered by the block kernels at the offsets
   `CollectionFields.EntryBlocks` proves at startup (a `FastPaths` row),
-  others value by value) and `HashTables.Link` hashes and links them in one pass, each entry by the one step
-  (`LinkEntry`), and `NinoFill` empties a table the caller can reach when either ends early; the startup checks
+  others value by value) and `HashLinks` hashes and links them in one pass, plain blocks decoded in it (`LinkBlock`),
+  and `NinoFill` empties a table the caller can reach when either ends early; the startup checks
   (`CheckSet`, `CheckMap`) fill and link the same way, so the hashing they find is the one the reads use. Never add a
   fill, a link step or a cleanup of its own for one element kind or table. Why: the raw-only `TryFill`/`TryRefill` and
   `NinoDictionary.ReadEntries` were three fills of one table with the same checks; one fill keeps one place for the

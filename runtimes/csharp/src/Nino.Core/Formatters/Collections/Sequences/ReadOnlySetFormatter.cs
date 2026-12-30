@@ -9,8 +9,11 @@ namespace Nino.Core
     public struct ReadOnlySetFormatter<T, TFormatter> : INinoFormatter<ReadOnlySet<T>>
         where TFormatter : struct, INinoFormatter<T>
     {
-        public void Serialize(ReadOnlySet<T> value, ref Writer writer) =>
-            NinoCollections.WriteInterface<T, TFormatter>(value, ref writer);
+        public void Serialize(ReadOnlySet<T> value, ref Writer writer)
+        {
+            if (!writer.TryWriteNullLength(value))
+                NinoCollections.WriteEnumerable<T, TFormatter>(value, ref writer);
+        }
 
         public void Deserialize(ref Reader reader, ref ReadOnlySet<T> value)
         {

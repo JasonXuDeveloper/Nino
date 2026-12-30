@@ -6,16 +6,6 @@ using Nino.Core.CompilerServices;
 
 namespace Nino.Core.Internal
 {
-    /// <summary>
-    /// A collection that takes the elements read for it a chunk at a time (<see cref="NinoGather.Read{T,TFormatter,TTarget}"/>):
-    /// added, linked, or copied into its storage. A struct, so the calls are direct.
-    /// </summary>
-    internal interface INinoGatherTarget<T>
-    {
-        /// <summary>Takes <paramref name="chunk"/>'s elements, the next in the order they were written.</summary>
-        void Add(Span<T> chunk);
-    }
-
     /// <summary>A destination that requires the complete decoded run before it can publish anything.</summary>
     internal interface INinoStagedTarget<T, out TResult>
     {
@@ -23,19 +13,19 @@ namespace Nino.Core.Internal
     }
 
     /// <summary>
-    /// The gather of the collections that are not one contiguous run (#355): their elements are walked into a chunk
-    /// of Nino's own per-thread buffer (<see cref="NinoGather{T}"/>, at most <see cref="ChunkBytes"/>), and each
-    /// chunk is written by the same per-kind loop every contiguous collection writes through
-    /// (<see cref="NinoRuns.Write{T,TFormatter}(ReadOnlySpan{T}, ref Writer)"/>): raw values and blocks as one block,
-    /// slots through their kernels, strings through the cursor loop, a polymorphic base through its generated loop.
-    /// Reads fill a chunk through the read loop and hand it to the collection, which links or adopts it. A large
-    /// collection never needs a buffer of its size, and nothing large is ever kept.
+    /// The gather of what is neither a run nor written from its nodes (<see cref="NinoNodes"/>), as an enumerator's
+    /// elements (#355): they are walked into a chunk of Nino's own per-thread buffer (<see cref="NinoGather{T}"/>, at
+    /// most <see cref="ChunkBytes"/>), and each chunk is written by the same per-kind loop every contiguous collection
+    /// writes through (<see cref="NinoRuns.Write{T,TFormatter}(ReadOnlySpan{T}, ref Writer)"/>): raw values and blocks
+    /// as one block, slots through their kernels, strings through the cursor loop, a polymorphic base through its
+    /// generated loop.
+    /// Reads hand the collection each element, which it adds or links. A large collection never needs a buffer of its
+    /// size, and nothing large is ever kept.
     /// </summary>
     internal static class NinoGather
     {
         /// <summary>
-        /// The bytes of one chunk: a whole number of 64-byte vectors that stays in L1/L2 with the data around it. Not
-        /// tuned yet (#355: set by an A/B on x64 and Arm64 when the storage layer lands).
+        /// The bytes of one chunk: a whole number of 64-byte vectors that stays in L1/L2 with the data around it.
         /// </summary>
         public const int ChunkBytes = 16 * 1024;
 
@@ -43,46 +33,94 @@ namespace Nino.Core.Internal
         /// The fewest values a step of an in-place write of an unknown count fills straight into the writer's free
         /// space before that is grown for a whole chunk: below it, a step's setup costs more than its copy saves.
         /// </summary>
-        private const int InPlaceFewest = 16;
+        internal const int InPlaceFewest = 16;
 
         /// <summary>
         /// Whether a known count of <typeparamref name="T"/> is gathered straight into the writer's buffer: values
         /// whose memory is their wire form (raw without padding, or a block that is its memory,
-        /// <see cref="NinoBlockPlan{T,TFormatter}.IsMemory"/>), so the walk's copy is the write. A JIT-time constant
-        /// for values with references.
+        /// <see cref="NinoBlockPlan{T,TFormatter}.IsMemory"/>), so the walk's copy is the write, or slots, which one
+        /// pass over their memory there makes it (<see cref="Settle{T,TFormatter}"/>). A JIT-time constant for values
+        /// with references.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool InPlace<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
             !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && Memory<T, TFormatter>.Is;
 
-        /// <summary>The size of a raw or fixed-width block item, or zero for other items.</summary>
+        /// <summary>How many bytes past their place the memory of <paramref name="count"/> slots is put until
+        /// <see cref="Settle{T,TFormatter}"/> has their kernel write them there: a chunk at most, so that no call of it
+        /// reads what it writes over. 0 where the kernel may run over its own bytes, and for what is no slot.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Lead<T, TFormatter>(int count) where TFormatter : struct, INinoFormatter<T> =>
+            NinoKind.Of<T, TFormatter>() != NinoElementKind.Slot || default(TFormatter).SlotsWriteInPlace
+                ? 0
+                : Math.Min(count, NinoGather<T>.Length) * Unsafe.SizeOf<T>();
+
+        /// <summary>Writes the count and reserves its items, with <paramref name="lead"/> bytes free past them; returns
+        /// where the first belongs.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref byte Reserve(int count, int size, int lead, ref Writer writer)
+        {
+            if (lead != 0)
+            {
+                long room = NinoWire.LengthSize + (long)count * size + lead;
+                if (room > int.MaxValue)
+                    NinoThrow.TooLarge();
+                writer.Ensure((int)room);
+            }
+
+            return ref writer.ReserveCounted(count, size);
+        }
+
+        /// <summary>Makes the wire's bytes at <paramref name="at"/> of <paramref name="count"/> values whose memory lies
+        /// <paramref name="lead"/> bytes past it (<see cref="InPlace{T,TFormatter}"/>): the slots' kernel clears what an
+        /// absent value and the padding hold (100 <c>int?</c> of an <c>ImmutableList</c>: 474 cycles from a chunk, 332
+        /// so).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Settle<T, TFormatter>(ref byte at, int lead, int count) where TFormatter : struct, INinoFormatter<T>
+        {
+            if (NinoKind.Of<T, TFormatter>() != NinoElementKind.Slot || count == 0)
+                return;
+            if (lead == 0)
+                default(TFormatter).WriteSlots(ref at,
+                    MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<byte, T>(ref at), count));
+            else
+                SettleAhead<T, TFormatter>(ref at, lead, count);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void SettleAhead<T, TFormatter>(ref byte at, int lead, int count)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int step = lead / Unsafe.SizeOf<T>();
+            for (int left = count; left > 0; left -= step)
+            {
+                default(TFormatter).WriteSlots(ref at, MemoryMarshal.CreateReadOnlySpan(
+                    ref Unsafe.As<byte, T>(ref Unsafe.Add(ref at, lead)), Math.Min(left, step)));
+                at = ref Unsafe.Add(ref at, lead);
+            }
+        }
+
+        /// <summary>The size of an item that is written on its own into a reservation (raw, a block, or in place), or zero
+        /// for other items.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int FixedSize<T, TFormatter>() where TFormatter : struct, INinoFormatter<T>
         {
             var kind = NinoKind.Of<T, TFormatter>();
-            return kind == NinoElementKind.Raw || kind == NinoElementKind.Block
+            return kind == NinoElementKind.Raw || kind == NinoElementKind.Block || InPlace<T, TFormatter>()
                 ? NinoKind.Stride<T, TFormatter>()
                 : 0;
         }
 
-        /// <summary>Writes one raw or fixed-width block item to a previously reserved slot.</summary>
+        /// <summary>Writes one item of a fixed size <paramref name="offset"/> bytes into a reservation, its memory where it
+        /// is written in place (<see cref="Settle{T,TFormatter}"/> after the last).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteFixedItem<T, TFormatter>(in T item, ref byte destination)
+        public static void WriteFixedItem<T, TFormatter>(in T item, ref byte destination, int offset = 0)
             where TFormatter : struct, INinoFormatter<T>
         {
             if (InPlace<T, TFormatter>())
-                NinoUnsafe.WriteIn(ref destination, 0, in item);
+                NinoUnsafe.WriteIn(ref destination, offset, in item);
             else
-                NinoBlocks.WriteItem<T, TFormatter>(in item, ref destination);
-        }
-
-        /// <summary>Emits one item and advances within a reserved fixed-width run.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static ref byte WriteFixedNext<T, TFormatter>(scoped in T item, ref byte destination, int stride)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            WriteFixedItem<T, TFormatter>(in item, ref destination);
-            return ref Unsafe.Add(ref destination, stride);
+                NinoBlocks.WriteItem<T, TFormatter>(in item, ref Unsafe.Add(ref destination, offset));
         }
 
         /// <summary>Copies a packed segment into a reserved payload and returns the next write position.</summary>
@@ -95,110 +133,73 @@ namespace Nino.Core.Internal
 
         private static class Memory<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
         {
+            // A slot of two bytes is a flag and a byte (bool?), which its kernel reads a byte at a time, at any alignment.
             public static readonly bool Is = BitConverter.IsLittleEndian &&
                 (NinoKind.Of<T, TFormatter>() == NinoElementKind.Raw && !NinoLayout<T>.HasPadding ||
+                 NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot && (default(TFormatter).SlotsAreMemory ||
+                     Unsafe.SizeOf<T>() == 2 && default(TFormatter).SlotStride == 2) ||
                  NinoKind.Of<T, TFormatter>() == NinoElementKind.Block && NinoBlockPlan<T, TFormatter>.IsMemory);
         }
-
-        /// <summary>
-        /// Whether reading <typeparamref name="T"/> a chunk at a time pays: the read loop moves several at once (raw
-        /// values, slots, blocks, the cursor form). A value read through its formatter alone gains nothing from a
-        /// chunk but a copy, and is handed over one at a time. A JIT-time constant.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool ReadsChunks<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
-            NinoKind.Of<T, TFormatter>() != NinoElementKind.PerValue || NinoCursor.Own<T, TFormatter>();
 
         /// <summary>
         /// Writes the count (<paramref name="count"/>, or the elements the source gave where it is -1, patched
         /// after) and the elements of <paramref name="source"/>, a chunk at a time through the run loops.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void Write<T, TFormatter, TSource>(TSource source, int count, ref Writer targetWriter, bool fromNodes = false)
+        public static void Write<T, TFormatter, TSource>(TSource source, int count, ref Writer targetWriter)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
             if (count >= 0 && InPlace<T, TFormatter>())
             {
-                WriteInPlace<T, TSource>(ref source, count, ref targetWriter);
+                WriteInPlace<T, TFormatter, TSource>(ref source, count, ref targetWriter);
                 return;
             }
-
-#if NET8_0_OR_GREATER
-            if (SmallReferenceRun<T>(count) && NinoKind<TFormatter>.Runs)
-            {
-                WriteSmallRun<T, TFormatter, TSource>(ref source, count, ref targetWriter);
-                return;
-            }
-#endif
 
             int patch = NinoRuns.WriteLengthOrReserve(count, ref targetWriter);
-            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter, fromNodes);
+            int total = WriteItems<T, TFormatter, TSource>(ref source, count, ref targetWriter);
             if (patch >= 0)
                 targetWriter.PatchInt32(patch, total);
         }
 
-#if NET8_0_OR_GREATER
-        private const int SmallRunCount = 8;
-
-        [InlineArray(SmallRunCount)]
-        private struct SmallRun<T>
-        {
-            private T _first;
-        }
-
-        // One fill and one generated run. Short reference runs need neither the thread's chunk nor its cleanup.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void WriteSmallRun<T, TFormatter, TSource>(scoped ref TSource source, int count, ref Writer writer)
+        /// <summary>Fills the writer's reservation with values written in place (<see cref="InPlace{T,TFormatter}"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteInPlace<T, TFormatter, TSource>(scoped ref TSource source, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
-            SmallRun<T> buffer = default;
-            var items = ((Span<T>)buffer).Slice(0, count);
-            if (source.Fill(items) != count)
-            {
-                source.Finish();
-                NinoThrow.ModifiedDuringWrite();
-            }
-            NinoRuns.Write<T, TFormatter>(NinoRun.Unscoped(NinoRun.Of<T>(items)), count, ref writer);
-            source.Finish();
-        }
-#endif
-
-        /// <summary>Fills the writer's reservation where the elements' native layout is their wire layout.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void WriteInPlace<T, TSource>(scoped ref TSource source, int count, ref Writer writer)
-            where TSource : struct, INinoGatherSource<T>
-        {
-            ref byte at = ref writer.ReserveCounted(count, Unsafe.SizeOf<T>());
-            if (count != 0 && source.Fill(MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref at), count)) != count)
+            int lead = Lead<T, TFormatter>(count);
+            ref byte at = ref Reserve(count, Unsafe.SizeOf<T>(), lead, ref writer);
+            if (count != 0 && source.Fill(MemoryMarshal.CreateSpan(
+                    ref Unsafe.As<byte, T>(ref Unsafe.Add(ref at, lead)), count)) != count)
                 NinoThrow.ModifiedDuringWrite();
             source.Finish();
+            Settle<T, TFormatter>(ref at, lead, count);
         }
 
         /// <summary>
         /// Writes the elements of <paramref name="source"/>, without their count: <paramref name="count"/> of them, or,
-        /// for -1, as many as it gives (at most <see cref="int.MaxValue"/>); returns how many. Values whose memory is
-        /// their wire form are walked straight into the writer's free space a step at a time, the free space grown
+        /// for -1, as many as it gives (at most <see cref="int.MaxValue"/>); returns how many. Values written in place
+        /// are walked straight into the writer's free space a step at a time, the free space grown
         /// only when it holds fewer than <see cref="InPlaceFewest"/> of them (a small collection never grows the
         /// buffer for a whole chunk); the others into a chunk, each written by the run loops. Inlined into the
         /// gather's out-of-line writes, where the writer is a local.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int WriteItems<T, TFormatter, TSource>(ref TSource source, int count, ref Writer writer, bool fromNodes = false)
+        internal static int WriteItems<T, TFormatter, TSource>(ref TSource source, int count, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
             bool inPlace = InPlace<T, TFormatter>();
             // A gathered chunk is short even when the collection is long. Use the source's
             // count for the cache budget and the actual number filled for all lookahead.
-            bool prefetch = !fromNodes && !typeof(T).IsValueType &&
+            bool prefetch = !typeof(T).IsValueType &&
                 (!NinoKind<TFormatter>.Runs || NinoKind<TFormatter>.Flat) &&
                 count > NinoKind<TFormatter>.PrefetchThreshold;
             long limit = count >= 0 ? count : int.MaxValue;
             long total = 0;
             int size = Unsafe.SizeOf<T>();
-            NinoGather<T>.Chunk chunk = default;
+            NinoGather<T>.Chunk chunk = null;
             Span<T> staging = default;
             int used = 0;
             if (!inPlace)
@@ -213,14 +214,19 @@ namespace Nino.Core.Internal
                 int filled, room;
                 if (inPlace)
                 {
+                    int unit = size + Lead<T, TFormatter>(1);
                     ref byte free = ref writer.FreeSpace(out int available);
-                    room = Math.Min(available / size, NinoGather<T>.Length);
+                    room = Math.Min(available / unit, NinoGather<T>.Length);
                     if (room < InPlaceFewest)
                     {
                         room = NinoGather<T>.Length;
-                        free = ref writer.Ensure(room * size);
+                        free = ref writer.Ensure(room * unit);
                     }
-                    filled = source.Fill(MemoryMarshal.CreateSpan(ref Unsafe.As<byte, T>(ref free), room));
+
+                    int lead = Lead<T, TFormatter>(room);
+                    filled = source.Fill(MemoryMarshal.CreateSpan(
+                        ref Unsafe.As<byte, T>(ref Unsafe.Add(ref free, lead)), room));
+                    Settle<T, TFormatter>(ref free, lead, filled);
                 }
                 else
                 {
@@ -248,7 +254,7 @@ namespace Nino.Core.Internal
                         NinoRuns.Write<T, TFormatter>(items, ref writer);
                 }
 
-                if (filled < room)
+                if (filled < room || total == limit)
                     break;
             }
 
@@ -300,68 +306,48 @@ namespace Nino.Core.Internal
                 NinoBlocks.WriteItem<T, TFormatter>(item, ref destination);
         }
 
-        /// <summary>Writes a counted fixed-width run in reverse with one reusable chunk.</summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void WriteReversedFixed<T, TFormatter, TSource>(TSource source, int count, int stride,
-            ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T>
-            where TSource : struct, INinoGatherSource<T>
-        {
-            ref byte output = ref writer.ReserveCounted(count, stride);
-            var chunk = NinoGather<T>.Take();
-            var span = chunk.Span;
-            for (int left = count; left > 0;)
-            {
-                var part = span.Slice(0, Math.Min(left, span.Length));
-                if (source.Fill(part) != part.Length)
-                    NinoThrow.ModifiedDuringWrite();
-
-                part.Reverse();
-                left -= part.Length;
-                NinoElements.WriteBlockRange<T, TFormatter>(ref Unsafe.Add(ref output, left * stride),
-                    ref MemoryMarshal.GetReference(part), part.Length, stride);
-            }
-
-            source.Finish();
-            NinoGather<T>.Return(chunk, Math.Min(count, span.Length));
-        }
-
         /// <summary>
         /// Writes the count and the elements of <paramref name="source"/> in the reverse of the order it gives them
-        /// (a stack walked from its top, written bottom to top): walked into chunks first, as many as it holds (the
-        /// first in a local, any more in an array of them), then written from the last chunk by the run loops.
-        /// With <paramref name="fillsBackwards"/> each fill uses the end of its chunk in wire order. Otherwise
-        /// each used range is reversed in place. A walk per chunk from the far end would walk the collection once per chunk, and
-        /// a count taken first walks its nodes twice, which is what costs (#305). Out of line, as <see cref="Write{T,TFormatter,TSource}"/>.
+        /// (a stack walked from its top, written bottom to top): all of them walked into chunks first, then written
+        /// from the last by the run loops, since a count taken first walks the nodes twice, which is what costs (#305).
+        /// With <paramref name="fillsBackwards"/> the source fills each chunk from its end, in wire order; otherwise each
+        /// is reversed in place. The count includes <paramref name="after"/>, elements the caller writes after these.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static void WriteReversed<T, TFormatter, TSource>(TSource source, ref Writer writer,
-            bool fillsBackwards = false)
+            bool fillsBackwards = false, int after = 0)
             where TFormatter : struct, INinoFormatter<T>
             where TSource : struct, INinoGatherSource<T>
         {
-            var first = NinoGather<T>.Take();
-            int last = source.Fill(first.Span);
+            // In a local: written back through the parameter's address, each reference a source holds takes a barrier.
+            var walk = source;
             NinoGather<T>.Chunk[] full = null;
             int fullCount = 0;
-            var chunk = first;
-            while (last == NinoGather<T>.Length)
+            NinoGather<T>.Chunk chunk;
+            int last;
+            while (true)
             {
-                // Every chunk but the last is full: kept in order, the last one taken next.
+                chunk = NinoGather<T>.Take();
+                last = walk.Fill(chunk.Span);
+                if (last != NinoGather<T>.Length)
+                    break;
                 if (full == null || fullCount == full.Length)
                     Array.Resize(ref full, full == null ? 4 : full.Length * 2);
                 full[fullCount++] = chunk;
-                if ((long)(fullCount + 1) * NinoGather<T>.Length > int.MaxValue)
+                if ((long)(fullCount + 1) * NinoGather<T>.Length > int.MaxValue - after)
                     NinoThrow.ModifiedDuringWrite();
-                chunk = NinoGather<T>.Take();
-                last = source.Fill(chunk.Span);
             }
 
-            source.Finish();
-            writer.WriteLength(fullCount * NinoGather<T>.Length + last);
-            WriteReversedChunk<T, TFormatter>(chunk, last, fillsBackwards, ref writer);
-            for (int i = fullCount - 1; i >= 0; i--)
-                WriteReversedChunk<T, TFormatter>(full[i], NinoGather<T>.Length, fillsBackwards, ref writer);
+            walk.Finish();
+            writer.WriteLength(fullCount * NinoGather<T>.Length + last + after);
+            while (true)
+            {
+                WriteReversedChunk<T, TFormatter>(chunk, last, fillsBackwards, ref writer);
+                if (fullCount == 0)
+                    return;
+                chunk = full[--fullCount];
+                last = NinoGather<T>.Length;
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -369,90 +355,33 @@ namespace Nino.Core.Internal
             ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            int offset = fillsBackwards ? NinoGather<T>.Length - count : 0;
-            var span = chunk.Span.Slice(offset, count);
+            int from = fillsBackwards ? NinoGather<T>.Length - count : 0;
+            var items = chunk.Span.Slice(from, count);
             if (!fillsBackwards)
-                span.Reverse();
-            NinoRuns.Write<T, TFormatter>((ReadOnlySpan<T>)span, ref writer);
-            NinoGather<T>.Return(chunk, count, offset);
+                items.Reverse();
+            NinoRuns.Write<T, TFormatter>((ReadOnlySpan<T>)items, ref writer);
+            NinoGather<T>.Return(chunk, count, from);
         }
 
         /// <summary>
-        /// Writes the count and the <paramref name="count"/> elements of <paramref name="collection"/> (at most a
-        /// chunk of them) copied out by its <c>CopyTo</c>, one call where an enumerator makes two interface calls per
-        /// element (a list-backed collection copies its array in one). Inlined, the writer in the caller's registers:
-        /// nothing here takes it but the run's write, as an array's.
+        /// The elements of a collection copied out by its <c>CopyTo</c>, one call where an enumerator makes two interface
+        /// calls per element (4 strings: 98 cycles against 154). False where there is no such collection or one chunk does
+        /// not hold it, and where its count changed meanwhile, as a concurrent collection's may: it is to be enumerated,
+        /// its count then unknown (-1), and the chunk, which may hold more than was counted, is not given back.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteCopied<T, TFormatter>(ICollection<T> collection, int count, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T>
+        public static bool TryCopyOut<T>(ICollection<T> collection, ref int count, out NinoGather<T>.Chunk chunk)
         {
-            var chunk = NinoGather<T>.Take();
+            chunk = default;
+            if (collection == null || (uint)count > (uint)NinoGather<T>.Length)
+                return false;
+            chunk = NinoGather<T>.Take();
             collection.CopyTo(chunk.Array, chunk.Start);
-            NinoCollections.WriteSpan<T, TFormatter>(chunk.Span.Slice(0, count), ref writer);
-            NinoGather<T>.Return(chunk, count);
+            if (collection.Count == count)
+                return true;
+            count = -1;
+            return false;
         }
-
-        /// <summary>
-        /// Reads <paramref name="length"/> elements (not 0) and hands them to <paramref name="target"/> a chunk at a
-        /// time, each chunk filled by the run's read loop
-        /// (<see cref="NinoRuns.Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/>), whose checks bound what each takes
-        /// from the data. Inlined into <see cref="ReadAll{T,TFormatter,TTarget}"/>, the reader a local there. A read
-        /// rejected half way leaves its chunk to the collector, never back in the buffer. Use
-        /// <paramref name="overwrites"/> only when the decoder replaces each slot without reading its previous value.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Read<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader,
-            scoped Span<T> span = default, bool overwrites = false)
-            where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct, INinoGatherTarget<T>
-        {
-            bool rented = span.IsEmpty;
-            NinoGather<T>.Chunk chunk = default;
-            if (rented)
-            {
-                chunk = NinoGather<T>.Take();
-                span = chunk.Span;
-            }
-
-            int used = Math.Min(length, span.Length);
-            for (int left = length; left > 0;)
-            {
-                int count = Math.Min(left, span.Length);
-                var part = span.Slice(0, count);
-                // The previous chunk's values belong to the collection.
-                if (!overwrites && !NinoElements.ReadOverwrites<T, TFormatter>())
-                    part.Clear();
-                NinoRuns.ReadFresh<T, TFormatter>(part, ref reader);
-                target.Add(part);
-                left -= count;
-            }
-
-            if (rented)
-                NinoGather<T>.Return(chunk, used);
-        }
-
-        /// <summary>
-        /// Reads <paramref name="length"/> elements and hands them to <paramref name="target"/>: a chunk at a time
-        /// where that pays (<see cref="ReadsChunks{T,TFormatter}"/>), else one at a time. Inlining both loops and their
-        /// setup took registers and stack from every caller (asm.py: a LinkedList&lt;int&gt;'s read 29 to 62 stack accesses).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void ReadAll<T, TFormatter, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct, INinoGatherTarget<T>
-        {
-            if (length != 0)
-                ReadDelivery<T, TFormatter, TTarget>(ref target, length, ref reader, ReadsChunks<T, TFormatter>());
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool SmallReferenceRun<T>(int count) =>
-#if NET8_0_OR_GREATER
-            !typeof(T).IsValueType && (uint)(count - 1) < SmallRunCount;
-#else
-            false;
-#endif
 
         /// <summary>Decodes the entire run before the destination can compare, link or publish its items.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -470,201 +399,163 @@ namespace Nino.Core.Internal
                 NinoCollections.ReturnRented(items);
             }
         }
+    }
 
-        /// <summary>Delivers decoded items at the commit granularity permitted by the target.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadDelivery<T, TFormatter, TTarget>(scoped ref TTarget target, int length,
-            ref Reader reader, bool chunks) where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct, INinoGatherTarget<T>
+    /// <summary>
+    /// The elements of a read, one after another, for a collection that adds or links each: those of a fixed size straight
+    /// from the data, checked once to hold all of them; slots from a chunk, as their kernel reads several at once (1,000
+    /// <c>int?</c> into a <c>Collection</c>: 4,552 ns, 10,486 one at a time); pairs and tuples with strings from a chunk
+    /// too where there are <see cref="ManyStrings"/>; all others as they are read, since a reference that passes through
+    /// a chunk takes a write barrier and a clear more (100 small objects into a <c>LinkedList</c>: 3,418 cycles, 4,401
+    /// through a chunk). The loop is the collection's own: in code shared over reference types a method of the
+    /// collection's, called through a type parameter, is never inlined (100 strings: 5,220 cycles, 3,915 so). It passes
+    /// its index: a position of this struct's own would go through the stack for each element.
+    /// </summary>
+    internal ref struct NinoReads<T, TFormatter>
+        where TFormatter : struct, INinoFormatter<T>
+    {
+        // So many pairs or tuples with strings pay for a chunk: their run loop keeps its position in a register, and its
+        // branches on the strings do not lie between the nodes made here. (int, string) into a ConcurrentStack, other
+        // data each time, one at a time and from a chunk: 5,517 and 4,899 cycles for 100, 1,713 and 1,514 for 32; 16 are
+        // level, 4 take up to 40 % more from a chunk.
+        private const int ManyStrings = 32;
+
+        private Reader _reader;
+        private NinoGather<T>.Chunk _chunk;
+        // Elements in all, those read when the chunk is used up, and what an index is past its place in the chunk's array.
+        private readonly int _length;
+        private int _end, _shift;
+        // Whether these are so many pairs or tuples: a field, as shared code looks the formatter's own up each time.
+        private readonly bool _manyStrings;
+
+        // The wire bytes of an element read on its own, or 0: a JIT-time constant.
+        private static int Size
         {
-            if (chunks)
-                Read<T, TFormatter, TTarget>(ref target, length, ref reader);
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RuntimeHelpers.IsReferenceOrContainsReferences<T>() || NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot
+                ? 0
+                : Math.Max(NinoBlocks.ItemSize<T, TFormatter>(), 0);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public NinoReads(int length, scoped ref Reader reader)
+        {
+            _reader = default;
+            reader.CopyTo(ref _reader);
+            _chunk = null;
+            _length = length;
+            _end = _shift = 0;
+            _manyStrings = typeof(T).IsValueType && RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                length >= ManyStrings && NinoKind<TFormatter>.Cursor;
+            if (Size != 0)
+                reader.ReadElements(length, Size);
+        }
+
+        /// <summary>Element <paramref name="i"/>: called once for each, in order.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public T Next(int i)
+        {
+            T item = default;
+            Next(i, ref item);
+            return item;
+        }
+
+        /// <summary>Element <paramref name="i"/>, into its place.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Next(int i, ref T item)
+        {
+            // The tests of T and its formatter are written out: the JIT folds them as it imports the method, NinoKind.Of
+            // only once it has inlined it, and by then ReadChunk's call has put this struct on the stack for every type.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot ||
+                RuntimeHelpers.IsReferenceOrContainsReferences<T>() && typeof(T).IsValueType && _manyStrings)
+            {
+                if (i == _end && (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() || NinoKind<TFormatter>.Cursor))
+                    ReadChunk();
+                item = Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_chunk.Array), i - _shift);
+            }
+            else if (Size != 0)
+                NinoBlocks.ReadItem<T, TFormatter>(ref item, ref Unsafe.Add(ref _reader.Peek(), i * Size));
             else
-                ReadEach<T, Formatted<T, TFormatter>, TTarget>(ref target, length, ref reader);
+                default(TFormatter).Deserialize(ref _reader, ref item);
         }
 
-        // Native delivery takes a value directly, so a scalar need not be spilled into a one-element span.
-        internal interface INativeTarget<T>
-        {
-            void Add(T item);
-        }
-
-        /// <summary>Delivers a decoded run without resetting the destination's state between items.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void Deliver<T, TTarget>(scoped ref TTarget target, ReadOnlySpan<T> items,
-            bool reverse = false)
-            where TTarget : struct, INativeTarget<T> =>
-            DeliverItems<T, TTarget, Decoded>(ref target, ref MemoryMarshal.GetReference(items), items.Length, reverse);
-
-        /// <summary>Delivers an already bounded native wire run directly to a collection.</summary>
+        // A read rejected half way leaves its chunk to the collector.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void ReadNative<T, TTarget>(scoped ref TTarget target, int count, scoped ref byte source)
-            where TTarget : struct, INativeTarget<T> =>
-            DeliverItems<T, TTarget, Wire>(ref target, ref Unsafe.As<byte, T>(ref source), count, reverse: false);
+        private void ReadChunk()
+        {
+            _chunk ??= NinoGather<T>.Take();
+            var part = _chunk.Span.Slice(0, Math.Min(_length - _end, NinoGather<T>.Length));
+            // The previous chunk's strings belong to the collection.
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && _end != 0)
+                part.Clear();
+            NinoRuns.ReadFresh<T, TFormatter>(part, ref _reader);
+            _shift = _end - _chunk.Start;
+            _end += part.Length;
+        }
 
-        internal readonly struct Decoded { }
-        internal readonly struct Wire { }
+        /// <summary>Moves <paramref name="reader"/> past the elements.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Close(ref Reader reader)
+        {
+            if (typeof(T).IsValueType && _chunk != null)
+                NinoGather<T>.Return(_chunk, _length);
+            // Past elements of a fixed size already.
+            if (Size == 0)
+                _reader.CopyTo(ref reader);
+        }
+    }
+
+    /// <summary>
+    /// The pairs of a read, one after another, their keys and values each into a place of its own: those of a fixed size
+    /// straight from the data, checked once to hold all of them (100 of <c>int</c> and <c>DateTimeOffset</c> into a
+    /// <c>SortedList</c>: 541 cycles, 677 with a check for each), all others as they are read. The loop is the
+    /// collection's own, as for <see cref="NinoReads{T,TFormatter}"/>.
+    /// </summary>
+    internal ref struct NinoPairReads<TKey, TValue, TKeyFormatter, TValueFormatter>
+        where TKeyFormatter : struct, INinoFormatter<TKey>
+        where TValueFormatter : struct, INinoFormatter<TValue>
+    {
+        private Reader _reader;
+
+        // The wire bytes of a pair, or 0: a JIT-time constant.
+        private static int Size
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>()
+                ? 0
+                : default(NinoFixedPair<TKey, TValue, TKeyFormatter, TValueFormatter>).Size;
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void DeliverItems<T, TTarget, TStorage>(scoped ref TTarget target, scoped ref T first,
-            int count, bool reverse)
-            where TTarget : struct, INativeTarget<T>
-            where TStorage : struct
+        public NinoPairReads(int length, scoped ref Reader reader)
         {
-            if (count == 0)
+            _reader = default;
+            reader.CopyTo(ref _reader);
+            if (Size != 0)
+                reader.ReadElements(length, Size);
+        }
+
+        /// <summary>Pair <paramref name="i"/>: called once for each, in order.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Next(int i, ref TKey key, ref TValue value)
+        {
+            if (Size != 0)
+            {
+                NinoFixedPair<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(
+                    ref Unsafe.Add(ref _reader.Peek(), i * Size), ref key, ref value);
                 return;
-
-            ref T item = ref (reverse ? ref Unsafe.Add(ref first, count - 1) : ref first);
-            ref T end = ref (reverse ? ref first : ref Unsafe.Add(ref first, count));
-            int step = reverse ? -1 : 1;
-            // The end byref replaces a count that otherwise spills across node allocation.
-            for (; !Unsafe.AreSame(ref item, ref end); item = ref Unsafe.Add(ref item, step))
-            {
-                T value;
-                if (typeof(TStorage) == typeof(Wire))
-                    value = NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref item));
-                else
-                    value = item;
-                target.Add(value);
             }
 
-            if (reverse)
-            {
-                if (typeof(TStorage) == typeof(Wire))
-                    target.Add(NinoUnsafe.Read<T>(ref Unsafe.As<T, byte>(ref first)));
-                else
-                    target.Add(first);
-            }
+            default(TKeyFormatter).Deserialize(ref _reader, ref key);
+            default(TValueFormatter).Deserialize(ref _reader, ref value);
         }
 
-        // A split destination can adopt checked packed bytes directly or take the same values in decoded chunks.
-        internal interface IProjectedTarget<T> : INinoGatherTarget<T>
-        {
-            bool ReadPacked(ref byte source, int count);
-            bool Validate(int count);
-        }
-
+        /// <summary>Moves <paramref name="reader"/> past the pairs.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool ReadProjected<T, TFormatter, TTarget>(scoped ref TTarget target, int count,
-            int packedStride, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-            where TTarget : struct, IProjectedTarget<T>
+        public void Close(ref Reader reader)
         {
-            if (packedStride > 0)
-                return target.ReadPacked(ref reader.ReadElements(count, packedStride), count);
-
-            ReadAll<T, TFormatter, TTarget>(ref target, count, ref reader);
-            return target.Validate(count);
-        }
-
-        /// <summary>
-        /// Reads <paramref name="length"/> elements one at a time, each handed to <paramref name="target"/> as it is
-        /// read: the one loop of reads one by one into a store (a collection's adds, a hashed collection's entries read
-        /// apart, NinoEntries' adds).
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadEach<T, TReader, TTarget>(scoped ref TTarget target, int length, ref Reader reader)
-            where TReader : struct, IElementReader<T>
-            where TTarget : struct, INinoGatherTarget<T> =>
-            ReadEach<T, CachedFormatter<T>, TReader, TTarget, byte, SpanDelivery>(
-                ref target, length, 0, ref reader);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static LinkedListNode<T> ReadLinked<T, TFormatter>(scoped ref LinkedListReadTarget<T> target, int length,
-            LinkedListNode<T> last, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            Reader local = default;
-            reader.CopyTo(ref local);
-            last = ReadEach<T, TFormatter, Formatted<T, TFormatter>, LinkedListReadTarget<T>, LinkedListNode<T>,
-                LinkedDelivery>(ref target, length, last, ref local);
-            local.CopyTo(ref reader);
-            return last;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static TState ReadEach<T, TFormatter, TReader, TTarget, TState, TDelivery>(
-            scoped ref TTarget target, int length, TState state, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-            where TReader : struct, IElementReader<T>
-            where TTarget : struct, INinoGatherTarget<T>
-            where TDelivery : struct
-        {
-            bool links = typeof(TDelivery) == typeof(LinkedDelivery);
-            for (int i = 0; i < length; i++)
-            {
-                if (links)
-                {
-                    T value = default;
-                    default(TFormatter).Deserialize(ref reader, ref value);
-                    // ReadLinked binds this mode to the typed target and its node tail.
-                    ref var linked = ref Unsafe.As<TTarget, LinkedListReadTarget<T>>(ref target);
-                    var node = new LinkedListNode<T>(value);
-                    CollectionFields.Append(linked.List, node, Unsafe.As<TState, LinkedListNode<T>>(ref state),
-                        ref linked.First);
-                    state = Unsafe.As<LinkedListNode<T>, TState>(ref node);
-                }
-                else
-                {
-                    T item = default;
-                    default(TReader).Read(ref reader, ref item);
-                    target.Add(MemoryMarshal.CreateSpan(ref item, 1));
-                }
-            }
-            return state;
-        }
-
-        private readonly struct SpanDelivery { }
-
-        private readonly struct LinkedDelivery { }
-
-        internal interface IElementReader<T>
-        {
-            void Read(ref Reader reader, ref T item);
-        }
-
-        internal struct Formatted<T, TFormatter> : IElementReader<T> where TFormatter : struct, INinoFormatter<T>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Read(ref Reader reader, ref T item) => default(TFormatter).Deserialize(ref reader, ref item);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadPairs<TKey, TValue, TKeyFormatter, TValueFormatter, TTarget>(
-            scoped ref TTarget target, int length, ref Reader reader)
-            where TKeyFormatter : struct, INinoFormatter<TKey>
-            where TValueFormatter : struct, INinoFormatter<TValue>
-            where TTarget : struct, IPairTarget<TKey, TValue>
-        {
-            for (int i = 0; i < length; i++)
-            {
-                // A standalone block pair would check both widths before reading the key.
-                TKey key = default;
-                TValue value = default;
-                default(TKeyFormatter).Deserialize(ref reader, ref key);
-                default(TValueFormatter).Deserialize(ref reader, ref value);
-                target.Add(key, value);
-            }
-        }
-
-        internal interface IPairTarget<TKey, TValue>
-        {
-            void Add(TKey key, TValue value);
-        }
-
-        /// <summary>A collection that takes each element through <typeparamref name="TAdder"/>'s <c>Add</c>.</summary>
-        internal struct Adds<TCollection, T, TAdder> : INinoGatherTarget<T>, INativeTarget<T>
-            where TAdder : struct, INinoAdder<TCollection, T>
-        {
-            private readonly TCollection _collection;
-
-            public Adds(TCollection collection) => _collection = collection;
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(T item) => default(TAdder).Add(_collection, item);
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(Span<T> chunk) => Deliver<T, Adds<TCollection, T, TAdder>>(ref this, chunk);
+            if (Size == 0)
+                _reader.CopyTo(ref reader);
         }
     }
 
@@ -679,29 +570,37 @@ namespace Nino.Core.Internal
     internal static class NinoGather<T>
     {
         /// <summary>The elements of a chunk.</summary>
-        public static readonly int Length = Math.Max(1, NinoGather.ChunkBytes / Unsafe.SizeOf<T>());
+        // Not a field: code shared over references looks a static up each time, and keeps it over a loop's calls.
+        public static int Length
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Unsafe.SizeOf<T>() < NinoGather.ChunkBytes ? NinoGather.ChunkBytes / Unsafe.SizeOf<T>() : 1;
+        }
 
         // Room to move the start to a 64-byte boundary.
         private static readonly int Spare = RuntimeHelpers.IsReferenceOrContainsReferences<T>() || Unsafe.SizeOf<T>() > 64
             ? 0
             : 64 / Unsafe.SizeOf<T>();
 
-        private const int Kept = 4;
+        [ThreadStatic] private static Kept t_kept;
 
-        [ThreadStatic] private static Chunk[] t_kept;
-        [ThreadStatic] private static int t_count;
+        /// <summary>A thread's chunks that nothing uses now.</summary>
+        internal sealed class Kept
+        {
+            public readonly Chunk[] Chunks = new Chunk[4];
+            public int Count;
+        }
 
         /// <summary>A chunk: <see cref="Length"/> elements of <see cref="Array"/> from <see cref="Start"/>.</summary>
-        public readonly struct Chunk
+        public sealed class Chunk
         {
             public readonly T[] Array;
             public readonly int Start;
 
-            public Chunk(T[] array, int start)
-            {
-                Array = array;
-                Start = start;
-            }
+            // Its thread's, so that giving it back looks up no thread static.
+            internal readonly Kept Home;
+
+            internal Chunk(T[] array, int start, Kept home) => (Array, Start, Home) = (array, start, home);
 
             public Span<T> Span
             {
@@ -711,45 +610,50 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>A chunk of this thread's, or a new one. Its slots hold no references. Out of line, as
-        /// <see cref="Return"/>: a call, as renting is, where inlined the thread-static lookups and the allocation took
+        /// <see cref="Return"/>: a call, as renting is, where inlined the thread-static lookup and the allocation took
         /// registers and stack from the write around them (asm.py: ReadOnlyCollection&lt;int&gt;'s write).</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static Chunk Take()
         {
-            int count = t_count;
-            if (count == 0)
-                return Allocate();
-            t_count = --count;
-            return t_kept[count];
+            var kept = t_kept;
+            if (kept == null || kept.Count == 0)
+                return Allocate(kept);
+            return kept.Chunks[--kept.Count];
         }
 
         /// <summary>
-        /// Gives <paramref name="chunk"/> back, its used range cleared where it may hold
-        /// references. A chunk not given back (a write or read that threw) is left to the collector.
+        /// Gives <paramref name="chunk"/> back, its <paramref name="used"/> elements (all, where more passed through it)
+        /// cleared where they may hold references. A chunk not given back (a write or read that threw) is left to the
+        /// collector.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void Return(Chunk chunk, int used, int offset = 0)
+        public static void Return(Chunk chunk, int used, int from = 0)
         {
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                System.Array.Clear(chunk.Array, chunk.Start + offset, used);
-            int count = t_count;
-            if (count == Kept)
+                System.Array.Clear(chunk.Array, chunk.Start + from, Math.Min(used, Length));
+            var kept = chunk.Home;
+            var chunks = kept.Chunks;
+            int count = kept.Count;
+            if (count == chunks.Length)
                 return;
-            (t_kept ??= new Chunk[Kept])[count] = chunk;
-            t_count = count + 1;
+            // Given back in the order they were taken, each finds itself in its place: no store, no barrier.
+            if (chunks[count] != chunk)
+                chunks[count] = chunk;
+            kept.Count = count + 1;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static Chunk Allocate()
+        private static Chunk Allocate(Kept kept)
         {
+            kept ??= t_kept = new Kept();
 #if NET8_0_OR_GREATER
             if (Spare != 0)
             {
                 var pinned = GC.AllocateUninitializedArray<T>(Length + Spare, pinned: true);
-                return new Chunk(pinned, AlignedStart(pinned));
+                return new Chunk(pinned, AlignedStart(pinned), kept);
             }
 #endif
-            return new Chunk(new T[Length + Spare], 0);
+            return new Chunk(new T[Length + Spare], 0, kept);
         }
 
 #if NET8_0_OR_GREATER

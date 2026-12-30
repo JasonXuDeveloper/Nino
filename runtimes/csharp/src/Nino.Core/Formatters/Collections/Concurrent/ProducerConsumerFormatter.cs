@@ -23,8 +23,7 @@ namespace Nino.Core
             if (writer.TryWriteNullLength(value))
                 return;
 
-            // Its enumerator's snapshot, gathered a chunk at a time (Count could describe a different one; ToArray walks
-            // it into a new array besides).
+            // Its enumerator's snapshot (Count could describe a different one; ToArray walks it into a new array besides).
             if (value.GetType() == typeof(ConcurrentQueue<T>))
             {
                 WriteQueue(Unsafe.As<ConcurrentQueue<T>>(value), ref writer);
@@ -59,9 +58,18 @@ namespace Nino.Core
         private static void WriteOtherSnapshot(TCollection value, ref Writer writer)
         {
             var items = value.ToArray(); // snapshot, safe against concurrent modification
-            // ToArray() of a stack or bag is in pop order, and adding reverses it: written reversed.
+            // ToArray() of a stack or bag is in pop order, and adding reverses it: written from its end.
             if (value is ConcurrentStack<T> || value is ConcurrentBag<T>)
-                Array.Reverse(items);
+            {
+                if (NinoKind.Stride<T, TFormatter>() <= 0 && items.Length != 0)
+                {
+                    ref T last = ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(items), items.Length - 1);
+                    NinoRuns.Write<T, TFormatter>(new NinoRun(ref Unsafe.As<T, byte>(ref last), items.Length,
+                        -Unsafe.SizeOf<T>(), NinoRun.NoKey, NinoRun.AllInUse), items.Length, ref writer);
+                    return;
+                }
+                Array.Reverse(items); // a block copies a row
+            }
             NinoCollections.WriteSpan<T, TFormatter>(items, ref writer);
         }
 
@@ -83,7 +91,6 @@ namespace Nino.Core
             var collection = value ??= NinoActivator<TCollection>.Create();
             NinoRecycler.DrainAndDiscard<T, TFormatter>(collection);
 
-            // A chunk at a time where the run's read loop moves several, then added.
             NinoCollections.AddAll<TCollection, T, TFormatter, Adder>(collection, length, ref reader);
         }
 

@@ -8,6 +8,7 @@ using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 using Nino.UnitTests.Et;
 using Nino.UnitTests.Subset.Blocks;
+using static Nino.UnitTests.Rt;
 using RootFormatter = NinoGen.Nino_UnitTests_DispatchRootFormatter;
 
 namespace Nino.UnitTests
@@ -490,15 +491,6 @@ namespace Nino.UnitTests
             // Pairs with references: the entry is the element too, value by value (CoreCLR moves references first).
             Assert.AreEqual(NinoElementKind.PerValue, NinoKind.Of<CollectionFields.MapEntry<string, int>,
                 NinoMapEntryFormatter<string, int, StringFormatter, UnmanagedFormatter<int>>>());
-        }
-
-        private static byte[] Write<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
-        {
-            using var buffer = new NinoArrayBufferWriter();
-            var writer = new Writer(buffer);
-            default(TFormatter).Serialize(value, ref writer);
-            writer.Flush();
-            return buffer.WrittenSpan.ToArray();
         }
 
         [TestMethod]

@@ -98,10 +98,13 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              and lists of scattered objects and the
                              interceptors that route them there (PrefetchTests), the gather of collections that are not
                              one run across its chunks, SortedList and PriorityQueue read into their storage for any pair,
-                             and rejected reads that leave them empty (GatherTests), and BclBindingTests.cs for
+                             and rejected reads that leave them empty (GatherTests), members declared as an interface or
+                             a wrapper of an array or a list (InterfaceCollectionTests), and BclBindingTests.cs for
                              producer/consumer, frozen, read-only, ordered, immutable and collection-view bindings
   FastPaths/                 the collection fast paths (arrays, blocks, dictionaries, linked lists, priority queues,
-                             sorted collections and lists, OrderedDictionary, the immutable builders;
+                             sorted collections and lists, OrderedDictionary, the immutable builders, every collection
+                             of nodes, trees or segments written from them and read into them with every kind of
+                             element: NodeCollectionFastPathTests;
                              CollectionFastPathFixtures), the HashTables fill and the
                              entries of sets and dictionaries as blocks, hostile ones among them (EntryBlockTests)
 Layout/                      raw structs, padding, the portable (canonical) layout, BCL structs inside raw structs
@@ -176,5 +179,8 @@ Nino.UnitTests.csproj        targets, references (Nino.Core, Immutable, UnityTyp
   share out over the cores.
 - A type of the main suite is `[NinoType(format: NinoFormat.VersionTolerant)]` (keyed where a test needs it); a test
   that needs a positional type (raw, fixed size, block) puts it in `Nino.UnitTests.Subset`.
+- A test of the main suite compiles for netstandard2.1 too: an API that is not there (`BitOperations`) needs an `#if` or
+  a helper. A run with `-f net10.0` or `-f net8.0` does not show it; the solution build and
+  `dotnet build runtimes/csharp/tests/Nino.UnitTests -f netstandard2.1` do.
 - Committed generated files are checked, never edited by hand: `GeneratedFilesTests` (runtimes/), the
   `*FormattersGenerationTests` (Nino.Core's `.g.cs`).

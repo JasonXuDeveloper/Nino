@@ -10,18 +10,22 @@ or offline listings and are code-size evidence, not throughput.
 
 Rules in short:
 
-- Keep `TryLinkRawSet`'s one-pass read for eligible raw sets and the shared block linker for raw
-  dictionaries. Presize fresh non-raw sets and use paired hashes for their per-value fills. The element count
-  can prove the collision limit on that staged path. In the merge of 8422ee43d, native Arm64 medians for
+- Keep the one link loop of every hash table (`HashLinks`): sets, dictionaries and ordered dictionaries, their entries
+  filled before or decoded in the same pass (`LinkBlock`), two a round where value keys were filled before or are
+  integers or nullable integers decoded in the pass. Presize fresh non-raw sets.
+  Collisions are counted only in the walk of a bucket that is not empty, so no element count has to prove the limit. In
+  the merge of 8422ee43d, native Arm64 medians for
   `HashSet`, `RandomIntSet` and `IntDictionary` stayed within 5% of feat, while `StringSet` moved from
   10.96–11.88 µs to 8.10–8.13 µs.
-- For a presized CoreCLR string set with the default comparer, decode into the checked value slots, then hash
-  in pairs and link with the comparer stored in the table. Validate the layout against entries and buckets the
+- For a presized CoreCLR string set with the default comparer, decode into the checked value slots, then hash and link
+  them one at a time with the comparer stored in the table. Validate the layout against entries and buckets the
   runtime filled so the startup probe works under a low collision limit. When the data repeats a value, keep the
-  linked prefix, clear the remaining slots and reject the read. Other eligible non-block set fills share the
-  paired hash pass. Local Arm64 StringSet medians at bdcc1ee90 were 10.84–11.57 µs on the base, 8.10–8.25 µs
+  linked prefix, clear the remaining slots and reject the read. Strings and classes had been hashed in pairs: one at a
+  time a set of 1,000 strings reads in 5 % fewer instructions (219,267 to 208,217) and the same cycles, since a hash
+  that is a call puts the other entry's state on the stack. Local Arm64 StringSet medians at bdcc1ee90 were 10.84–11.57
+  µs on the base, 8.10–8.25 µs
   on the candidate and 8.86–8.99 µs for LuminPack 2.0.0-rc.3 in the final alternating sample. A separate
-  width comparison gave 8.34–8.55 µs for pairs and 8.38–8.65 µs for four hashes, so the pair loop was kept.
+  width comparison gave 8.34–8.55 µs for pairs and 8.38–8.65 µs for four hashes, so four were not worth it.
 - Split string-set reads with the same values and order in each library's own wire format before tuning string
   allocation or widening. On local Arm64 at a29e8dcf5 with LuminPack 2.0.0-rc.3, pooled medians for the
   1,000-element `StringSet` case (three processes,
@@ -40,8 +44,9 @@ Rules in short:
   (`LinkBlock`), whatever its length ("New dictionaries of objects" below).
 - Return right after the zero count of an empty collection; do not add a second empty test where the shared loop
   already has one.
-- Write fixed-stride runs (queue runs, heap nodes, sorted-set nodes, linked-list rings, lookup groups) with a reference
-  and a count into one reservation, gated by a measured size threshold, with the small path kept as it was.
+- Write fixed-stride runs (queue runs, heap nodes, lookup groups) with a reference and a count into one reservation; the
+  nodes of rings, trees and chains too, through `NinoNodes` and `NinoTreeWalk`, at any size: the older node writers'
+  size thresholds are gone ([nodes.md](nodes.md)).
 - Keep a single loop rather than a separate single-item arm that duplicates the inlined formatter.
 - In a dictionary refill, skip the seen-key set only for small, bounded cases, and where the incoming keys are the
   map's own in order: the one ordered loop reads their values into the entries ("Dictionary refill" below). Keep
@@ -215,32 +220,31 @@ Rules in short:
 - Write fixed-width linked rings and immutable hash buckets directly into one reservation. Keep the linked-list
   version check across reservation, and use the same slot bound for a bucket's first value and additional
   immutable-list nodes. The final alternating Arm64 probes had base/candidate ratios of 1.09–1.10 for the linked
-  list, 1.11–1.19 for the immutable hash set and 1.11–1.14 for the immutable dictionary. Retain reverse gather
-  for a fixed-width stack when
-  counting first makes it walk its nodes twice. That trial roughly doubled ImmutableQueue and ImmutableStack
-  write times and slowed a concurrent stack of padded pairs by 15–19%. Gathering into free output space
-  before committing the length moved the queue by less than 1% and the stack by about 4%, within the local noise floor.
+  list, 1.11–1.19 for the immutable hash set and 1.11–1.14 for the immutable dictionary. Count a chain's nodes first
+  only where it is short: up to 32 values of a stack are counted and filled in from the last place (4 `int`s 18 cycles,
+  50 through a chunk), longer ones gathered from the end of their chunk in one walk, since counting first walks every
+  node twice (it roughly doubled ImmutableQueue's and ImmutableStack's write times and slowed a concurrent stack of
+  padded pairs by 15–19%). A chain written forwards needs no count: its values go into the writer's free space and the
+  count is patched after (`NinoNodes.WriteFixed`).
 - Give the immutable hash bucket walk a static stride and write a verified left leaf without a recursive frame.
   The Haswell Tier1 listing of `WriteBuckets` at 0c096217 already inlined the node's value store. It used
   six saved registers, a 40-byte stack reservation and an inlined recursive step. Bypassing the leaf frame
   reduced the warmed local set from 5.05–5.10 to 4.10–4.11 µs and the dictionary from 5.00–5.11 to
   4.03–4.18 µs, with both faster than feat. The bound still applies to the leaf, the parent and every
   collision-list item. Arm64 stayed on par with 0c096217.
-- Carry the number of written items in and out of each recursive tree traversal frame. Save the count and the
-  continuation only when the chunk fills or a node suspends it. In two alternating local Arm64 rounds (#355),
-  this moved SortedSet from 0.56–0.57 to 0.80 against LuminPack, SortedDictionary from 0.67–0.68 to 0.91,
-  and ImmutableSortedSet from 0.85 to 1.10 (LuminPack time divided by Nino time). All exported bytes matched.
-  Take a left leaf without opening a recursive frame when the current chunk and depth have room, and save the
-  parent when the leaf ends the fill. Two further rounds moved the same ratios to 0.85–0.86, 0.96–0.97 and 1.19.
-  Read the child offsets, end sentinel and chunk length once per recursive frame. This removes loads of the
-  continuation state from the node loop and brought the ratios to 0.90, 1.06–1.07 and 1.30 in the follow-up.
+- Do not bring back a tree walk that fills chunks. #355 had carried the count in and out of each recursive frame, saved
+  it and the continuation when the chunk filled and taken a left leaf without a frame, which moved SortedSet from
+  0.56–0.57 to 0.90 against LuminPack, SortedDictionary from 0.67–0.68 to 1.06–1.07 and ImmutableSortedSet from 0.85 to
+  1.30. The recursion into one reservation replaced it for elements of a fixed size (next bullet), the walk that keeps
+  its ancestors in a row on the stack for the others ([nodes.md](nodes.md)): there is nothing left to suspend.
 - Reserve the full wire span for a fixed-width tree and keep the count check on each output slot. Separate null
   leaves from AVL sentinels so red-black recursion only tests null, and let a node take directly into an in-place
   slot. A whole-tree version that still took each element into a local lost to the chunk walk. With direct stores,
   the final local Arm64 #355 ratios against LuminPack were 1.21–1.23 for SortedSet, 1.35–1.41 for SortedDictionary,
   1.51 for ImmutableSortedSet, and 1.98 for ImmutableSortedDictionary. The exported payloads matched. Check mutable
   tree versions across the reservation and walk, since growing the writer can call a custom pool. A synthetic
-  string-set write stayed within 2% of the base; the ImmutableList<int> timing varied between rounds.
+  string-set write stayed within 2% of the base; the ImmutableList<int> timing varied between rounds. Every tree is
+  written so now, at any size (`NinoTreeWalk.WriteSubtree`; the numbers are in [nodes.md](nodes.md)).
 - Bound every red-black output slot, or bound a known group of consecutive slots before writing it. A successful
   left descent proves nothing about the length of the right chain, and a final count or version check comes too
   late to protect the reservation. LuminPack's binary `WalkRedBlackValue` also checks output through its span
@@ -248,8 +252,8 @@ Rules in short:
   Check a proven left leaf and its parent together, then join the common parent store. In four alternating local
   Arm64 pairs, this moved SortedSet's LuminPack/Nino ratio from 1.216–1.217 to 1.227–1.232; SortedDictionary was
   mixed. Packing the pair into a single scalar store gave no repeatable gain over the shared parent store.
-- Keep the left-leaf shortcut in the fixed write. Arm64 FullOpts already inlines `At.Take` into field loads and
-  stores from `WriteFixed`. A direct offset walker without the shortcut, including the version that reserves the
+- Keep the left-leaf shortcut in the fixed write. Arm64 FullOpts inlines the node's take into field loads and stores. A
+  direct offset walker without the shortcut, including the version that reserves the
   parent slot on descent, lost in both local A/B rounds. A 128-reference inline stack emitted
   `CORINFO_HELP_CHECKED_ASSIGN_REF` for dynamic pushes. Using constant slots for the first 16 depths also lost.
   Keep the tree read-only throughout serialization: Morris traversal temporarily changes child links, which
@@ -453,9 +457,12 @@ Rules in short:
   inlined, the try/finally and the constructor grew every caller. Evidence: 89738283 (segment, inlined) grew the read
   from 932 to 2,291 bytes and 3 to 65 stack accesses and was 0.93x of main on x64 in runs 43041103376 and
   43151569585 (floor 0.98), on par on Neoverse-N2; the run form compiles the caller to 284 bytes and allocated
-  8,768 bytes per 1,000 ints where an exact array allocated 12,792 (local, on par in time).
-- Keep the portable stack's reverse-then-write path, and keep any reverse-walk dispatch out of the hot `Serialize`
-  entry. Why: walking the rented snapshot backwards for variable-size reference elements saved about a fifth of the
+  8,768 bytes per 1,000 ints where an exact array allocated 12,792 (local, on par in time). Only the fallback now: from
+  .NET 10 on a queue's and a bag's elements are read into their own storage ([nodes.md](nodes.md)).
+- Keep the portable stack's reverse write out of line, and any reverse-walk dispatch out of the hot `Serialize` entry.
+  The path is one line now, the stack's enumerator gathered from the end of its chunk (`NinoGather.WriteReversed`), the
+  fallback where the runtime's array was not found; what follows was measured on the copy, reversed and written, it
+  replaced. Why: walking the rented snapshot backwards for variable-size reference elements saved about a fifth of the
   time for 512 and 2,048 strings in the forced fallback, but grew the raw Tier 0 helper from 356 to 408 Arm64 bytes,
   and the 64-integer case slowed by 2–4% across four local rounds even after a value-type gate restored its FullOpts
   listing to 1,572 bytes. Evidence: a separate reverse-walk helper restored the raw Tier 0 helper to 356 bytes, but
@@ -470,12 +477,13 @@ Rules in short:
   Arm64 from 1,828 to 2,772 bytes and x64 from 1,584 to 2,770. The packed `SortedList<uint, uint>` SIMD entry is in
   [jit.md](jit.md), "Inlining budget" (keep singleton stores in the entry).
 
-- Pass an `ImmutableStack` or `ImmutableQueue`'s native, unchecked run straight to the BCL's `Create` span
-  overload on 64-bit .NET 8+. Keep the array for other layouts, checks and platforms (older Mono lacks the span
-  overload). Do not rebuild nodes through mirrors: the #355 trial on ints and strings at 32 and 1,000 elements
-  varied more between rounds than between builders. In #599, 1,000 ints took about 4.1 µs to allocate as linked
-  nodes alone or through either BCL constructor, 0.20 µs to decode as an array. Skipping the array saved 4,024 B,
-  matching LuminPack's 32,000 B for the stack and 32,040 B for the queue. Local Arm64 only; x64 unmeasured.
+- Read an `ImmutableStack` or `ImmutableQueue` element by element into nodes of their own (`NinoNodes.ReadChain`, the
+  node type proven at startup through the public API) and use the BCL's `Create` only where that check fails. Why: a run
+  decoded first is copied once more, and a reference goes through two more write barriers. Evidence (claude/lead-hashes,
+  local Arm64 cycles): 100 strings 3,696 to 3,135 (stack) and 3,749 to 3,183 (queue), 100 small classes 3,229 to 2,668
+  and 3,249 to 2,658; raw values level from 100 on and 5 to 11 cycles more at 4. #355 had dropped mirrors because ints
+  and strings at 32 and 1,000 varied more between rounds than between builders, and #599 showed why ints cannot win:
+  1,000 took about 4.1 µs to allocate as nodes alone, 0.20 µs to decode. x64 unmeasured.
 - Pass only the decoded prefix of a rented legacy sequence to a range API. `ArrayList.SetRange` on a same-size
   refill avoids `AddRange`'s temporary array. `StringCollection.AddRange` needs an exact array, not the pooled
   tail. Check what the constructor does: `Stack(ICollection)` enumerates and pushes, taking 7.3 µs for a prefix
@@ -529,14 +537,18 @@ Rules in short:
   took 1.213x with the same builder. A prototype allocated nodes into a rented reference array and
   linked them by heap index; the builder-only 1,000-item Arm64 test took 1.535x for integers and 1.481x for
   integer pairs compared with the BCL builder. x64 runner measurements pending.
-- Write a collection Nino can only reach through an interface from an array when it holds raw or fixed-size elements
-  (`NinoKind.Stride` > 0, a constant per instantiation, so other element types compile to the old code): copy them out
-  with `NinoGather.WriteCopied` (`ICollection<T>.CopyTo` into a gathered chunk) and write them through the run loops.
-  `NinoCollections.WriteEnumerable` does it for every interface and `Collection<T>`-like formatter, `GroupingFormatter`
-  for groupings (.NET's `Lookup` groupings are lists), out of line with a local writer; a `NinoGrouping` is
-  written from its own array for any element type. Elements formatted one by one take the same path from
-  `NinoCollections.CopiedFrom` (16) elements on: strings through a `ReadOnlyCollection` measured locally 20% slower
-  copied at 4 elements, 25% faster at 16, 35% at 64, 40% at 1,000, and the enumerator's 40 B gone. Keep the copy and loop inside the out-of-line helper. When timing such a pair in one process, the first
+- Write a collection Nino can only reach through an interface from an array, whatever its elements: copy them out with
+  `NinoGather.TryCopyOut` (`ICollection<T>.CopyTo` into a gathered chunk) and write them through the run loops; one
+  larger than a chunk, or without a count, is enumerated a chunk at a time. `NinoCollections.WriteEnumerable` does it
+  for every interface and `Collection<T>`-like formatter, `GroupingFormatter` for groupings (.NET's `Lookup` groupings
+  are lists), out of line; a `NinoGrouping` is
+  written from its own array for any element type. Elements formatted one by one had been enumerated below 16 (strings
+  through a `ReadOnlyCollection` 20% slower copied at 4 elements, 25% faster at 16, 40% at 1,000); with the writer kept
+  in the caller's registers the copy wins from the first (4 strings 98 cycles, 154 enumerated, claude/lead-hashes, local
+  Arm64 cycles). The runtime's own wrappers of a list or an array, exact types only, are written as what they hold
+  (`ListAccess.TryUnwrap`), a list's version checked after. Keep the copy and loop inside the out-of-line helper, and
+  the wrappers' check inlined in the formatter that knows it has a wrapper. When
+  timing such a pair in one process, the first
   case to take a new path reads slow (tiering): repeat it later in the run before believing it. Why: enumeration cost two
   interface calls per element and an enumerator per collection. Evidence: 45570cc1's `WriteArray(lookup, ref writer)`
   served only deserialized lookups, raised the top-level stack accesses from 75 to 127, and the runner A/B of the
@@ -551,33 +563,17 @@ Rules in short:
   foreign short-input timings varied. The lookup entry grew from 75 to 99 IL bytes; for int elements it grew from
   1,896 to 2,168 B on Arm64 Tier 1 and from 1,417 to 1,670 B on x64 cross-JIT (`45570cc1`). Arm64 only; x64
   unmeasured.
-- Write packed sorted-set nodes in order into the reserved output for sets of 32 or more items: keep the existing layout
-  probe, bound the span by the count, retain the array traversal for references and other layouts, and warm both sides
-  of the count threshold before measuring short fallbacks. Why: sharing the span traversal with reference sets or
-  adding the gate to the shared copied-pair writer hurt the controls. Evidence: four M4 rounds on `SortedSet<int>` at
-  offsets zero and one improved the 32–8,193 item writes by 10–30% at zero steady allocation, with matching bytes;
-  reference set results varied and the dictionary candidate was withdrawn. The dispatch grew from 48 to 81 IL bytes and
-  the packed helper added 67 B of IL; the Arm64 packed helper and recursive copy were 408 and 268 B; the x64 cross JIT
-  emitted a 221 B MinOpts helper and no span recursion listing; the measured caller stayed at 208 B on Arm64 and 170 B
-  on cross-JIT x64 (`04894a90`). Arm64 only; x64 unmeasured.
-- Route compact sorted dictionary pairs from their own dispatch into the same tree writer, requiring an identity block
-  map and a pair of at most eight bytes, and write the root item directly for a single packed pair instead of entering
-  the recursive traversal. Why: larger pairs and short fallbacks were sensitive to the count gate. Evidence: the final
-  M4 probe improved `SortedDictionary<int,int>` writes at all sampled sizes from 1 to 8,193 and at both offsets in all
-  four rounds; larger, padded and reference pair controls varied. Wire bytes and zero steady allocation matched. The
-  dictionary dispatch grew from 76 to 114 IL bytes and the new helper took 42 IL bytes, 380 Arm64 FullOpts bytes and
-  298 x64 cross-JIT bytes; the outer measured caller stayed at 208 and 170 B, respectively (`cccbcc28`). Arm64 only;
-  x64 unmeasured.
-- Walk a checked linked-list ring in pairs for raw writes at 32 or more items: bound the writes by the captured count,
-  check the ring and version at the end, keep padding clearing, compile the new helper with `AggressiveOptimization`,
-  and keep the original small-list writer inlined. Why: a one-node loop lost on large int lists, the two-node trial
-  without early optimization also lost, and merely moving the branch out of the old writer still hurt small lists.
-  Evidence: with both inlining choices the M4 int probe improved 127-item writes by 5–31% across all pairs, while the
-  31-item zero-offset control added under 1.1 ns in three rounds and 8.2 ns in one; larger results varied. Wire bytes,
-  including an odd tail and padding, and zero steady allocations matched. The original writer kept 195 IL bytes; the
-  ring helper added 145 IL bytes and was 316 B on Arm64 and 240 B in the x64 cross listing for int (`b099fc74`). Arm64
-  only; x64 unmeasured.
-- Keep the checked linked-list builder's current read loop. Why: separating the first node removed the null
+- Do not give trees packed writers of their own again: one recursion writes every tree of fixed-size elements into one
+  reservation at any size (`NinoTreeWalk`, [nodes.md](nodes.md)). The two before it, for sets of 32 or more items
+  (`04894a90`: 10–30% on `SortedSet<int>` of 32 to 8,193) and for sorted dictionary pairs of at most eight bytes
+  (`cccbcc28`), each had a gate, a small path beside it and a loop of its own, and larger pairs were left out. 100
+  `int`s 241 and 252 cycles, 100 `int` pairs 227 and 222, before and after, and pairs of any size take it now.
+- Walk a linked list's ring from both ends at once, at any size ([nodes.md](nodes.md)). Two nodes a round from one end,
+  for 32 or more items and compiled with `AggressiveOptimization` (`b099fc74`: 5–31% on 127 items), still waited for
+  each node's load of the next, and kept the small-list writer beside it: 100 `int`s 283 cycles so, 160 from both ends,
+  4 level.
+- Do not look for a faster loop to build a linked list of raw values; one allocation of 48 B a node is the time
+  ([nodes.md](nodes.md), the last section). Why: separating the first node removed the null
   predecessor tests without a repeatable end-to-end gain; a second trial consumed raw elements from the collection
   entry's already checked payload, then advanced the reader once after publishing the ring, but still allocated 48 B
   per int or long node and timings changed direction across the four M4 pairs at offsets zero and one. Evidence: the
@@ -698,7 +694,7 @@ Rules in short:
   llvm-mca's Haswell model a fused `<int, int>` entry takes 5.8 cycles against 5.1 for the link alone plus 2 to 5 for
   the scatter, and a fused `<int, (int, DateTimeOffset)>` 13.3 against 8.3 for the two passes. Native x64 timings are
   owed.
-  Integer sets keep their own pass, two values at a time (`TryLinkRawSet`, below): #355's trial of one value at a time
+  Integer sets are linked two values at a time (below): #355's trial of one value at a time
   there slowed them on Arm64, with minimum times of 2.60 and 2.72 µs against 1.81 and 2.11 for HashSet and 2.67 and
   2.61 µs against 2.13 and 2.30 for RandomIntSet, and PolymorphicClassArray from 77.8 and 79.6 µs to 84.9 and 89.3.
   Retaining the bucket head in a local through collision validation gave no repeatable whole-read win either.
@@ -721,8 +717,9 @@ Rules in short:
   link so duplicate rejection and collision limits apply. LuminPack's generated integer-set reader fuses decode and
   linking. It uses the 64-bit fast modulo and rejects neither duplicate values nor long collision chains in that loop.
   It retains the first equal value.
-- For raw sets whose elements are read as-is, that pass `CanInsert`, and that have a FastMod multiplier, calculate two bucket
-  addresses at a time and link the values in input order. Read the second head only after linking the first
+- For value keys calculate two bucket addresses at a time and link the values in input order (`HashLinks.Link`, which
+  every table shares since claude/lead-hashes; what follows was measured on raw sets). Read the second head only after
+  linking the first
   value, since both may share a bucket. Count collisions in the same walk as the value comparisons and skip
   that walk for an empty bucket. The Arm64 version that calculated and linked one value at a time lowered
   LuminPack/Nino from 0.87–0.89 to 0.63–0.65. The two-value version with an entry cursor raised it from
@@ -732,19 +729,27 @@ Rules in short:
   retained the register comparison for `int` and kept the local ratios near 1.02 and 1.15 without a
   type-specific gate. In the 1,000-element synthetic probes, `long` and a small equatable struct improved
   in both pairs. `Guid` and a long-backed enum were mixed.
-  That holds for integers and enums (`HashTables.Plan<T>.Pairs`, a field because .NET 8 does not fold the question,
-  [jit.md](jit.md)). Link every other value one at a time and test the hash before the values, as the BCL does.
-  `double` and `float` hash and compare through small BCL methods, which stay calls where the JIT compiled the pair
-  loop as cold ([jit.md](jit.md), "Give a loop that small collections skip"). A struct's comparison can be a call with
-  the value on the stack, and two structs at a time need about 17 live values against x64's 15 registers. The runners
-  read `HashSet<NinoNullable<int>>` in pairs at 0.74-0.89 of main's speed on four CPUs (run 51725228524). Linux x64
-  Tier1 instructions / memory operands / stores: main 38/13/7 or 32/9/5 a value (its two loops), in pairs
-  68-81/33-42/17-22 for two, now 29/8/5 a value (#587). The M4 hides this: there struct values in pairs still read 7
-  to 13 % faster than one at a time (both faster than main), so judge this loop by its x64 listing and the runners.
+  That holds for integers and enums (`KeyKind<TKey>.Integer`, a field because .NET 8 does not fold the question,
+  [jit.md](jit.md)); for every other key test the hash before the values, as the BCL does. Link two a round where value
+  keys were filled before, and where they are integers or nullable integers, Nino's own nullable too, decoded in the
+  pass (`KeyKind<TKey>.Plain`): a `HashSet<NinoNullable<int>>` of 1,000 linked one at a time took 5,279 cycles, in
+  pairs 4,372 (local Arm64, 5,077 before).
+  Link one at a time strings, classes, and what is decoded in the pass and hashed by a call or checked. Two fit x64's
+  registers only because each entry takes its hash and an empty link before its bucket is computed and the walk reads
+  both back from there: x64 instructions / stack accesses a value were 30/3 for `HashSet<int?>` one at a time and are
+  25/0.5 (`Dictionary<int, int>` 23 to 18.5 instructions a pair). One at a time instead of two, the whole link of
+  `HashSet<Guid>` went from 134/11 to 88/6 and that of a string set from 409/85 to 132/25. An older pair form kept both
+  hashes, buckets and keys in registers, about 17 live values against x64's 15, and the runners read
+  `HashSet<NinoNullable<int>>` with it at 0.74-0.89 of main's speed on four CPUs (run 51725228524; instructions / memory
+  operands / stores 68-81/33-42/17-22 for two values, main 38/13/7 or 32/9/5 for one, #587). The x64 time of the present
+  form is owed. The M4 hides such a loss: there struct values in pairs read 7 to 13 % faster than one at a time in the
+  form that lost on x64, so judge this loop by its x64 listing and the runners. `double` and `float` hash and compare
+  through small BCL methods, which stay calls where the JIT compiled a pair loop as cold ([jit.md](jit.md), "Give a loop
+  that small collections skip").
   Keep the high half of the FastMod products in the native-width bucket calculation. The shifts already
   zero-extend them. Reuse the original bucket head for the dictionary entry's next link so validation and linking
   share the load. The x64 cross-JIT empty-bucket paths dropped from 44 to 40 instructions per pair for
-  `LinkRawSet<int>` (`TryLinkRawSet` now) and from 39 to 38 per entry for `Link<int, int>`, including loop control.
+  `LinkRawSet<int>` (`HashLinks` now) and from 39 to 38 per entry for `Link<int, int>`, including loop control.
   The LuminPack benchmark paths also build the tables directly. Their bucket calculation returns
   the hash immediately when it fits the bucket array. Their collision walks have no configured limit, and the
   raw set retains the first duplicate.
@@ -760,10 +765,9 @@ Rules in short:
   payloads lost in both StringSet rounds. Loading directly into a vector register for short widening gave mixed
   timings, as did moving the capacity reservation into the set constructor and bypassing insert eligibility.
 
-- Presize fresh default-comparer sets at construction. For scattered sets whose count proves that
-  every bucket fits the collision limit, link through an outlined loop that still rejects duplicates. Keep the
-  scalar link for larger scattered raw sets: `PolymorphicClassArray.Set` contains 100 default-comparer integers
-  (400 wire bytes), so it reaches the scatter and does not use the paired hashes of the per-value path.
+- Presize fresh default-comparer sets at construction. Before one loop linked every table and plain entries were decoded
+  in it, larger raw sets were scattered first and linked one at a time: `PolymorphicClassArray.Set` contains 100
+  default-comparer integers (400 wire bytes).
   Local Arm64 at 4687643a, with only these sets and the fixed outer fields, moved from about 22.0 to 21.4 µs,
   with LuminPack 2.0.0-rc.3 at roughly 18.2 µs. Allocations matched. Moving the scattered blocks to the paired
   hash loop took 24.44–24.63 µs; fusing decode and link up to 512 bytes for integer sets took 30.50–31.69 µs
@@ -780,7 +784,7 @@ Rules in short:
   directly as a bucket index and has a fixed collision threshold in the rebuild, followed by BCL insertion
   on fallback. What paid with every check kept (#587, `<int, int>` of 1,000 pairs, local Arm64 cycles, x64 listings):
   the pair decoded in the same pass as one move ("Decode a plain entry" above, 5,738 to 5,089); no test of the FastMod
-  multiplier per entry (`BucketAt` asks `at.FastMod >= 0`, a JIT-time constant, where the loop had tested the loaded
+  multiplier per entry (the link asks `at.FastMod >= 0`, a JIT-time constant, where the loop had tested the loaded
   multiplier); the bucket count as a `nuint`, so nothing is extended per entry; and the modulo's high half by one
   `MultiplyHigh` on Arm64 but by .NET's shifts and addition on x64, where `mulx` reads `rdx` and the loop kept a hash on
   the stack for it. Those three alone took 6,187 to 5,863 cycles and `ScatterAndLink<int, int>` from 98 to 89 x64
@@ -800,21 +804,37 @@ Rules in short:
   separate insert loop for short counts. The old #320 split cost two calls at one pair (run 44243147222,
   0.91–0.96x on Xeon 6975P-C and Neoverse-N2). Keep the rollback region outside the unpublished fill, and each
   guarded fill in an outlined method without the eligibility check or the add fallback.
-- Link the entries of every table with the one step (`HashTables.LinkEntry`, five copies before #587), in its order: the
-  hash code and the link stored, the chain walked, the bucket written. Stored after the walk, both values lived on the
-  stack across the comparer's calls. Reading the key again from its entry in the walk grew `LinkStringMap<class>` from
-  790 to 799 bytes on x64 and the `HashSet<Guid>` read from 2,304 to 2,336 on Arm64. Hand a null test the reference
-  into the entry, never the loop's own local: `NinoUnsafe.IsNull` takes an `in`, so the local went through the stack
-  per entry. Pick string keys by their exact type before the loop: `typeof(T) == typeof(string)`, handed to an inlined
-  loop as an argument, ran per entry in code shared over a class. Give a table with its fields the other way round (an
-  `OrderedDictionary`: `linkFirst`) a constant, not a loop of its own: its reads took 3 to 32 % fewer instructions
-  through the shared step on .NET 10 and 11. Let each caller say which entry the walk counts from (`origin`): the raw
-  set's loop has a register for the first entry, and counting from the entry being linked took a subtraction more per
-  link walked (`HashSet<Guid>` refill of 10: 805 instructions before the merge, 814 with it, 802 now), while `Link`
-  counts from its own entry, since x64 kept the first one's address on the stack. Where two entries are linked per pass
-  (`LinkSetValues`), walk both from the first of the two, so that one address lives across the comparer's calls: a
-  class's loop has 81 stack accesses instead of 102, and `HashSet<class>` took 2 to 4 % fewer cycles than before the
-  merge instead of 2 to 4 % more. Local Arm64 counts and cross-JIT sizes; x64 timings unmeasured.
+- Link the entries of every table with the one loop, `HashLinks<TKey, TValue, TShape>` (its step had five copies before
+  #587, and three loops stood around the one step after it). What differs is a type, so nothing is tested per entry: the
+  table's shape (`IHashTableShape`: the fields' offsets, set or map, the link in front of the hash code as in an
+  `OrderedDictionary`, mask, bias, collision limit) and how its keys hash and compare (the key's type tells, in static
+  methods of the loop's own class: a struct by its own `GetHashCode`, a class as `object`, a string by the comparer the
+  runtime gave the table). Keep these rules of
+  the loop, each of which cost something once: (1) Its order: the hash code and an empty link stored at once, before the
+  bucket is computed; the chain walked only where the bucket is not empty; the bucket written last. Stored after the
+  walk, both lived on the stack across the comparer's calls. The walk takes the key and the hash code from the entry
+  again, so that neither holds a register of the loop. (2) Entries reached through `Unsafe.As` on the mirror, the two
+  kinds told apart by the shape's constant. As members of a struct per kind they were not inlined in code shared over a
+  class: the link of a `Dictionary<int, string>` grew from 253 to 999 bytes and from 1 to 51 stack accesses. (3) A
+  struct key without references hashed as a local, taken from its wire bytes where they lead the block, else copied from
+  the entry; a class, or a struct that holds one, hashed where it lies. Through a reference into the entry just stored,
+  the hash waits for those stores (0.7 of 2.4 cycles an entry; no forwarding where it loads across two of them), and the
+  JIT loads a `long` twice and leaves a tuple's hash a call: a set of 100 `Guid?` 783 to 664 cycles, of 67 tuples of
+  three `long`s 1,292 to 972; `Guid` itself, four loads of 4 bytes, .91 with changing payloads and 1.05 on one repeated.
+  Copy the bytes, never hand the source to `GetHashCode` by reference: a struct may write to itself there, and the
+  source may be read-only. (4) String keys picked by their exact type before the loop: `typeof(T) == typeof(string)`,
+  handed to an inlined loop as an argument,
+  ran per entry in code shared over a class. (5) The second of two entries walked from the first (`origin`), so that one
+  address lives across the comparer's calls (a loop over classes had 81 stack accesses instead of 102). Local Arm64
+  counts and cross-JIT sizes; x64 timings unmeasured.
+- Let a key's type choose how it hashes in static methods of the loop's own class, never through a comparer or a policy
+  passed as a struct type argument, wherever a key can hold a class. Why: in code shared over a class in the key
+  (`(string, int)`) such an argument's members, generic methods too, stay calls behind two runtime lookups each, per
+  entry and again per collision; for exact types they are inlined, so a test with `int` or `string` shows nothing.
+  Evidence, sets of 100 `(string, int)` in local Arm64 cycles: 6,437 before the loops were merged, 7,268 with a comparer
+  struct, 6,927 with generic methods, 6,432 with the static ones. The x64 listing had shown the loss as a gain, the link
+  of `(int, string)` 769 to 514 instructions, because the hash had become a call: read the calls inside a loop, not its
+  method's length.
 - Keep the dictionary's loop of guarded adds (`NinoDictionary.ReadPairs`) apart from the set's (`NinoEntries.AddEach`).
   It binds the key's and the value's formatter, where the entry's formatter took a generic lookup and a call per pair in
   code shared over a class: merged, untrusted reads of maps holding references took 3 to 10 % more instructions on

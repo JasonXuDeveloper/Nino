@@ -13,17 +13,18 @@ namespace Nino.Core
     {
         /// <summary>
         /// Reads <paramref name="length"/> elements into the start of the backing array of an empty Stack or Queue
-        /// (<see cref="CollectionFields"/>), replacing it with a new one when it is too
-        /// small, and returns the array. Each element is read as a new value, as Push and Enqueue of a default
-        /// one would: slots of references are already default in an empty collection, unmanaged ones may hold
-        /// what was removed and are cleared first, unless the read overwrites them
+        /// (<see cref="CollectionFields"/>), replacing it with a new one when it is too small, and returns the array.
+        /// Each element is read as a new value: the slots of a collection that was not just made
+        /// (<paramref name="created"/>) may hold values that were removed and the objects of a read that was rejected
+        /// half way, and are cleared first, unless the read overwrites them
         /// (<see cref="NinoElements.ReadOverwrites{T,TFormatter}"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static T[] ReadInto<T, TFormatter>(ref T[] array, int length, ref Reader reader)
+        public static T[] ReadInto<T, TFormatter>(ref T[] array, int length, ref Reader reader, bool created)
             where TFormatter : struct, INinoFormatter<T>
         {
             var items = array;
+            bool clear = !created && !NinoElements.ReadOverwrites<T, TFormatter>();
             if (items.Length < length)
             {
                 // Elements far larger in memory than on the wire: out of line, the array grown as they are read
@@ -31,7 +32,7 @@ namespace Nino.Core
                 // capacity), cleared as above.
                 if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
                 {
-                    if (!NinoElements.ReadOverwrites<T, TFormatter>() && !RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                    if (clear)
                         Array.Clear(items, 0, items.Length);
                     NinoElements.ReadGrowing<T, TFormatter>(ref items, length, ref reader);
                     return array = items;
@@ -39,12 +40,12 @@ namespace Nino.Core
 
                 array = items = new T[length];
             }
+            else if (clear)
+                Array.Clear(items, 0, length);
 
-            var span = MemoryMarshal.CreateSpan(ref NinoUnsafe.GetArrayDataReference(items), length);
-            if (!NinoElements.ReadOverwrites<T, TFormatter>() && !RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                span.Clear();
             // Fresh: slots past the count of an empty collection, published by the caller once read.
-            NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true, fresh: true);
+            NinoRuns.Read<T, TFormatter>(MemoryMarshal.CreateSpan(ref NinoUnsafe.GetArrayDataReference(items), length),
+                ref reader, prechecked: true, fresh: true);
             return items;
         }
     }

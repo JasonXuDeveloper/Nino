@@ -43,25 +43,18 @@ namespace Nino.Core
                 var guard = LegacyHashGuard.ForStrings(map, count);
                 var keys = new HashSet<string>(count, StringComparer.Ordinal);
                 var entries = items.AsSpan(0, count);
-                new NinoGather.Adds<(LegacyHashGuard, HashSet<string>), StringEntry, CheckStringEntry>((guard, keys))
-                    .Add(entries);
+                foreach (var entry in entries)
+                {
+                    if (entry.Key == null)
+                        NinoThrow.NullKey(typeof(StringDictionary));
+                    string key = entry.Key.ToLowerInvariant();
+                    guard?.Add(key);
+                    if (!keys.Add(key))
+                        NinoThrow.DuplicateKey(typeof(StringDictionary));
+                }
 
                 LegacyItems.Publish(entries, new InsertStringEntry(map, guard), guard);
                 return map;
-            }
-        }
-
-        private readonly struct CheckStringEntry : INinoAdder<(LegacyHashGuard Guard, HashSet<string> Keys), StringEntry>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add((LegacyHashGuard Guard, HashSet<string> Keys) target, StringEntry item)
-            {
-                if (item.Key == null)
-                    NinoThrow.NullKey(typeof(StringDictionary));
-                string key = item.Key.ToLowerInvariant();
-                target.Guard?.Add(key);
-                if (!target.Keys.Add(key))
-                    NinoThrow.DuplicateKey(typeof(StringDictionary));
             }
         }
 
@@ -151,22 +144,16 @@ namespace Nino.Core
                 var names = _current ?? new NameValueCollection();
                 var guard = LegacyHashGuard.ForNames(names, count);
                 var entries = items.AsSpan(0, count);
-                new NinoGather.Adds<LegacyHashGuard, NameEntry, CheckNameEntry>(guard).Add(entries);
+                foreach (var entry in entries)
+                {
+                    guard?.Add(entry.Key);
+                    var values = entry.Value;
+                    if (values != null && (values.Length == 0 || Array.IndexOf(values, null, 1) >= 0))
+                        NinoThrow.InvalidNameValues();
+                }
 
                 LegacyItems.Publish(entries, new InsertNames(names, guard), guard);
                 return names;
-            }
-        }
-
-        private readonly struct CheckNameEntry : INinoAdder<LegacyHashGuard, NameEntry>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add(LegacyHashGuard guard, NameEntry entry)
-            {
-                guard?.Add(entry.Key);
-                var values = entry.Value;
-                if (values != null && (values.Length == 0 || Array.IndexOf(values, null, 1) >= 0))
-                    NinoThrow.InvalidNameValues();
             }
         }
 
@@ -199,16 +186,9 @@ namespace Nino.Core
                 if (_names.Count != ++_count)
                     NinoThrow.DuplicateKey(typeof(NameValueCollection));
                 if (values != null)
-                    new NinoGather.Adds<(NameValueCollection, string), string, AppendValue>((_names, entry.Key))
-                        .Add(values.AsSpan(1));
+                    for (int i = 1; i < values.Length; i++)
+                        _names.Add(entry.Key, values[i]);
             }
-        }
-
-        private readonly struct AppendValue : INinoAdder<(NameValueCollection Names, string Key), string>
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Add((NameValueCollection Names, string Key) target, string value) =>
-                target.Names.Add(target.Key, value);
         }
     }
 }
