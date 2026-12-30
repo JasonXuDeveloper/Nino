@@ -101,6 +101,22 @@ public static class Program
 {
     private static int _failed;
 
+    /// <summary>An array of these lengths and lower bounds, its elements numbered in row-major order.</summary>
+    private static Array Bounded<T>(Func<int, T> item, params (int Length, int Bound)[] dimensions)
+    {
+        var array = Array.CreateInstance(typeof(T), dimensions.Select(d => d.Length).ToArray(),
+            dimensions.Select(d => d.Bound).ToArray());
+        for (int i = 0; i < array.Length; i++)
+        {
+            var at = new int[dimensions.Length];
+            for (int d = at.Length - 1, rest = i; d >= 0; rest /= dimensions[d--].Length)
+                at[d] = dimensions[d].Bound + rest % dimensions[d].Length;
+            array.SetValue(item(i), at);
+        }
+
+        return array;
+    }
+
     private static void Case<T>(string name, T value)
     {
         try
@@ -421,6 +437,10 @@ public static class Program
         Case("List<int?>", ints.Select(i => i % 3 == 0 ? (int?)null : i).ToList());
         Case("List<int>", ints.ToList());
         Case("int[,]", new int[7, 9]);
+        // Lower bounds other than zero: the first element is found another way on each runtime.
+        Case("int[1..,-2..]", (int[,])Bounded<int>(i => i * 7, (2, 1), (3, -2)));
+        Case("string[1..,0..,5..]", (string[,,])Bounded(i => "s" + i, (2, 1), (1, 0), (3, 5)));
+        Case("Small[-1..,8..,0..,3..]", (Small[,,,])Bounded(i => new Small { A = i, B = (short)-i, C = i % 3 == 0 }, (1, -1), (2, 8), (1, 0), (2, 3)));
         Case("Padded[]", padded);
         Case("List<Padded>", padded.ToList());
         // Lengths around the 16- and 64-byte vector paths and their tails.

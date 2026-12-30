@@ -1,15 +1,15 @@
 # Multidimensional arrays (.NET)
 
 Part of the `optimize` skill ([vectors.md](vectors.md) holds the general loop rules and the length-proof reuse for
-2D-4D fixed-stride reads): the heavy multidimensional read, the header writer and the header and shape checks, updated
-in the generator template and the checked-in output together.
+2D-4D fixed-stride reads): the heavy multidimensional read, the header writer and the header and shape checks, all in
+`MultiDim.cs`, the one codec of every rank.
 
 Platform scope: a bullet that names a GitHub runner run (or "runners") was measured on every runner CPU. The others
 were timed on a local Apple M4 (Arm64, default JIT) or, where they say so, on an emulated x64 AVX2 guest; their x64
 evidence is listings only (Crossgen2, cross-JIT), and the rules lists mark them "M4". Measure on native x64 before
 carrying such a threshold or verdict there (`benchmark`).
 
-Contents: [Rules](#rules), [Heavy reads](#heavy-reads), [Header and shape](#header-and-shape).
+Contents: [Rules](#rules), [One codec, a shell a rank](#one-codec-a-shell-a-rank), [Heavy reads](#heavy-reads), [Header and shape](#header-and-shape).
 
 ## Rules
 
@@ -20,6 +20,24 @@ Contents: [Rules](#rules), [Heavy reads](#heavy-reads), [Header and shape](#head
 - Parse the header with one reservation for the trailing dimensions of 3D and 4D, an OR test of the sign and bit 30,
   products of present dimensions only, the unsigned product bound, one advance past a complete header, locals until
   valid, the fallback inside the shape reader and two scalar loads (M4; offline x64 listings).
+
+- One codec, a shell a rank, the rank a struct type argument or a constant `int` (M4; the numbers below).
+
+## One codec, a shell a rank
+
+- Keep a formatter for each of the ranks 2 to 4 (`Array2DFormatter<T, TFormatter>`) that only forwards to `MultiDim`,
+  and never one `Formatter<TArray, T, TFormatter>` for every rank. Why: generics devirtualize and fold constants over
+  *value type* arguments; an array type is a class, over which .NET shares one body, so the rank is no constant, the
+  lengths are calls, `new T[a, b]` is a reflection call and the read an indirect call through a dictionary lookup.
+  Reading in place into `int[2,2]` took 2.97 ns through its shell and 6.92 through the one generic formatter,
+  `int[2,2,2,2]` 3.83 and 10.39 (M4, `NinoDirect`, writes within 5 %).
+- Pass what the shells differ in as a struct type argument that is not generic itself (`IRank`), and only where a type
+  is needed; a write takes the rank as an `int`, which inlining makes a constant. A rank struct nested in the
+  formatter of `TArray` is shared code too: each call on it looked its type up, and `int[2,2,2,2,2]` took 23 ns to
+  write against 11, 41 to read in place against 20.
+- Write, read and compare the first four lengths one by one, the rest in a loop: the JIT does not unroll a loop over a
+  constant rank (`int[2,2,2,2]` in place 10.6 ns against 7.0). Compare them on the array as its own type
+  (`Unsafe.As<T[,]>`): through `Array` each `GetLength` is a call (7.2 ns against 5.3 for `int[2,2]`).
 
 ## Heavy reads
 

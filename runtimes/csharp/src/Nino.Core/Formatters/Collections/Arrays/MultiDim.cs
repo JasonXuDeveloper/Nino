@@ -7,56 +7,150 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
-    /// <summary>The lengths of a multidimensional array (1 past its rank) and its element count.</summary>
+    /// <summary>The first four lengths of an array (1 past its rank) and how many elements it has.</summary>
     internal struct ArrayShape
     {
         public int A, B, C, D, Total;
     }
 
-    /// <summary>The lengths of the multidimensional array formatters.</summary>
+    /// <summary>
+    /// The one codec of arrays of every rank from 2 on: the lengths, which array a read fills, the way into a foreign
+    /// buffer. Their elements lie in a row and go through the loops of a <c>T[]</c> (<see cref="NinoRuns"/>). A formatter
+    /// is a shell around it, one for each of the ranks 2 to 4 and one for the rest: the type of the array is a class, over
+    /// which code is shared, so one formatter for all would look up the rank and make every array by reflection.
+    /// </summary>
     internal static class MultiDim
     {
-        /// <summary>Writes the length of each dimension of <paramref name="value"/> (not null).</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteLengths(Array value, int rank, ref Writer writer)
+        /// <summary>A rank as a type, so that it is a JIT-time constant where the type of the array is known; passed along,
+        /// so that one that is not is looked up once.</summary>
+        internal interface IRank
         {
-            ref byte p = ref writer.Reserve(rank * NinoWire.LengthSize);
-            WriteLengths(value, rank, ref p);
+            int Rank { get; }
+
+            /// <summary>A new <typeparamref name="TArray"/> of <paramref name="shape"/>; <paramref name="lengths"/> are its
+            /// lengths in the data, for a rank past four.</summary>
+            Array New<TArray, T>(in ArrayShape shape, ref byte lengths);
+
+            /// <summary><see cref="MultiDim.HasLengths"/> of an array of this rank and of <typeparamref name="T"/>.</summary>
+            bool HasLengths<T>(object array, in ArrayShape shape, ref byte lengths);
         }
 
-        /// <summary>Writes a nonempty array. Fixed nullable slots share one reservation with the shape.</summary>
+        internal readonly struct Rank2 : IRank
+        {
+            public int Rank => 2;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Array New<TArray, T>(in ArrayShape shape, ref byte lengths) => new T[shape.A, shape.B];
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool HasLengths<T>(object array, in ArrayShape shape, ref byte lengths) =>
+                MultiDim.HasLengths(2, Unsafe.As<T[,]>(array), in shape, ref lengths);
+        }
+
+        internal readonly struct Rank3 : IRank
+        {
+            public int Rank => 3;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Array New<TArray, T>(in ArrayShape shape, ref byte lengths) => new T[shape.A, shape.B, shape.C];
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool HasLengths<T>(object array, in ArrayShape shape, ref byte lengths) =>
+                MultiDim.HasLengths(3, Unsafe.As<T[,,]>(array), in shape, ref lengths);
+        }
+
+        internal readonly struct Rank4 : IRank
+        {
+            public int Rank => 4;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Array New<TArray, T>(in ArrayShape shape, ref byte lengths) => new T[shape.A, shape.B, shape.C, shape.D];
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool HasLengths<T>(object array, in ArrayShape shape, ref byte lengths) =>
+                MultiDim.HasLengths(4, Unsafe.As<T[,,,]>(array), in shape, ref lengths);
+        }
+
+        /// <summary>The length of dimension <paramref name="i"/> in the data.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Write<T, TFormatter>(Array value, int rank, ref T first, ref Writer writer)
+        internal static int Length(ref byte lengths, int i) => NinoUnsafe.Read<int>(ref lengths, i * NinoWire.LengthSize);
+
+        /// <summary>The first element of an array that is not empty, whatever its lower bounds: the others follow it in
+        /// row-major order.</summary>
+#if NET8_0_OR_GREATER
+        /// <remarks>The runtime's check that an array of references holds <typeparamref name="T"/> itself is not made:
+        /// see <c>Read</c>.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T First<T>(Array array) =>
+            ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
+#else
+        /// <remarks>Of rank 2 to 4: where the elements begin differs by runtime, and only an index tells.</remarks>
+        public static ref T First<T>(Array array)
+        {
+            if (array is T[,] two)
+                return ref two[two.GetLowerBound(0), two.GetLowerBound(1)];
+            if (array is T[,,] three)
+                return ref three[three.GetLowerBound(0), three.GetLowerBound(1), three.GetLowerBound(2)];
+            var four = (T[,,,])array;
+            return ref four[four.GetLowerBound(0), four.GetLowerBound(1), four.GetLowerBound(2), four.GetLowerBound(3)];
+        }
+#endif
+
+        // The highest rank with a reference to its first element on every runtime.
+        private const int MaxIndexed = 4;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HasFirst(int rank) =>
+#if NET8_0_OR_GREATER
+            true;
+#else
+            rank <= MaxIndexed;
+#endif
+
+        /// <summary>Writes an array that is not null. Slots share one reservation with the lengths.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write<T, TFormatter>(int rank, Array value, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            int count = value.Length;
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
+            int count = value.Length, header = rank * NinoWire.LengthSize;
+            if (count != 0 && NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot && HasFirst(rank))
             {
-                int header = rank * NinoWire.LengthSize;
                 int stride = NinoKind.Stride<T, TFormatter>();
                 ref byte destination = ref writer.ReserveLarge((uint)header + (ulong)(uint)count * (uint)stride);
-                WriteLengths(value, rank, ref destination);
-                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref destination, header), ref first, count);
+                WriteLengths(rank, value, ref destination);
+                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref destination, header), ref First<T>(value), count);
                 return;
             }
 
-            WriteLengths(value, rank, ref writer);
-            NinoRuns.Write<T, TFormatter>(ref first, count, ref writer);
+            WriteLengths(rank, value, ref writer.Reserve(header));
+            if (count == 0)
+                return;
+#if !NET8_0_OR_GREATER
+            if (!HasFirst(rank))
+            {
+                HigherRankElements<T, TFormatter>.Write(value, ref writer);
+                return;
+            }
+#endif
+            NinoRuns.Write<T, TFormatter>(ref First<T>(value), count, ref writer);
         }
 
+        // The lengths up to four one by one, here and in the reads: the JIT does not unroll a loop over them.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteLengths(Array value, int rank, ref byte p)
+        private static void WriteLengths(int rank, Array value, ref byte destination)
         {
-            NinoUnsafe.Write(ref p, 0, value.GetLength(0));
-            NinoUnsafe.Write(ref p, NinoWire.LengthSize, value.GetLength(1));
+            NinoUnsafe.Write(ref destination, 0, value.GetLength(0));
+            NinoUnsafe.Write(ref destination, NinoWire.LengthSize, value.GetLength(1));
             if (rank > 2)
-                NinoUnsafe.Write(ref p, 2 * NinoWire.LengthSize, value.GetLength(2));
+                NinoUnsafe.Write(ref destination, 2 * NinoWire.LengthSize, value.GetLength(2));
             if (rank > 3)
-                NinoUnsafe.Write(ref p, 3 * NinoWire.LengthSize, value.GetLength(3));
+                NinoUnsafe.Write(ref destination, 3 * NinoWire.LengthSize, value.GetLength(3));
+            for (int i = 4; i < rank; i++)
+                NinoUnsafe.Write(ref destination, i * NinoWire.LengthSize, value.GetLength(i));
         }
 
 #if NET8_0_OR_GREATER
-        internal static bool TryWriteRawExternal<T, TFormatter>(Array value, int rank, IBufferWriter<byte> buffer)
+        internal static bool TryWriteRawExternal<T, TFormatter>(int rank, Array value, IBufferWriter<byte> buffer)
             where TFormatter : struct, INinoFormatter<T>
         {
             if (!BitConverter.IsLittleEndian || NinoKind.Of<T, TFormatter>() != NinoElementKind.Raw || value == null)
@@ -69,68 +163,169 @@ namespace Nino.Core
                 return false;
 
             int payload = (int)size - header;
-            var source = MemoryMarshal.CreateReadOnlySpan(ref MemoryMarshal.GetArrayDataReference(value), payload);
+            var source = MemoryMarshal.CreateReadOnlySpan(ref First<byte>(value), payload);
             var destination = buffer.GetSpan((int)size);
             // An external destination can overlap the source. Write the shape after copying the elements.
             NinoLayout<T>.CopyRawExternal(source, destination.Slice(header, payload), count);
-            WriteLengths(value, rank, ref MemoryMarshal.GetReference(destination));
+            WriteLengths(rank, value, ref MemoryMarshal.GetReference(destination));
             buffer.Advance((int)size);
             return true;
         }
 #endif
 
         /// <summary>
-        /// Reads the <paramref name="rank"/> lengths (false when the first is -1, for null) and checks them: rejects
-        /// negative lengths, lengths no array can have and more elements than bytes left (every element takes at
-        /// least <paramref name="minElementSize"/> bytes, <see cref="NinoElements.MinWireSize{T,TFormatter}"/>). The
-        /// first length alone is not checked against the remaining bytes: another dimension may be 0, so a single
-        /// length says nothing about the payload.
+        /// Reads an array into <paramref name="value"/>: the one it holds where that has the lengths of the data and is of
+        /// this type, else a new one, which takes its place first, so that the elements read may be the recycled ones of
+        /// the old. Elements far larger in memory than on the wire take its place last, once all are read, and where the
+        /// data could not fill them are read into a flat array first, grown as they are read, so that short data neither
+        /// allocates the array whole nor loses the old one.
         /// </summary>
-        public static bool TryReadShape(ref Reader reader, int rank, int minElementSize, out ArrayShape shape)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Read<TArray, T, TFormatter, TRank>(TRank rank, ref TArray value, ref Reader reader)
+            where TArray : class
+            where TFormatter : struct, INinoFormatter<T>
+            where TRank : struct, IRank
         {
-            int a;
-            int headerSize = rank * NinoWire.LengthSize;
-            ref byte tail = ref reader.Peek();
-            if (!NinoLimits.LengthCapped && reader.Remaining >= headerSize &&
-                (a = NinoUnsafe.Read<int>(ref tail)) >= 0)
+            ref byte lengths = ref reader.Peek();
+            if (!TryReadShape(rank.Rank, ref reader, NinoElements.MinWireSize<T, TFormatter>(), out var shape))
             {
-                reader.UnsafeAdvance(headerSize);
-                tail = ref Unsafe.Add(ref tail, NinoWire.LengthSize);
+                NinoRecycler.Discard(ref value);
+                return;
+            }
+
+            // Of exactly this type: the compiler takes an array of a subtype for one too, but it cannot hold every element.
+            if (value != null && value.GetType() == typeof(TArray) && rank.HasLengths<T>(value, in shape, ref lengths))
+            {
+                Fill<T, TFormatter>(rank.Rank, Unsafe.As<Array>(value), fresh: false, ref reader);
+                return;
+            }
+
+            if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
+            {
+                NinoRecycler.Replace(ref value,
+                    Unsafe.As<TArray>(ReadHeavy<TArray, T, TFormatter, TRank>(rank, in shape, ref lengths, ref reader)));
+                return;
+            }
+
+            var array = New<TArray, T, TRank>(rank, in shape, ref lengths);
+            NinoRecycler.Replace(ref value, Unsafe.As<TArray>(array));
+            Fill<T, TFormatter>(rank.Rank, array, fresh: true, ref reader);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static Array ReadHeavy<TArray, T, TFormatter, TRank>(TRank rank, in ArrayShape shape, ref byte lengths,
+            ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+            where TRank : struct, IRank
+        {
+            T[] staged = null;
+            int total = shape.Total;
+            if (!NinoElements.Fits(total, Unsafe.SizeOf<T>(), reader.Remaining))
+                NinoElements.ReadGrowing<T, TFormatter>(ref staged, total, ref reader);
+            var array = New<TArray, T, TRank>(rank, in shape, ref lengths);
+            if (staged == null)
+                Fill<T, TFormatter>(rank.Rank, array, fresh: true, ref reader);
+#if !NET8_0_OR_GREATER
+            else if (!HasFirst(rank.Rank))
+                HigherRankElements<T, TFormatter>.Put(array, staged.AsSpan(0, total));
+#endif
+            else if (total != 0)
+                staged.AsSpan(0, total).CopyTo(MemoryMarshal.CreateSpan(ref First<T>(array), total));
+            return array;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Array New<TArray, T, TRank>(TRank rank, in ArrayShape shape, ref byte lengths) where TRank : struct, IRank
+        {
+            var array = rank.New<TArray, T>(in shape, ref lengths);
+            // Those past four are read from the data again: whoever changes it meanwhile gets no array of other lengths.
+            if (rank.Rank > 4 && array.Length != shape.Total)
+                NinoThrow.InvalidLength(array.Length);
+            return array;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Fill<T, TFormatter>(int rank, Array array, bool fresh, ref Reader reader)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int count = array.Length;
+            if (count == 0)
+                return;
+#if !NET8_0_OR_GREATER
+            if (!HasFirst(rank))
+            {
+                HigherRankElements<T, TFormatter>.Read(array, fresh, ref reader);
+                return;
+            }
+#endif
+            NinoRuns.Read<T, TFormatter>(ref First<T>(array), count, ref reader, prechecked: true);
+        }
+
+        // Given the array as its own type, whose rank tells the JIT where the lengths are: of an Array each is a call.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool HasLengths(int rank, Array array, in ArrayShape shape, ref byte lengths)
+        {
+            if (array.GetLength(0) != shape.A || array.GetLength(1) != shape.B ||
+                rank > 2 && array.GetLength(2) != shape.C || rank > 3 && array.GetLength(3) != shape.D)
+                return false;
+            for (int i = 4; i < rank; i++)
+            {
+                if (array.GetLength(i) != Length(ref lengths, i))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Reads the <paramref name="rank"/> lengths (false when the first is -1, for null) and checks them: rejects
+        /// negative lengths, lengths no array can have and more elements than bytes left (every element takes at least
+        /// <paramref name="minElementSize"/> bytes, <see cref="NinoElements.MinWireSize{T,TFormatter}"/>). The first length
+        /// alone is not checked against the remaining bytes: another dimension may be 0, so a single length says nothing
+        /// about the payload.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool TryReadShape(int rank, ref Reader reader, int minElementSize, out ArrayShape shape)
+        {
+            int header = rank * NinoWire.LengthSize;
+            ref byte lengths = ref reader.Peek();
+            int a;
+            if (!NinoLimits.LengthCapped && reader.Remaining >= header && (a = NinoUnsafe.Read<int>(ref lengths)) >= 0)
+            {
+                reader.UnsafeAdvance(header);
             }
             else
             {
-                // A null header ends at the first length. Preserve its checks before reading the tail.
+                // A null header ends at the first length. Preserve its checks before reading the others.
                 if (!reader.TryReadLength(0, out a))
                 {
                     shape = default;
                     return false;
                 }
-                tail = ref reader.ReadBlock(headerSize - NinoWire.LengthSize);
+
+                reader.ReadBlock(header - NinoWire.LengthSize);
             }
 
-            int b = NinoUnsafe.Read<int>(ref tail);
-            int c = rank > 2 ? NinoUnsafe.Read<int>(ref tail, NinoWire.LengthSize) : 1;
-            int d = rank > 3 ? NinoUnsafe.Read<int>(ref tail, 2 * NinoWire.LengthSize) : 1;
-            // Any sign bit or bit 30 requires an exact dimension check.
-            if (((a | b | c | d) & unchecked((int)0xC0000000)) != 0)
-                CheckDimensions(a, b, c, d);
+            int b = Length(ref lengths, 1), c = rank > 2 ? Length(ref lengths, 2) : 1, d = rank > 3 ? Length(ref lengths, 3) : 1;
+            int all = a | b | c | d;
+            // CoreCLR also rejects a shape that ends with a zero whose leading dimensions exceed this limit: each prefix is
+            // checked. A negative length makes the product meaningless and is rejected below.
             long total = (long)a * b;
             if (rank > 2)
+                total = Checked(total) * c;
+            if (rank > 3)
+                total = Checked(total) * d;
+            for (int i = 4; i < rank; i++)
             {
-                // Check each prefix before multiplying to keep the next product in range.
-                // CoreCLR also rejects a trailing-zero shape whose leading dimensions exceed this limit.
-                if (total > uint.MaxValue)
-                    NinoThrow.InvalidLength(int.MaxValue);
-                total *= c;
-                if (rank > 3)
-                {
-                    if (total > uint.MaxValue)
-                        NinoThrow.InvalidLength(int.MaxValue);
-                    total *= d;
-                }
+                int length = Length(ref lengths, i);
+                all |= length;
+                total = Checked(total) * length;
             }
 
-            // Once the final product fits in a uint, multiplying by the minimum wire size fits in a long.
+            // Any sign bit or bit 30 requires an exact check of each.
+            if ((all & unchecked((int)0xC0000000)) != 0)
+                CheckLengths(ref lengths, rank);
+            // Once the product fits in a uint, multiplying by the minimum wire size fits in a long.
             if (total > uint.MaxValue || total * minElementSize > reader.Remaining ||
                 NinoLimits.LengthCapped && total > NinoLimits.MaxCollectionLength)
                 NinoThrow.InvalidLength((int)Math.Min(total, int.MaxValue));
@@ -142,87 +337,88 @@ namespace Nino.Core
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static long Checked(long product)
+        {
+            if (product > uint.MaxValue)
+                NinoThrow.InvalidLength(int.MaxValue);
+            return product;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void CheckDimensions(int a, int b, int c, int d)
+        private static void CheckLengths(ref byte lengths, int rank)
         {
-            if (b < 0 || c < 0 || d < 0)
-                NinoThrow.InvalidLength(Math.Min(b, Math.Min(c, d)));
-            // Large dimensions may still fit the runtime limit.
-            int longest = Math.Max(Math.Max(a, b), Math.Max(c, d));
-            if (longest > NinoUnsafe.MaxArrayLength)
-                NinoThrow.InvalidLength(longest);
+            for (int i = 0; i < rank; i++)
+            {
+                if ((uint)Length(ref lengths, i) > NinoUnsafe.MaxArrayLength)
+                    NinoThrow.InvalidLength(Length(ref lengths, i));
+            }
         }
+    }
 
-        /// <summary>The first element of an array that is not empty, whatever its lower bounds: the others follow it in
-        /// row-major order.</summary>
+    /// <summary><c>T[,]</c>: both lengths (first is -1 for null), then the elements in row-major order.</summary>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.</remarks>
+    public struct Array2DFormatter<T, TFormatter> : INinoFormatter<T[,]>
+        where TFormatter : struct, INinoFormatter<T>
+    {
 #if NET8_0_OR_GREATER
-        /// <remarks>The runtime's check that an array of references holds <typeparamref name="T"/> itself is not made:
-        /// see <see cref="Reusable{TArray,T}"/>.</remarks>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref T First<T>(Array array) =>
-            ref Unsafe.As<byte, T>(ref MemoryMarshal.GetArrayDataReference(array));
-#else
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref T First<T>(T[,] array) => ref array[array.GetLowerBound(0), array.GetLowerBound(1)];
+        bool INinoFormatter.HasExternalWrite => true;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref T First<T>(T[,,] array) =>
-            ref array[array.GetLowerBound(0), array.GetLowerBound(1), array.GetLowerBound(2)];
+        bool INinoFormatter<T[,]>.TryWriteExternal(T[,] value, IBufferWriter<byte> buffer) =>
+            MultiDim.TryWriteRawExternal<T, TFormatter>(2, value, buffer);
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static ref T First<T>(T[,,,] array) =>
-            ref array[array.GetLowerBound(0), array.GetLowerBound(1), array.GetLowerBound(2), array.GetLowerBound(3)];
 #endif
-
-        /// <summary>
-        /// The first half of a heavy read (elements far larger in memory than on the wire): where the data could not
-        /// fill <paramref name="total"/> elements, they are read into a flat array grown as they are read, before the
-        /// ranked array is created, so short data never allocates it whole. Null where the data can fill them: the
-        /// caller creates the array and <see cref="ReadNew{T,TFormatter}"/> reads them in place.
-        /// </summary>
-        public static T[] ReadStaged<T, TFormatter>(int total, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
+        public void Serialize(T[,] value, ref Writer writer)
         {
-            T[] items = null;
-            if (!NinoElements.Fits(total, Unsafe.SizeOf<T>(), reader.Remaining))
-                NinoElements.ReadGrowing<T, TFormatter>(ref items, total, ref reader);
-            return items;
+            if (!writer.TryWriteNullLength(value))
+                MultiDim.Write<T, TFormatter>(2, value, ref writer);
         }
 
-        /// <summary>
-        /// The second half: the elements of the new array at <paramref name="first"/>, copied from
-        /// <paramref name="staged"/>, or read in place where <see cref="ReadStaged{T,TFormatter}"/> staged none.
-        /// </summary>
-        public static void ReadNew<T, TFormatter>(T[] staged, ref T first, int total, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
+        public void Deserialize(ref Reader reader, ref T[,] value) =>
+            MultiDim.Read<T[,], T, TFormatter, MultiDim.Rank2>(default, ref value, ref reader);
+    }
+
+    /// <summary><c>T[,,]</c>: the three lengths (first is -1 for null), then the elements in row-major order.</summary>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.</remarks>
+    public struct Array3DFormatter<T, TFormatter> : INinoFormatter<T[,,]>
+        where TFormatter : struct, INinoFormatter<T>
+    {
+#if NET8_0_OR_GREATER
+        bool INinoFormatter.HasExternalWrite => true;
+
+        bool INinoFormatter<T[,,]>.TryWriteExternal(T[,,] value, IBufferWriter<byte> buffer) =>
+            MultiDim.TryWriteRawExternal<T, TFormatter>(3, value, buffer);
+
+#endif
+        public void Serialize(T[,,] value, ref Writer writer)
         {
-            if (staged == null)
-            {
-                NinoRuns.Read<T, TFormatter>(ref first, total, ref reader, prechecked: true);
-                return;
-            }
-
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-            {
-                staged.AsSpan().CopyTo(MemoryMarshal.CreateSpan(ref first, staged.Length));
-                return;
-            }
-
-            for (int i = 0; i < staged.Length; i++)
-                Unsafe.Add(ref first, i) = staged[i];
+            if (!writer.TryWriteNullLength(value))
+                MultiDim.Write<T, TFormatter>(3, value, ref writer);
         }
 
-        /// <summary>Whether a value of <paramref name="shape"/> is read into <paramref name="array"/>: it has these
-        /// lengths, and is no array of a subtype, which the compiler takes for one of <typeparamref name="T"/> but which
-        /// cannot hold every value of it.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool Reusable<TArray, T>(TArray array, int rank, in ArrayShape shape) where TArray : class
+        public void Deserialize(ref Reader reader, ref T[,,] value) =>
+            MultiDim.Read<T[,,], T, TFormatter, MultiDim.Rank3>(default, ref value, ref reader);
+    }
+
+    /// <summary><c>T[,,,]</c>: the four lengths (first is -1 for null), then the elements in row-major order.</summary>
+    /// <remarks>Lower bounds are not stored. Newly allocated arrays are zero-based.</remarks>
+    public struct Array4DFormatter<T, TFormatter> : INinoFormatter<T[,,,]>
+        where TFormatter : struct, INinoFormatter<T>
+    {
+#if NET8_0_OR_GREATER
+        bool INinoFormatter.HasExternalWrite => true;
+
+        bool INinoFormatter<T[,,,]>.TryWriteExternal(T[,,,] value, IBufferWriter<byte> buffer) =>
+            MultiDim.TryWriteRawExternal<T, TFormatter>(4, value, buffer);
+
+#endif
+        public void Serialize(T[,,,] value, ref Writer writer)
         {
-            if (array == null || !typeof(T).IsValueType && array.GetType() != typeof(TArray))
-                return false;
-            var lengths = Unsafe.As<Array>(array);
-            return lengths.GetLength(0) == shape.A && lengths.GetLength(1) == shape.B &&
-                   (rank < 3 || lengths.GetLength(2) == shape.C) && (rank < 4 || lengths.GetLength(3) == shape.D);
+            if (!writer.TryWriteNullLength(value))
+                MultiDim.Write<T, TFormatter>(4, value, ref writer);
         }
+
+        public void Deserialize(ref Reader reader, ref T[,,,] value) =>
+            MultiDim.Read<T[,,,], T, TFormatter, MultiDim.Rank4>(default, ref value, ref reader);
     }
 }
