@@ -1,5 +1,5 @@
 using System;
-using System.Collections;
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -8,7 +8,7 @@ using Nino.Core.Internal;
 
 namespace Nino.Core
 {
-    /// <summary>Arrays of rank 5–32, with one length per dimension and row-major elements.</summary>
+    /// <summary>Arrays of rank 5–32, with one length per dimension and row-major elements (<see cref="MultiDim"/>).</summary>
     /// <remarks>
     /// Lower bounds are not stored. Newly allocated arrays are zero-based.
     /// Unity 2022.3 IL2CPP can fail to compile user code that names an array of rank 19 or higher.
@@ -17,142 +17,99 @@ namespace Nino.Core
         where TArray : class
         where TFormatter : struct, INinoFormatter<T>
     {
-        private static readonly int Rank =
+        private static readonly int ArrayRank =
             typeof(TArray).IsArray && typeof(TArray).GetElementType() == typeof(T) ? typeof(TArray).GetArrayRank() : 0;
 
-        private static int CheckedRank() =>
-            Rank >= 5 ? Rank : throw new InvalidOperationException(
-                "Nino: a higher-rank array formatter requires an array of its element type with rank 5 or higher.");
+        private static int Rank => ArrayRank >= 5 ? ArrayRank : throw new InvalidOperationException(
+            "Nino: a higher-rank array formatter requires an array of its element type with rank 5 or higher.");
 
+#if NET8_0_OR_GREATER
+        bool INinoFormatter.HasExternalWrite => true;
+
+        bool INinoFormatter<TArray>.TryWriteExternal(TArray value, IBufferWriter<byte> buffer) =>
+            MultiDim.TryWriteRawExternal<T, TFormatter>(Rank, Unsafe.As<Array>(value), buffer);
+
+#endif
         public void Serialize(TArray value, ref Writer writer)
         {
-            int rank = CheckedRank();
-            if (writer.TryWriteNullLength(value))
-                return;
-
-            var array = (Array)(object)value;
-            int count = array.Length;
-            int header = rank * NinoWire.LengthSize;
-#if NET8_0_OR_GREATER
-            if (count != 0 && NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-            {
-                int stride = NinoKind.Stride<T, TFormatter>();
-                ref byte destination = ref writer.ReserveLarge((uint)header + (ulong)(uint)count * (uint)stride);
-                WriteShape(array, rank, ref destination);
-                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref destination, header), ref MultiDim.First<T>(array), count);
-                return;
-            }
-#endif
-            WriteShape(array, rank, ref writer.Reserve(header));
-            if (count == 0)
-                return;
-#if NET8_0_OR_GREATER
-            NinoRuns.Write<T, TFormatter>(ref MultiDim.First<T>(array), count, ref writer);
-#else
-            var source = new LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>, LegacyItems.ArrayUntilEnd>(
-                array.GetEnumerator());
-            NinoGather.WriteItems<T, TFormatter, LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>,
-                LegacyItems.ArrayUntilEnd>>(ref source, count, ref writer);
-#endif
+            if (!writer.TryWriteNullLength(value))
+                MultiDim.Write<T, TFormatter>(Rank, Unsafe.As<Array>(value), ref writer);
         }
 
-        public void Deserialize(ref Reader reader, ref TArray value)
-        {
-            Span<int> lengths = stackalloc int[CheckedRank()];
-            if (!TryReadShape(ref reader, lengths, out int total))
-            {
-                NinoRecycler.Discard(ref value);
-                return;
-            }
+        public void Deserialize(ref Reader reader, ref TArray value) =>
+            MultiDim.Read<TArray, T, TFormatter, HigherRank>(new HigherRank(Rank), ref value, ref reader);
+    }
 
-            if (value != null && value.GetType() == typeof(TArray) && SameShape((Array)(object)value, lengths))
-            {
-                if (total != 0)
-#if NET8_0_OR_GREATER
-                    NinoRuns.Read<T, TFormatter>(ref MultiDim.First<T>((Array)(object)value), total, ref reader, prechecked: true);
-#else
-                    Fill((Array)(object)value, total, ref reader);
-#endif
-                return;
-            }
+    /// <summary>A rank known only at run time. Not generic over the array: code over those is shared, and would look
+    /// this type up for every call to it.</summary>
+    internal readonly struct HigherRank : MultiDim.IRank
+    {
+        public HigherRank(int rank) => Rank = rank;
 
-            T[] staged = null;
-            if (total != 0 && Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
-                staged = MultiDim.ReadStaged<T, TFormatter>(total, ref reader);
+        public int Rank { get; }
 
-            var created = Create(lengths.ToArray());
-            if (total != 0)
-            {
-#if NET8_0_OR_GREATER
-                MultiDim.ReadNew<T, TFormatter>(staged, ref MultiDim.First<T>(created), total, ref reader);
-#else
-                var target = new ArrayTarget(created);
-                if (staged != null)
-                    target.Add(staged.AsSpan(0, total));
-                else
-                    target.Read(total, ref reader);
-#endif
-            }
-
-            NinoRecycler.Replace(ref value, (TArray)(object)created);
-        }
+        public bool HasLengths(object array, ArrayShape shape, ref byte lengths) =>
+            MultiDim.HasLengths(Rank, Unsafe.As<Array>(array), shape, ref lengths);
 
 #if NET8_0_OR_GREATER && !NET10_0_OR_GREATER
         [UnconditionalSuppressMessage("AOT", "IL3050",
             Justification = "Generated callers name TArray explicitly, so the array type already exists.")]
 #endif
-        private static Array Create(int[] lengths) =>
+        public Array New<TArray, T>(ArrayShape shape, ref byte lengths)
+        {
+            var copy = new int[Rank];
+            for (int i = 0; i < copy.Length; i++)
+                copy[i] = MultiDim.Length(ref lengths, i);
 #if NET10_0_OR_GREATER
-            Array.CreateInstanceFromArrayType(typeof(TArray), lengths);
+            return Array.CreateInstanceFromArrayType(typeof(TArray), copy);
 #else
-            Array.CreateInstance(typeof(T), lengths);
+            return Array.CreateInstance(typeof(T), copy);
 #endif
-
-        private static void WriteShape(Array array, int rank, ref byte destination)
-        {
-            for (int dimension = 0; dimension < rank; dimension++)
-                NinoUnsafe.Write(ref destination, dimension * NinoWire.LengthSize, array.GetLength(dimension));
         }
-
-        private static bool TryReadShape(ref Reader reader, scoped Span<int> lengths, out int total)
-        {
-            total = 0;
-            if (!reader.TryReadLength(0, out int first))
-                return false;
-
-            ref byte tail = ref reader.ReadBlock((lengths.Length - 1) * NinoWire.LengthSize);
-            long product = 1;
-            for (int i = 0; i < lengths.Length; i++)
-            {
-                int length = i == 0 ? first : NinoUnsafe.Read<int>(ref tail, (i - 1) * NinoWire.LengthSize);
-                if ((uint)length > NinoUnsafe.MaxArrayLength)
-                    NinoThrow.InvalidLength(length);
-                lengths[i] = length;
-                product *= length;
-                // Validate each prefix before multiplying, including before a zero dimension.
-                if (product > NinoUnsafe.MaxArrayLength)
-                    NinoThrow.InvalidLength(int.MaxValue);
-            }
-
-            if (product * NinoElements.MinWireSize<T, TFormatter>() > reader.Remaining ||
-                NinoLimits.LengthCapped && product > NinoLimits.MaxCollectionLength)
-                NinoThrow.InvalidLength((int)product);
-            total = (int)product;
-            return true;
-        }
-
-        private static bool SameShape(Array array, ReadOnlySpan<int> lengths)
-        {
-            ref int first = ref MemoryMarshal.GetReference(lengths);
-            for (int i = 0; i < lengths.Length; i++)
-                if (array.GetLength(i) != Unsafe.Add(ref first, i))
-                    return false;
-            return true;
-        }
+    }
 
 #if !NET8_0_OR_GREATER
-        // Older runtimes expose no public ref to the first element of an arbitrary rectangular array.
-        // Go through Array's public API and keep the codec on the shared run loops.
+    /// <summary>The elements of an array of rank 5 or more where no public API gives a reference to the first: through
+    /// <see cref="Array"/>'s members, a chunk at a time, the codec still that of the run loops.</summary>
+    internal static class HigherRankElements<T, TFormatter> where TFormatter : struct, INinoFormatter<T>
+    {
+        public static void Write(Array array, ref Writer writer)
+        {
+            var source = new LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>, LegacyItems.ArrayUntilEnd>(
+                array.GetEnumerator());
+            NinoGather.WriteItems<T, TFormatter, LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>,
+                LegacyItems.ArrayUntilEnd>>(ref source, array.Length, ref writer);
+        }
+
+        public static void Put(Array array, ReadOnlySpan<T> items) => new ArrayTarget(array).Add(items);
+
+        public static void Read(Array array, bool fresh, ref Reader reader)
+        {
+            var target = new ArrayTarget(array);
+            if (fresh || NinoElements.ReadOverwrites<T, TFormatter>())
+                target.Read(array.Length, ref reader);
+            else
+                ReadOver(array, ref target, ref reader);
+        }
+
+        // Into the objects the array holds: they are taken out, read into and put back, a chunk at a time.
+        private static void ReadOver(Array array, ref ArrayTarget target, ref Reader reader)
+        {
+            var old = new LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>, LegacyItems.ArrayExact>(array.GetEnumerator());
+            var chunk = NinoGather<T>.Take();
+            var span = chunk.Span;
+            for (int left = array.Length; left > 0;)
+            {
+                int count = Math.Min(left, span.Length);
+                var part = span.Slice(0, count);
+                old.Fill(part);
+                NinoRuns.Read<T, TFormatter>(part, ref reader);
+                target.Add(part);
+                left -= count;
+            }
+            NinoGather<T>.Return(chunk, array.Length);
+        }
+
         private readonly struct ArrayTarget
         {
             private readonly Array _array;
@@ -200,31 +157,6 @@ namespace Nino.Core
                 }
             }
         }
-
-        private static void Fill(Array array, int length, ref Reader reader)
-        {
-            var target = new ArrayTarget(array);
-            if (NinoElements.ReadOverwrites<T, TFormatter>())
-            {
-                target.Read(length, ref reader);
-                return;
-            }
-
-            var old = new LegacyItems.Enumerated<T, LegacyItems.ArrayItem<T>, LegacyItems.ArrayExact>(array.GetEnumerator());
-            var chunk = NinoGather<T>.Take();
-            var span = chunk.Span;
-            for (int left = length; left > 0;)
-            {
-                int count = Math.Min(left, span.Length);
-                var part = span.Slice(0, count);
-                old.Fill(part);
-                NinoRuns.Read<T, TFormatter>(part, ref reader);
-                target.Add(part);
-                left -= count;
-            }
-            NinoGather<T>.Return(chunk, length);
-        }
-
-#endif
     }
+#endif
 }
