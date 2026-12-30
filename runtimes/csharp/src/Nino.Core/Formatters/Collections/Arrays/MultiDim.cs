@@ -108,34 +108,29 @@ namespace Nino.Core
         public static void Write<T, TFormatter>(int rank, Array value, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
+            // One reservation and one write of the lengths in the text: everything here is inlined into the caller of the
+            // serializer, and a second copy took what the budget had left for keeping the writer in registers.
             int count = value.Length, header = rank * NinoWire.LengthSize;
-            if (count == 0)
-            {
-                WriteLengths(rank, value, ref writer.Reserve(header));
-                return;
-            }
-
 #if !NET8_0_OR_GREATER
             if (!HasFirst(rank))
             {
                 WriteLengths(rank, value, ref writer.Reserve(header));
-                HigherRankElements<T, TFormatter>.Write(value, ref writer);
+                if (count != 0)
+                    HigherRankElements<T, TFormatter>.Write(value, ref writer);
                 return;
             }
 #endif
-            // Found before the lengths are written: 1 to 2 ns of a small array on an Apple M4.
-            ref T first = ref First<T>(value);
-            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
-            {
-                int stride = NinoKind.Stride<T, TFormatter>();
-                ref byte destination = ref writer.ReserveLarge((uint)header + (ulong)(uint)count * (uint)stride);
-                WriteLengths(rank, value, ref destination);
-                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref destination, header), ref first, count);
+            bool slots = NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot;
+            ref byte destination = ref slots
+                ? ref writer.ReserveLarge((uint)header + (ulong)(uint)count * (uint)NinoKind.Stride<T, TFormatter>())
+                : ref writer.Reserve(header);
+            WriteLengths(rank, value, ref destination);
+            if (count == 0)
                 return;
-            }
-
-            WriteLengths(rank, value, ref writer.Reserve(header));
-            NinoRuns.Write<T, TFormatter>(ref first, count, ref writer);
+            if (slots)
+                NinoElements.WriteBlock<T, TFormatter>(ref Unsafe.Add(ref destination, header), ref First<T>(value), count);
+            else
+                NinoRuns.Write<T, TFormatter>(ref First<T>(value), count, ref writer);
         }
 
         // The lengths up to four one by one, here and in the reads: the JIT does not unroll a loop over them.
@@ -196,25 +191,27 @@ namespace Nino.Core
                 return;
             }
 
-            // Of exactly this type: the compiler takes an array of a subtype for one too, but it cannot hold every element.
+            // Of exactly this type: the compiler takes an array of a subtype for one too, but it cannot hold every element
+            // (a value type has none).
             // As an object: of a TArray, shared code made calls of the comparison.
             var current = Unsafe.As<TArray, object>(ref value);
-            if (current != null && current.GetType() == typeof(TArray) && rank.HasLengths(current, shape, ref lengths))
+            bool fresh = current == null || !typeof(T).IsValueType && current.GetType() != typeof(TArray) ||
+                !rank.HasLengths(current, shape, ref lengths);
+            if (fresh)
             {
-                Fill<T, TFormatter>(rank.Rank, Unsafe.As<Array>(current), shape.Total, fresh: false, ref reader);
-                return;
+                if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
+                {
+                    NinoRecycler.Replace(ref value,
+                        Unsafe.As<TArray>(ReadHeavy<TArray, T, TFormatter, TRank>(rank, shape, ref lengths, ref reader)));
+                    return;
+                }
+
+                current = New<TArray, T, TRank>(rank, shape, ref lengths);
+                NinoRecycler.Replace(ref value, Unsafe.As<TArray>(current));
             }
 
-            if (Unsafe.SizeOf<T>() > NinoElements.Amplification && NinoKind<T, TFormatter>.Heavy)
-            {
-                NinoRecycler.Replace(ref value,
-                    Unsafe.As<TArray>(ReadHeavy<TArray, T, TFormatter, TRank>(rank, shape, ref lengths, ref reader)));
-                return;
-            }
-
-            var array = New<TArray, T, TRank>(rank, shape, ref lengths);
-            NinoRecycler.Replace(ref value, Unsafe.As<TArray>(array));
-            Fill<T, TFormatter>(rank.Rank, array, shape.Total, fresh: true, ref reader);
+            // Once for both: where the second did not fit into the inlining budget, the reader left its registers.
+            Fill<T, TFormatter>(rank.Rank, Unsafe.As<Array>(current), shape.Total, fresh, ref reader);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

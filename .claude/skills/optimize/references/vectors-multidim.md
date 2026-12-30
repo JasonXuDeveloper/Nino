@@ -44,7 +44,13 @@ Contents: [Rules](#rules), [One codec, a shell a rank](#one-codec-a-shell-a-rank
 - Pass a small shape struct by value, not by `in`: a reference to it keeps it in memory for the whole method. With
   these two and the bullet above, `string[2,2]` in place went from 3 ns behind the old code to 1 (M4, ten runs in
   random order beside a copy of the old build, which stayed within 2 %).
-- Find the first element before writing the lengths: 1.7 ns of an `int[2,2]` write became 0.6 (M4).
+- Keep one `Reserve`, one write of the lengths and one read of the elements in the text of the codec. A top-level call
+  inlines it all into *its caller*, and with a second copy (an early return for an empty array, a branch for slots, one
+  read for a kept and one for a new array) the budget ran out there: a call stayed, its `ref writer` put the cursor on
+  the stack. `int?[8,8]` wrote in 12.2 ns against 9.0, with one copy 8.8; `int[2,2]` 7.2, then 6.2 (the old code 6.6).
+  The formatter's own listing was the same instruction for instruction: list the method that calls the serializer
+  (`DOTNET_JitDisasm='*'`, the benchmark's lambda), and time each case in a process of its own, since cases run one
+  after the other showed 3 ns that were not there (`int[2,2,2,2]` new).
 
 ## Heavy reads
 
