@@ -110,6 +110,16 @@ Rules in short:
   `PolymorphicFooBase.__ReadRun` (4,528 to 4,436 bytes, eight stack accesses on both sides, Arm64 Tier 1).
   PolymorphicClassArray took 97.3 and 93.1 µs against 94.9 and 86.8 on the base in two local Quick runs.
   SimpleClasses took 21.3 and 23.0 µs against 21.7 and 21.2. All 251 benchmark output files matched (#355).
+- Move the cursor before a block's copy, and find the copy's step again from the count and its destination back from the
+  moved cursor (`Writer.Write<T>(ReadOnlySpan<T>)`, `ReserveText`). Why: a top-level call inlines all of it into its
+  caller, and what is live over the calls that hardly ever run (the growth, a copy past 64 bytes) has five registers on
+  x64: the size carried over the growth and the block's start carried over the copy were one too many each, and a value
+  without a register is stored where it is computed, so the path that always runs stored the cursor and loaded it again.
+  Evidence: `EmptyIntList` took 1.08 to 1.31 of the time before #631 on x64 runners. The caller there had 661 bytes and
+  12 stack accesses before #631, 577 and 6 after it, 566 and 1 now, none on the common path. Leave null on a cold arm of
+  its own: one reservation for null, nothing and a block (a count of -1) made that caller 487 bytes, but every inner
+  list 6 to 8 instructions and a taken branch longer (`NestedLists` 1.12 to 1.15 of the time before #631 on a local M4,
+  1.01 with null apart). The same rule for arrays: [vectors-multidim.md](vectors-multidim.md), "Keep one `Reserve`".
 
 ## NinoArrayBufferWriter and short copies
 

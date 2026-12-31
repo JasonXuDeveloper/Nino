@@ -19,7 +19,8 @@ Nino.UnitTests.Subset/       netstandard2.1 library of types the main suite need
 Nino.RuntimeTests/           one program (net10.0; net472, Mono's, with the netstandard2.1 builds, made where Mono is
                              installed) that CI's "Runtime internals" job runs on .NET (x64, Arm64, Arm32 under qemu,
                              Windows x64 and x86) and Mono:
-                             the same bytes everywhere, and every fast path through a runtime's internals taken
+                             the same bytes everywhere (through a foreign buffer writer too), and every fast path
+                             through a runtime's internals taken
                              (FastPaths: a row per startup flag of CollectionViews, HashTables, ConcurrentTables,
                              SortedSetNodes, ObjectTypes, HashTrees, SortedTrees and the tuples' field mirrors
                              (TupleFields1 to 7)); BclStructs.cs: every BCL struct
@@ -67,7 +68,9 @@ Serialization/               round trips of the public API: private members, cus
                              order and counts on every path, with Subset's CallbackTypes.cs); GoldenBytesTests pins the
                              wire format for every Nino.Core build (and seeds the fuzzer); AllocationTests: no box
                              anywhere (writes allocate nothing, reads only the objects they return, reads into a value
-                             nothing) over every shape of value
+                             nothing) over every shape of value; ForeignWriterTests: a buffer writer that is not Nino's
+                             own, with spans exact, longer, short and over the source, and which values are written
+                             into them without the scratch buffer
   Types/                     primitives, BCL types, DateTimeOffset, tuples and pairs, records, generics
   Strings/                   string encodings (StringEncodingTests) and UTF-8 on the wire (Utf8WireTests)
 Collections/                 arrays, BCL and user collections, empty ones, Stack/Queue through their arrays, the
@@ -88,9 +91,10 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              FlatTests.Blocks.cs: bools, raw structs and NinoNullable members in blocks, their checks
                              on every cut and bad flag; FlatTests.Raw.cs: raw-only classes nested as blocks in flat
                              bodies, against generated twins, reuse, every cut, subtypes and hostile headers read alike
-                             both ways; FlatTests.SplitBodies.cs: raw-only classes whose body lies in pieces, in runs,
-                             dictionaries and sets, growing at every byte, with nulls, reuse, data behind the run,
-                             every cut and bad flag; FlatTests.CalledParts.cs: bodies longer than one run loop has
+                             both ways, and INinoFixedBody only on bodies of one size; FlatTests.SplitBodies.cs:
+                             raw-only classes whose body lies in pieces, in runs, dictionaries and sets, growing at
+                             every byte, with nulls, reuse, data behind the run, every cut and bad flag;
+                             FlatTests.CalledParts.cs: bodies longer than one run loop has
                              locals for, whose parts are called; FlatTests.Cached.cs: runs reached through
                              CachedFormatter (another assembly's types) take the kernels and the run loop, the same
                              bytes, every cut; Untrusted mode in UntrustedModeTests), the prefetch of long top-level

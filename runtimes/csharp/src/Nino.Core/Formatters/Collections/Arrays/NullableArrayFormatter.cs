@@ -30,6 +30,11 @@ namespace Nino.Core
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<T?[], NullableArrayFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);
 
+        bool INinoFormatter.HasExternalWrite => true;
+
+        bool INinoFormatter<T?[]>.TryWriteExternal(T?[] value, IBufferWriter<byte> buffer) =>
+            NinoExternal.TryWriteCounted<T?, UnmanagedNullableFormatter<T>>(value, value == null, buffer);
+
         public void Serialize(T?[] value, ref Writer writer)
         {
             if (writer.TryWriteNullLength(value))

@@ -3,7 +3,7 @@ name: optimize
 description: "Nino's .NET and Unity optimization techniques, measured and kept, and how to read the machine code - the JIT's inlining budget, keeping the reader and writer in registers, direct calls instead of virtual dispatch, bounds checks, vector loops on x64 AVX-512/AVX2/SSSE3 and Arm64 tbl/ldp/stp, Unity's Burst kernels and IL2CPP's generated C++, the prefetch design of every runtime, asm.py and JitDisasm; Go, Rust and TypeScript are optimize-runtimes. Use when writing or reviewing a .NET hot path, before committing a change to a read or write path, when a .NET or Unity case got slower than main (compare the listings), or when a new trick is found (record it here). Triggers: optimize, hot path, inlining, AggressiveInlining, NoInlining, bounds check, RNGCHKFAIL, Unsafe.Add, Vector128/256/512, AVX-512, spills, asm.py, JitDisasm, Tier1, listing, Rosetta, virtual dispatch, megamorphic, prefetch, Burst kernel, IL2CPP C++, 变慢, 回归, 虚调用, 优化技巧, 性能优化, 边界检查, 机器码, 汇编, 内联, 向量化."
 metadata:
   internal: true
-  triggers: "x86 机器码, x64 机器码, x64 code, x86 code, cross JIT, GetArrayDataReference, Avx2, AdvSimd, Ice Lake, vpermb, tbl, shuffle, permute, 更快, 太慢, 这么慢, 慢的, 变快, 提速, 继续优化, 优化一下, 能否进一步优化, SIMD, 批量, 建表, 逐个添加, 字典读写, 多态, 循环, 数组拷贝, CPU 型号, cpu型号, 内核, 回退原路径, 预取, bulk, slower"
+  triggers: "x86 机器码, x64 机器码, x64 code, x86 code, cross JIT, GetArrayDataReference, Avx2, AdvSimd, Ice Lake, vpermb, tbl, shuffle, permute, 更快, 太慢, 这么慢, 慢的, 变快, 提速, 继续优化, 优化一下, 能否进一步优化, SIMD, 批量, 建表, 逐个添加, 字典读写, 多态, 循环, 数组拷贝, CPU 型号, cpu型号, 内核, 回退原路径, 预取, bulk, slower, foreign IBufferWriter, foreign writer, external writer, NinoExternal, WriteExternal, inlining budget, exceeds budget"
 ---
 # Optimization techniques
 
@@ -261,12 +261,12 @@ says which CPUs and cases moved.
   copied at the relevant width threshold, into existing values checked before stores, so a rejected read leaves an existing array as it was
   (vectors-checks.md, the fused bullet). Write a collection that keeps each element in a node or a slot of its own from
   there (`NinoNodes.Write`), neither gathered first nor through an enumerator; #355 had sent them all through the gather
-  seam. The collection says only where its next element lies, an `INinoNodeWalk` struct; the element picks the loop: one
-  reservation for a fixed size, rows on the stack for tuples with references, the writer's cursor or the formatter for
-  the rest. Describe a tree by its offsets and its empty node (`INinoTreeNodes`, nothing in it generic over the element)
-  and hand it to `NinoTreeWalk`; lay the node of a chain out as `NinoChainNode<T>` and hand the chain to
-  `NinoGathered.WriteChain` or `WriteChainReversed`, its read to `ReadChain`: Nino.Immutable has no loop of its own. The
-  numbers of each choice are in [nodes.md](references/nodes.md). Gather
+  seam. The collection gives only its next node and the element's place in it, an `INinoNodeWalk` struct; the element
+  picks the loop: one reservation for a fixed size, rows on the stack for tuples with references, the writer's cursor or
+  the formatter for the rest. Describe a tree by its offsets and its empty node (`INinoTreeNodes`, nothing in it
+  generic over the element) and hand it to `NinoTreeWalk`; lay the node of a chain out as `NinoChainNode<T>` and hand
+  the chain to `NinoGathered.WriteChain` or `WriteChainReversed`, its read to `ReadChain`: Nino.Immutable has no loop
+  of its own. The numbers of each choice are in [nodes.md](references/nodes.md). Gather
   (`NinoGather.Write` over an `INinoGatherSource<T>`) only what has nothing but an enumerator or
   `ICollection<T>.CopyTo`, and a long chain written from its end. Walk through the collection's fields where a startup
   check proves them, else its struct enumerator, never `IEnumerable<T>` (two interface calls per element: 1,000 ints of
@@ -383,8 +383,8 @@ says which CPUs and cases moved.
   source in memory (asm.py: 57 to 65 stack accesses by value, 60 to 65 by reference).
 - Keep eligibility for a checked collection storage path independent of the element kind. Let the shared run
   select its kernel after the storage is open. A `ConcurrentStack<T>` snapshot can use the same proved chain
-  for references and composite values as for raw values, the nodes of the nonraw ones saved on the stack and written
-  last first (`NinoNodes.WriteChainReversed`).
+  for references and composite values as for raw values, and the one write of a chain from its end
+  (`NinoNodes.WriteChainReversed`).
 - **Keep `NinoRuns`' kernel order; a new layer takes its place in it, never a test before it** (#355, item L of the
   unification review). Write (`NinoRuns.Write`): (1) a fixed stride (`NinoKind.Stride`: raw, slot, block, a set's or
   map's entries without references; a row, or no free entry) as one block, one reservation; (2) strings and UTF-8
@@ -697,12 +697,18 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   decisions. Evidence (`LockstepFrames` write, #587): none of its Tier1 methods was compiled with minopt; the cross JIT
   below compiled that case's loops, which return a `Span<byte>`, and the methods calling them without optimization, and
   the listing read as a slower program. Without `ROSETTA_ADVERTISE_AVX=1` the listing is a machine's with SSE4.2. The
-  last `(Tier1)` listing of a method is the one that runs. Take times from an x64 runner: Rosetta runs a translation.
+  last `(Tier1)` listing of a method is the one that runs, unless it is inlined: an `AggressiveInlining` loop also gets
+  a Tier1 listing of its own, for the calls its caller made while still unoptimized, so read it inside the caller
+  (`WriteItemsInline` in `WriteFixedRow`: 19 instructions an element in its own listing, 18 in the one that runs).
+  Take times from an x64 runner: Rosetta runs a translation.
   Check that the case's method is there as `(Tier1)`: on a busy Mac five seconds were not enough to get there (a
   time a hundred times the usual one says so too), and then give it 15.
   Delete `<out.asm>` before each run: `DOTNET_JitStdOutFile` appends, and a method of the build before reads as one of
   this build. Compare a loop by what it does per element (stack accesses, calls, stores a load waits for), not by the
   method's length.
+- Do not read Zen 5's cycles from llvm-mca: `-mcpu=znver5` is its Zen 4 model (LLVM 23.1.2 prints the same for both),
+  which stores one 8-byte word a cycle where Zen 5 stores two. It gave three loops 5.01 cycles an element that took
+  800, 898 and 900 ns there (`GenericBoxes`).
 - For AVX-512, which Rosetta lacks, use the matching cross JIT (`asm/cross-jit.sh`) in a private .NET runtime copy.
   A short-copy change (88315b4c) grew `ToArray` from 205 to 412 x64 bytes, or 478 with AVX2 and AVX-512
   disabled, while the x64 serialization caller's normalized listing stayed identical.
@@ -714,7 +720,7 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   both hold all their Tier1 methods.
   Leave the profile on (`DOTNET_TieredPGO`) for a loop with a cold call in it. Without one, as in NativeAOT, the
   registers go to the cold path as well: the write of a `LinkedList<string>` read 60 instructions and 7 stack accesses
-  an element without a profile and 50 and 2 with it (`NinoNodes.WriteEach`).
+  an element without a profile and 50 and 2 with it (the loop that is `NinoNodes.WriteItems` now).
 
 
 - x64: `--asm` of `runtimes/csharp/benchmarks/asm/asm.py`, once per ISA (`DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`).
@@ -772,7 +778,15 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   1,320 bytes, 19 calls each, ran 12 % apart because one advanced `[reader+8]` and `[reader+18]` for every nullable
   member, a chain of store-to-load forwards, where main held both in registers.
 - Timings on a shared machine vary by ±15 %: read the code before trusting a local difference, and take the decision
-  from runners (`benchmark`). The wire format must not change unless that is the point: compare the bytes.
+  from runners (`benchmark`). The wire format must not change unless that is the point: compare the bytes. A local
+  regression that repeats in every round can still come from one profile: time the case again among other sizes before
+  looking for its cause. 100 wide structs of a `ConcurrentStack` took 1.06 to 1.13 of the time in the three rounds of
+  one sweep under Rosetta, with 10 % more instructions, and .96 to 1.03 in the four of the next; the loop's Tier1
+  listing was the same in both builds.
+- **Compile a timing host's own loop `AggressiveOptimization`, as BenchmarkDotNet's is.** Replaced on the stack after
+  1,000 calls, the loop inlines a small case through its delegate before the case's classes are initialized and its
+  profile is there, and keeps that code however long the warm-up. 24 ints of a `ConcurrentStack` took 643 instructions
+  instead of 289 after six seconds, and a change read as 1.15 times the old code's time where it takes .96.
 
 ## Owned elsewhere
 
