@@ -235,6 +235,8 @@ reusing is written down before the task ends, in the same series of commits as t
   that nobody touched for three days, at midnight, and one swept a worktree's `.git` link and 1,684 files. Get such a
   worktree back with `git worktree repair <path>`, then `git ls-files -z -d | xargs -0 git checkout --`; never
   `git worktree prune` or `git checkout -- .` before that.
+  In zsh write `${sha}:path`, never `$sha:path`: `:r`, `:h`, `:t` and `:e` behind a variable are modifiers, and
+  `$sha:runtimes/...` cut a commit's benchmarks out and a push's target apart.
   Remove each experiment's worktree and temporary builds once its timing is done (keep uncommitted source changes,
   live processes and inputs other runs still use), then check the paths are gone; branches go when their pull request
   has merged (`housekeeping`). In

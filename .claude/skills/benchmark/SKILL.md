@@ -303,7 +303,10 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
    identical Tier1 code (x64 apart from loop-alignment padding, Arm64 through the cross JIT) `NinoSerializeTupleList`
    was 1.01 against round 105's base on EPYC 7763 in the full suite (n=20, both sides 209-216 ns) and 1.21 in a
    13-case line (n=72: base 190, head 210 or 245 ns), 0.98 and 1.39 on Xeon 6975P (base 69 or 98, head 97), 1.035 and
-   1.065 on Neoverse-N2 (runs 41364890698, 41399172268). In Rust the draw can follow the side too, and a twin case
+   1.065 on Neoverse-N2 (runs 41364890698, 41399172268). To tell such a draw from a change, compile the case in six
+   processes a side (`asm/loop` under Rosetta) and compare the set and the order of the instructions:
+   `NinoSerializeJaggedInts` read 1.15 on one 8370C (#643, run 53010652524) with the same 225 instructions in all
+   twelve, in block orders both sides drew, one of which took 350 ns for 250 to 266. In Rust the draw can follow the side too, and a twin case
    shows whether the one function that changed is the cause (references/runners.md, One binary, two speeds).
    Before you call a regression on a block copy of a few KB real, time both commits with the data at every place in a
    cache line: a process allocates its fixtures in one order, so each build reads them from one fixed place, round after

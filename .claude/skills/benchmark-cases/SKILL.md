@@ -258,3 +258,8 @@ after it, and none under UTC.
 ci.yml runs the first two and the schema check, runtimes.yml the Go, Rust and TypeScript benches on every case, and
 unity.yml's benchmark run (dispatched with `benchmark: true`) the Unity player; a case missing from a report there is
 the harness's reason on stderr, never silence.
+
+- To time a Go write into a tight buffer, give it the text's room and less than `wireSlack` more: one of exactly the
+  size a value took is grown before the write, and the case times the roomy path. The first `BenchmarkWriteText` read
+  the same in both (run 53021626309); with the right size, 60 bytes of Cyrillic took 2.11 of the time on a Neoverse-V3
+  (run 53027404208).
