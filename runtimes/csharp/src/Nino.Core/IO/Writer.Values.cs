@@ -109,7 +109,7 @@ namespace Nino.Core
         {
             if (value != null)
                 return false;
-            WriteNullLength();
+            UnsafeWrite(NinoWire.NullLength);
             return true;
         }
 

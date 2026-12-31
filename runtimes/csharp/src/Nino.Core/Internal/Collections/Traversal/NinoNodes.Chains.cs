@@ -374,7 +374,7 @@ namespace Nino.Core.Internal
         {
             row = FillRow(row, length, ref node, end, out int filled);
             if (node == end && after == 0)
-                NinoRuns.WriteCounted<T, TFormatter>(MemoryMarshal.CreateReadOnlySpan(ref row->Value, filled),
+                NinoCollections.WriteSpan<T, TFormatter>(MemoryMarshal.CreateReadOnlySpan(ref row->Value, filled),
                     ref writer);
             else
                 WriteLonger<T, TFormatter>(node, end, after, ref row->Value, filled, ref writer);
