@@ -115,31 +115,35 @@ namespace Nino.Core.Internal
         public QueueSlotWalk(Snapshot* snapshot)
         {
             _snapshot = snapshot;
-            _size = snapshot->Fields.Size;
+            _end = _size = snapshot->Fields.Size;
             _slots = null;
-            _at = _end = 0;
+            _at = 0;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte TakeValue()
+        public bool TryTake(out object node)
         {
-            nint at = _at;
+            nint at = _at + _size;
             if (at == _end)
             {
-                object slots = _snapshot->NextRow();
-                if (slots == null)
-                    return ref Unsafe.NullRef<byte>();
-                _slots = slots;
+                node = _snapshot->NextRow();
+                if (node == null)
+                    return false;
+                _slots = node;
                 at = _snapshot->First * _size + _snapshot->Fields.Item;
                 _end = at + _snapshot->Row * _size;
             }
 
-            _at = at + _size;
-            return ref ObjectFields.At<byte>(_slots, at);
+            _at = at;
+            node = _slots;
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public readonly ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+        public readonly ref byte Value(object node) => ref ObjectFields.At<byte>(node, _at);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly ref byte Key(object node, nint offset) => ref ObjectFields.At<byte>(node, _at + offset);
     }
 
     /// <summary>A queue's segments: written from CoreLib's own snapshot of them, and read into.</summary>
