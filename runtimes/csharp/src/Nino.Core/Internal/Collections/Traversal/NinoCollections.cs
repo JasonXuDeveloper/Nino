@@ -313,7 +313,7 @@ namespace Nino.Core.Internal
             }
 #endif
 
-            NinoRuns.WriteCounted<T, TFormatter>(values, ref writer);
+            NinoRuns.Write<T, TFormatter>(NinoRun.Of(values), true, true, values.Length, ref writer);
         }
 
         /// <summary>Reads a new <c>T[]</c> (null for a null length).</summary>

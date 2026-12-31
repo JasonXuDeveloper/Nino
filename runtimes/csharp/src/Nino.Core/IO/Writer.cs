@@ -21,7 +21,7 @@ namespace Nino.Core
 
         // The buffer and the position, per target (see Reader): .NET 8+ keeps a cursor (the next byte, a ref field,
         // and the free bytes from it on), netstandard the buffer and a position. Only the "Cursor" section below reads
-        // them.
+        // them, and what hands them to a loop and takes them back (FreeSpace to UnsafeSetCursor).
 #if NET8_0_OR_GREATER
         private ref byte _cur;
         private int _avail;
@@ -68,7 +68,7 @@ namespace Nino.Core
             SetBuffer(buffer.Buffer, position);
         }
 
-        // ---- Cursor: the buffer and the position, per target. Nothing else reads the fields above.
+        // ---- Cursor: the buffer and the position, per target.
 
         /// <summary>Writes into <paramref name="buffer"/> from <paramref name="pos"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -120,6 +120,18 @@ namespace Nino.Core
             target._buffer = _buffer;
             target._pos = _pos;
 #endif
+        }
+
+        /// <summary>
+        /// Gives <paramref name="source"/>, which <see cref="CopyTo"/> made this copy of, what writing whole values
+        /// changes: the position and the context. As many bodies and regions are open after them as before, and the two
+        /// counts, held in registers for the way back, left a loop none for its own values.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal readonly void ReturnTo(ref Writer source)
+        {
+            source.UnsafeSetFree(UnsafeFree);
+            source._context = _context;
         }
 
         /// <summary>The next byte.</summary>
@@ -242,19 +254,23 @@ namespace Nino.Core
 #endif
 
         /// <summary>Makes room for <paramref name="size"/> bytes and returns a reference to the first one.</summary>
+        // Nothing but the owner lives across the call, which leaves the position there: a cursor or a position in a local
+        // takes a register that every write then saves and restores, though few grow (a push and a pop each, and on x64
+        // one more pair to align the stack: System.Version's four ints 1.09 to 1.3 of the time, #587).
+        // The two statements of UnsafeGrowAt, not a call of it: one level more under a null collection's length, a
+        // formatter's deepest write, and the JIT leaves SetBuffer a call, whose writer's address keeps the caller's
+        // writer in memory for every other write too.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ref byte Ensure(int size)
         {
             if ((uint)size > (uint)Avail)
-                Grow(size);
+            {
+                GrowAt(_owner, Avail, 0, size);
+                SetBuffer(_owner.Buffer, _owner.Index);
+            }
+
             return ref Cur;
         }
-
-        // Nothing but the owner lives across the call, which leaves the position there: a cursor or a position in a local
-        // takes a register that every write then saves and restores, though few grow (a push and a pop each, and on x64
-        // one more pair to align the stack: System.Version's four ints 1.09 to 1.3 of the time, #587).
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void Grow(int size) => UnsafeGrowAt(Avail, 0, size);
 
         /// <summary>
         /// The free part of the buffer (<paramref name="available"/> bytes from the position), for a loop out of line
@@ -264,8 +280,15 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ref byte FreeSpace(out int available)
         {
+#if NET8_0_OR_GREATER
+            // The fields, here and in UnsafeSetFree: a list of lists writes its inner rows as deep as the JIT inlines,
+            // where each property left was a call for every row.
+            available = _avail;
+            return ref _cur;
+#else
             available = Avail;
             return ref Cur;
+#endif
         }
 
         /// <summary>Advances past <paramref name="count"/> bytes written into <see cref="FreeSpace"/>.</summary>
@@ -300,8 +323,15 @@ namespace Nino.Core
         /// <summary>Moves to the start of <paramref name="free"/>, all that is free in the buffer, which may have
         /// become another.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void UnsafeSetFree(ReadOnlySpan<byte> free) =>
+        internal void UnsafeSetFree(ReadOnlySpan<byte> free)
+        {
+#if NET8_0_OR_GREATER
+            _cur = ref MemoryMarshal.GetReference(free);
+            _avail = free.Length;
+#else
             UnsafeSetCursor(ref MemoryMarshal.GetReference(free), free.Length);
+#endif
+        }
 
         /// <summary>A writer at the start of <paramref name="free"/>, all that is free in the buffer of
         /// <paramref name="owner"/>, for bodies that open no class body.</summary>

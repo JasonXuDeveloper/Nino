@@ -62,7 +62,16 @@ where that is so, and its x64 sizes are listings, not throughput.
   and their interceptors) sat at the leaves of the cold growth path `Ensure` -> `Grow` -> `SetBuffer`, its `Span<byte>`
   conversion and `MemoryMarshal.GetReference`; `MemoryMarshal.GetArrayDataReference` with a null test took both levels
   out and left none (13 -> 0), and calling `RuntimeHelpers.IsReferenceOrContainsReferences` directly instead of the
-  `NinoUnsafe` forwarder took one level out of every use (TC=0 `too deep` 104 -> 54). Find the chain from the leaf
+  `NinoUnsafe` forwarder took one level out of every use (TC=0 `too deep` 104 -> 54). In a row of collections the
+  deepest chain was the growth in front of a null one's single byte (`TryWriteNullLength` -> `WriteNullLength` ->
+  `UnsafeWrite` -> `Reserve` -> `Ensure` -> `Grow` -> `SetBuffer`), and one cold call at its end took the writer's
+  address, which kept the writer in memory for the whole loop: with `Ensure` holding the growth itself and the null's
+  write one level less, 32 pairs of an `int` and a list in a class's `List<>` went from 63 to 43 ns and from 111 to 11
+  stack accesses (.NET 11, local M4), and the suite's writes from 200 distinct `too deep` pairs to 39. Five roots that
+  exceed their budget with and without it (two union formatters, the interceptors of a generic polymorphic base, an
+  `ImmutableArray<int>` and an `int?[,]`) only swapped which call is left where the budget ends (`Writer.Ensure` or
+  `Flush` for a part of the growth or `NinoWriteContext.Return`) and took 0.93 to 1.03 of the time: time such a listing
+  before cutting further. Find the chain from the leaf
   that failed: the release runtime's events name the root as the inliner, so look for the helper whose leaves fail. The
   opposite trade measured worse: writing the 64-bit test out in `NinoUnsafe.Read<T>` so the JIT folds it at import
   removed about 4,000 `ReadBytes` candidates (no budget charged for them) but added a byte of IL per `Read`, and five
@@ -180,6 +189,28 @@ where that is so, and its x64 sizes are listings, not throughput.
   call (`MixedPairsNullableRaw` 1.49 on .NET 11), the size or 0 returned and tested (`NullableFieldsArray` 1.55 on
   .NET 8, which follows a returned `bool` through its branch and not a number), the branch inside the shared member
   write (`NullableFieldsArray` back at 1.00).
+- **Write an element's items at their places behind one check of its room, and step the cursor once, by hand**
+  (`NinoNodes.WriteItems`, as `NinoItemRuns` writes a run), and store a raw value through the place itself
+  (`NinoStructItem`, not `NinoScalarCursor`). Why: `cursor.Advance(Write(ref cursor, ...))` puts the cursor's address on
+  the evaluation stack before the call, and the dispatch of a raw value has arms that take it and are dead for the type.
+  The JIT drops both only after it chose the locals it keeps in memory, so the place and the bytes left were loaded and
+  stored three times an element, each load waiting for the store before it. Evidence
+  (claude/node-walks), 1,000 `<int, string>` pairs of a `ConcurrentDictionary` over the time before #634: 1.08 with a
+  check and a step for each item, .82 with one of each, .57 with the `int` stored directly too (x64 .97, .79, .58); of
+  a `SortedDictionary` .76, .55 and .48 (.44, .36, .29). Building the cursor from values as well changed nothing.
+- **Pick what a loop calls for each element outside it, so that no class is among the loop's type arguments**
+  (`NinoNodes.WriteAtCursor` hands `WriteItems` the two items, as `NinoItems.Write` does a pair's). Why: a loop over
+  `<TKey, TValue, ...>` is one code for every class, and a generic method it calls over the class needs a lookup there.
+  .NET 8 inlines no such call: two lookups and two calls through a pointer an element, the cursor in memory. .NET 11
+  does inline it, so nothing but .NET 8 shows the loss. Evidence (claude/node-walks, .NET 8, over the time before #634):
+  1,000 strings of a `LinkedList` 1.41 with the items picked in the loop, .78 so, `<int, string>` pairs of a
+  `ConcurrentDictionary` 1.25 and .53; on .NET 11 one string .41 and .36, 1,000 .76 and .74.
+- **Call a generic method of an interface from the out-of-line loop itself, never from a helper that is to be inlined
+  into it** (`INinoFixedItem.Write<TWalk>` in `NinoNodes.WriteFixed`). Why: .NET 8 inlines no method whose code makes
+  such a call, on an exact struct and marked `AggressiveInlining` too (its inlining events say "generic virtual"), while
+  the generic method itself is inlined into the loop. What the helper takes by reference then lies in memory. Evidence
+  (as above): 1,000 `int` pairs of a `ConcurrentDictionary` 1.59 with the loop in a helper, .67 without; level on
+  .NET 11.
 - **Count the levels a wrapper adds to a path that nests**: the JIT inlines at most 20, and a class in a class in a
   class takes the path from a member to its parts three times. Why: two wrappers per class (an entry that only builds
   the cursor, a helper that puts the position back) left the innermost block's copies and checks as calls, about 85
@@ -520,20 +551,28 @@ where that is so, and its x64 sizes are listings, not throughput.
   string property read into a run went to the stack through a checked write barrier, was loaded back and stored with
   the real one: 15,827 -> 13,832 cycles for 100 new objects of six string properties, 11 checked barriers -> 1 (main
   14,017; local M4).
+- **Write a helper whose result is an argument as one `return` of an expression with no call in it** (the BCL's
+  intrinsics are none). Why: the JIT puts such an inlinee's expression where its result is used, so it runs after
+  whatever the caller evaluates before it, the allocation of a `new` included. A second `return`, a call that is
+  inlined in turn (its `this` is the address of a field) or a call that stays makes statements that run before the
+  whole expression, and what they form lives over the allocation, on x64 on the stack. Evidence (claude/node-walks),
+  `new LinkedListNode<int>(items.Load(i))` an element on x64: 20 instructions and no stack access where `Load` is one
+  `Unsafe.ReadUnaligned` from a reference it keeps, 22 and 2 where it asked its reader for the place.
+  `NinoUnsafe.Read<T>` has two returns, so it is not for this use.
 - **Let nothing but one object live across a cold call of a method that every write inlines**, and have the call leave
-  the rest in that object. Why: a local that lives across any call takes a register the method then saves and restores on
-  every path, on x64 with a second push to align the stack. Evidence (#587): `Writer.Grow` kept its position over the
-  call that grows the buffer; left in `NinoArrayBufferWriter.Index` instead, the top-level write of a `Version` lost two
-  pushes and two pops, and went from 1.25, 1.33 and 1.09 of the base's time to 1.11, 1.11 and 1.04 (Xeon 8573C, EPYC
-  9V45, 9V74; runs 52490327832 and 52501728093). A struct passed by value is such a local too: `NinoDirect.WriteFixed`
-  writes a block from where it is, since `Serialize`'s copy was promoted into five registers which every write then
-  saved for the growth's sake: a block of 15 bytes took 1.06-1.40 times as long on .NET 8, and one with a nested block
-  now takes half of the time there and 0.44 on .NET 11 (#638; local M4). The test in front is the kind's
-  `static readonly` field: on `default(TFormatter).FixedSize`, a call, both arms were imported. Behind such a call read
-  the object's fields again where they are used, not back into the locals the test read: the JIT chooses one register
-  for a local from its first store to its last read, a saved one if a call lies between, even where the path through
-  the call stores it anew. The array and the index as locals took two saved registers more than both fields read twice:
-  62 instructions and 6 stack accesses against 59 and 4, on x64 55 against 49 (.NET 11).
+  the rest in that object. Why: a local that lives across any call takes a register the method then saves and restores
+  on every path, on x64 with a second push to align the stack. Evidence (#587): the writer's growth (`Writer.Ensure`
+  now) kept its position over the call that grows the buffer; left in `NinoArrayBufferWriter.Index` instead, the
+  top-level write of a `Version` lost two pushes and two pops, and went from 1.25, 1.33 and 1.09 of the base's time to
+  1.11, 1.11 and 1.04 (Xeon 8573C, EPYC 9V45, 9V74; runs 52490327832 and 52501728093). A struct passed by value is such
+  a local too: `NinoDirect.WriteFixed` writes a block from where it is, since `Serialize`'s copy was promoted into five
+  registers which every write then saved for the growth's sake: a block of 15 bytes took 1.06-1.40 times as long on .NET
+  8, and one with a nested block now takes half of the time there and 0.44 on .NET 11 (#638; local M4). The test in
+  front is the kind's `static readonly` field: on `default(TFormatter).FixedSize`, a call, both arms were imported.
+  Behind such a call read the object's fields again where they are used, not back into the locals the test read: the JIT
+  chooses one register for a local from its first store to its last read, a saved one if a call lies between, even where
+  the path through the call stores it anew. The array and the index as locals took two saved registers more than both
+  fields read twice: 62 instructions and 6 stack accesses against 59 and 4, on x64 55 against 49 (.NET 11).
 - Leave the buffer's length in the array, not in a field beside it as well (dropped, #587): one load less at a writer's
   creation and flush measured 0.88 to 1.05 of the smallest writes without a pattern by CPU (run 52501728093), for a
   second field every change of the buffer has to keep right. Telling the position from the cursor took the same load
@@ -717,8 +756,9 @@ where that is so, and its x64 sizes are listings, not throughput.
   every method in it twice against the locals. In a path that nests, every level pays for its dead arms again: the
   block arm of `NinoRuns.Write` behind `NinoKind.Stride<T, TFormatter>() > 0` alone, which folds only once it is
   inlined, spent 60 to 75 inlinees a level, and the write of a `List<List<string>>` in a class ended in calls. With
-  `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan`, one `WriteNested` a hook and one level
-  less in front of the loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4).
+  `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan` and one level less in front of the
+  loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4); the levels that were left, a hook for each list,
+  went later (jit-collections.md, "Send a row through its elements' own loop").
   An address the dead branch takes counts too: once a branch imported that way calls an instance method of a struct
   out of line, or passes a local by `ref`, that struct or local lives in the stack for every type. Evidence
   (`NinoReads.Next`, claude/lead-hashes, M4, .NET 11): with `NinoKind.Of<T, TFormatter>() == Slot` in front of the
@@ -739,6 +779,10 @@ where that is so, and its x64 sizes are listings, not throughput.
   block arm was inlined for types that never take it. Written out in the `if`, a `KeyValuePair<int, string>` to a new
   array took 304 instructions instead of 368, an `(int, string)` 303 instead of 378 (#638, .NET 10, the smallest
   caller); the class tuples kept the property: written out, the test cost them 9 to 22 instructions.
+  The caller's `ref Writer` is such an address: `NinoFlat.WriteSealedRow` chose between two writes of a row by
+  `FixedBytes == WriteSpace`, two inlined getters of one struct, and the arm that never ran kept the whole writer in
+  memory: `BclArray32`'s caller had 887 bytes, 64 stack accesses and 8 calls on x64. With the marker in the `if`
+  (`typeof(INinoFixedBody).IsAssignableFrom(typeof(TLayout))`, which folds while it is imported) it had 525, 9 and 6.
 - Decide "copy memory" against "convert" by a `static readonly` computed before Tier1 (`NinoLayout<T>.IsCanonical`,
   `CopiesAsIs`, `HasPadding`, `Size`), so the common platform (64-bit CoreCLR) pays nothing and every other one adapts
   to it (the owner's rule: 32-bit adapts to 64-bit, never the reverse). Prove it with JitDisasm of a scratch program

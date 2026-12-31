@@ -50,6 +50,7 @@ namespace Nino.Benchmark
         [
             ProtoFile.TopLevel<(byte, int)[]>("ByteIntPairList"),
             ProtoFile.TopLevel<(double, long, double, float, byte)[]>("FiveTupleList"),
+            ProtoFile.TopLevel<(int, List<int>)[]>("IntListTupleList"),
             ProtoFile.TopLevel<(int, long)[]>("IntLongPairList"),
             ProtoFile.TopLevel<Box<long>[]>("GenericBoxList"),
             ProtoFile.TopLevel<ConcurrentDictionary<int, int>>("IntMap"),
@@ -59,6 +60,7 @@ namespace Nino.Benchmark
             ProtoFile.TopLevel<HashSet<int>>("IntList"),
             ProtoFile.TopLevel<HashSet<string>>("StringList"),
             ProtoFile.TopLevel<InventoryItem[]>("InventoryItemList"),
+            ProtoFile.TopLevel<KeyValuePair<int, List<int>>[]>("IntListPairList"),
             ProtoFile.TopLevel<KeyValuePair<int, int>[]>("IntPairList"),
             ProtoFile.TopLevel<LinkedList<int>>("IntList"),
             ProtoFile.TopLevel<List<(int, long)>>("IntLongPairList"),

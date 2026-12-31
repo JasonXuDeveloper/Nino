@@ -8,6 +8,7 @@ using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 using Nino.UnitTests.Et;
 using Nino.UnitTests.Subset.Blocks;
+using Nino.UnitTests.Subset.Flat;
 using static Nino.UnitTests.Rt;
 using RootFormatter = NinoGen.Nino_UnitTests_DispatchRootFormatter;
 
@@ -168,7 +169,13 @@ namespace Nino.UnitTests
             Each(Root);                                                    // a polymorphic base: its run loop
             Each(i => (i, Root(i)));                                       // a composite of one
             Each(i => new RunBox<DispatchRoot> { Id = i, Value = Root(i) });
+            Each(i => i % 4 == 2 ? null : new FlatLeaf { Id = i, Name = "leaf " + i }); // a flat class that is not sealed
+            Each(Ints);                                                    // a collection in each of them
+            Each(i => new KeyValuePair<int, List<int>>(i, Ints(i)));       // composites that hold one
+            Each(i => ("s" + i, Ints(i)?.ConvertAll(n => "v" + n)));
         }
+
+        private static List<int> Ints(int i) => i % 7 == 3 ? null : Enumerable.Range(i, i % 7).ToList();
 
         /// <summary>
         /// Each collection of <typeparamref name="T"/>, at several sizes, writes what a <c>T[]</c> of its elements in

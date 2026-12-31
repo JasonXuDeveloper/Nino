@@ -438,11 +438,18 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   chars 1.45–1.89 but text with one other char 0.77–0.90, and as a prefix step inside the encoder 1.19–1.26 against
   0.90–0.96: dropped (CoreCLR only, not measured on Mono or IL2CPP).
 - **Store the narrowed vectors before the test that may leave for a call**, where what is written may be overwritten.
-  Tested first, the loaded vectors were live over the branch to `WriteUtf16`'s call, and the JIT gave them the
+  Tested first, the loaded vectors were live over the branch to the UTF-16 form, then a call, and the JIT gave them the
   registers Arm64 keeps across calls: `Writer.WriteMediumText` saved and restored d8 to d15 for every text of 17 to 63
   chars (24 stack accesses). Stored first they end before the test: `AsciiString32` from 3.16 to 2.62 ns, `Uri` from
   3.72 to 3.03 (Apple M4, local, alternated processes). Not in a loop that makes no call: long text
   (`NinoSimd.NarrowGroups`) keeps its test first, as its caller goes on from the group with the wide char.
+- **Write the UTF-16 form of up to 63 chars behind the text's one call, by overlapping loads from both ends**
+  (`NinoStrings.WriteShortUtf16` up to 16 chars, `WriteMediumUtf16` from 17): the text's class of length is known there,
+  so two or four vectors, all loaded before the first is stored, need no test of the size. Why: text with a wide char
+  went on to a second call, which saved five registers on x64, tested the size for the header and again for the copy
+  and used 32-byte vectors, so it paid for `vzeroupper` too. Evidence, over the time before #631: `CjkString32` took
+  1.02 with the second call and 0.75 without it on a local M4, 0.88 and 0.62 under Rosetta, `MixedStrings` 0.92 and
+  0.72 on the M4.
 - **Send short text that is not ASCII straight to its encoder**: `Writer.WriteUtf8` checks the room three bytes a char
   need once and calls `EncodeShortUtf8` itself. Through `WriteAnyUtf8`, which computed the capacity and tested the room
   again, `Utf8MixedStrings` took 8.6 µs, 7.7 so (local).

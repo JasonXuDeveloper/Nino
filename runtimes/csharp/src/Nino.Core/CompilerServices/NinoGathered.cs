@@ -28,15 +28,21 @@ namespace Nino.Core.CompilerServices
         void Finish();
     }
 
-    /// <summary>A checked node walk exposing each value slot for the duration of a single write.</summary>
+    /// <summary>A checked walk of the nodes that hold a collection's elements, for the duration of a single write.
+    /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoNodeWalk
     {
-        /// <summary>Returns a reference into the next node, or a null reference at the end.</summary>
-        ref byte TakeValue();
+        /// <summary>Goes on to the next element: <paramref name="node"/> is the object it lies in, a node or the array
+        /// of its slot. False after the last. The object rather than a reference to the element: a write then loads the
+        /// element at an offset from it, with no address to form first and to test against null.</summary>
+        bool TryTake(out object node);
 
-        /// <summary>Returns the key paired with the current value, either in its node or in separate storage.</summary>
-        ref byte Key(ref byte value, nint offset);
+        /// <summary>The value of the element taken last, in the <paramref name="node"/> it gave.</summary>
+        ref byte Value(object node);
+
+        /// <summary>Its key: <paramref name="offset"/> bytes from the value, or where the walk has it.</summary>
+        ref byte Key(object node, nint offset);
     }
 
     /// <summary>

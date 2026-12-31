@@ -25,17 +25,6 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TElementFormatter : struct, INinoFormatter<TElement>
     {
-        bool INinoFormatter.HasRunLoop => true;
-        bool INinoFormatter.HasKeyedRunLoop => true;
-
-        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<IGrouping<TKey, TElement>,
-                GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>>(in run, ref writer);
-
-        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
-            NinoRuns.WriteNested<IGrouping<TKey, TElement>,
-                GroupingFormatter<TKey, TElement, TKeyFormatter, TElementFormatter>>(ref first, count, counted, ref writer);
-
         public void Serialize(IGrouping<TKey, TElement> value, ref Writer writer)
         {
             if (writer.TryWriteNullLength(value))

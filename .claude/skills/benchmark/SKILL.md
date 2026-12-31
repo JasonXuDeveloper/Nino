@@ -20,7 +20,7 @@ Every number that counts comes from a GitHub runner. Local runs only choose betw
 | Question | Run |
 |---|---|
 | .NET case against competitors, locally | `QUICK=1 FILTER='*SimpleTest*' runtimes/csharp/benchmarks/run.sh` (any BenchmarkDotNet filter; quick mode stops each case at 6 to 10 iterations under 2 % error, about 30-45 min for everything; on macOS run it with Homebrew's bash, `/opt/homebrew/bin/bash runtimes/csharp/benchmarks/run.sh`: macOS's /bin/bash 3.2 has no `mapfile` and the script stops at its line 35) |
-| Every case still reads back right | `Nino.Benchmark --verify` (Verify.cs) |
+| Every case still reads back right | `TZ=UTC` and `Nino.Benchmark --verify` (Verify.cs). In a zone with daylight saving time one check may fail that has nothing to do with Nino: the data holds random local times, and System.Text.Json reads one in the hour that is skipped in spring back an hour later (`JsonDeserializeNullableObjects` on a Mac in Australia, 1 of 3,129; none in UTC, which the runners use) |
 | One member's cost, v3 against v4 | `runtimes/csharp/benchmarks/members/run.sh` (`DISASM=1` for listings) |
 | Did the machine code change | `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main` (`optimize`) |
 | Generator time and generated size | `runtimes/csharp/benchmarks/Nino.GeneratorBenchmark` (`audit-generator`); on runners, `generator` lines of runtime-ab (below) |
@@ -31,8 +31,11 @@ Every number that counts comes from a GitHub runner. Local runs only choose betw
 
 To choose between local variants of a read or write path when BenchmarkDotNet's quick mode varies more than the
 difference (±15 % on a shared 4-core machine), time the benchmark's own method in a loop in one process per build: a
-console app that references each tree's built `Nino.Benchmark.dll`, binds the case to a `Func<int>` with
-`Delegate.CreateDelegate`, warms it past Tier1 (two rounds of 200,000 calls and a pause), then times 2,000,000 calls;
+console app that references each tree's built `Nino.Benchmark.dll`, takes the case's function pointer (below), warms it
+past Tier1 (until `JitInfo.GetCompiledMethodCount()` has stood still for a second: after a fixed 1.5 s under Rosetta
+`BclArray32` read 156 ns for 43 in each of six processes, its caller still in tier 0; and not before the count has
+risen a few times: under other agents' builds it stood still because the tiering thread had not run at all, and some
+rows read 20 to 50 times too long), then times 2,000,000 calls;
 run the builds alternated six times (`DOTNET_gcServer=1` where the class has `[GcServer(true)]`) and compare minimum
 and median. `NinoDeserializePooled` read 213-284 ns (rc.7), 250-296 (main) round after round there, where quick mode
 gave overlapping ranges. Never pin it to one CPU (`taskset`): the tiering thread starves and the loop times Tier0 code
@@ -40,11 +43,15 @@ gave overlapping ranges. Never pin it to one CPU (`taskset`): the tiering thread
 runners measure. Runners still decide (round 123). To read a gap against a competitor in such a probe, sample the two
 libraries alternately (a batch of Nino, a batch of the other, 41 times) and take the median of the per-pair ratios:
 timed one case after the other, on a machine other agents shared, GenericSealedClassTupleBase's LuminPack/Nino read
-0.75 to 1.13 from round to round of one build; alternated, 0.80 to 0.90 over six rounds (#441). Bind each case with
-`Delegate.CreateDelegate` and call it through a generic wrapper, never through a compiled `Expression` lambda: a
-compiled expression is a dynamic method, never tiered, and the JIT inlines the case into it at FullOpts without
-profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGenericBase serialize read 1.9 against
-2.3 us base to head through the lambda, 2.1 against 2.2 through the delegate, where the Tier1 listings were equal).
+0.75 to 1.13 from round to round of one build; alternated, 0.80 to 0.90 over six rounds (#441). Call each case through
+its function pointer (`MethodHandle.GetFunctionPointer()`, a `delegate* managed<object, int>`) from a method marked
+`NoInlining | AggressiveOptimization`. From an ordinary method that runs more than once, the JIT learns which case a
+delegate calls and inlines it into the loop, which is then timed in place of the case's own Tier1 code (`BclArray32`'s
+write read 75 ns for 25 on a local M4, .NET 11): look for the call in the listing of the loop. Never through a compiled
+`Expression` lambda: a compiled expression is a dynamic method, never tiered, and the JIT inlines the case into it at
+FullOpts without profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGenericBase serialize read
+1.9 against 2.3 us base to head through the lambda, 2.1 against 2.2 through the delegate, where the Tier1 listings were
+equal).
 
 - Time each build in a process of its own, not two assembly load contexts in one process: a byte-identical A/A of
   the 64-item `BlockWaypoint` case in one process showed a 5–15% gap on several Arm64 runs, even with the warmup
@@ -91,6 +98,12 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   the predictor tells apart. `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
   place, with one build of the harness and in 28,800 with the next, for the same builds of Nino and in 13 loading
   orders (Apple M4).
+- Time a short loop from more than one calling loop and at other lengths of its data before you look in its code for a
+  few percent. The same code on the same data takes one of two times, about 8 cycles a call apart, and which one depends
+  on the loop that calls it and on the row's length, so one length from one caller is a single draw. `BclArray32`'s
+  write (32 classes) read 1.08 of the old build from one loop, 1.00 from another and 0.99 from one unrolled 16 times as
+  BenchmarkDotNet's; over 25 lengths of 4 to 128 elements it was level with it from all three, and the build before the
+  fix 3 to 5 % slower. `EmptyIntArray`, the same instructions in all three builds, took 1.6 or 3.4 ns (Apple M4).
 - On Arm64, compare the listings before blaming a base's run for 2 to 5 % more instructions: the loop compares method
   tables, and the JIT forms an address from its neighbour's with one `add` where they lie within 4 KB and with three
   moves where not. One more interface on each formatter moved the tables from 2,700 to 3,040 bytes apart, and

@@ -54,8 +54,11 @@ namespace Nino.UnitTests
             Assert.AreEqual((false, true, true, true), CachedHooks<FieldBlockBase>());
             Assert.AreEqual((false, false, false, false), CachedHooks<FlatManyProps>());
             Assert.AreEqual((false, false, false, false), CachedHooks<FlatPointTwin>());
-            // A list of raw values: a loop of its own only for a key in front of each.
-            Assert.AreEqual((false, false, true, true), CachedHooks<List<int>>());
+            // A tuple: a loop of its own only for a key in front of each.
+            Assert.AreEqual((false, false, true, true), CachedHooks<Tuple<int, string>>());
+            // Lists have none to write: each is a value of the loop of the collection that holds it.
+            Assert.AreEqual((false, false, false, true), CachedHooks<List<int>>());
+            Assert.AreEqual((false, false, false, true), CachedHooks<List<string>>());
 
             foreach (int count in Counts)
             foreach (bool mixed in new[] { false, true })

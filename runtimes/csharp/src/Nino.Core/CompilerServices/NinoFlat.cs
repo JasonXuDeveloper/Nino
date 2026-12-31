@@ -7,8 +7,8 @@ namespace Nino.Core.CompilerServices
 {
     /// <summary>
     /// Marker for generated formatters of sealed classes whose bodies all take the same number of bytes: a run of one
-    /// value takes the run loop too. A type and not a trait, as <see cref="INinoCursorBody"/> is: the test is a
-    /// constant in code shared over every class and for NativeAOT.
+    /// value is read in the run loop too, and a row is written with one check of the room. A type and not a trait, as
+    /// <see cref="INinoCursorBody"/> is: the test is a constant in code shared over every class and for NativeAOT.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoFixedBody
@@ -83,8 +83,24 @@ namespace Nino.Core.CompilerServices
             where T : class
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (!WriteOutside<T, TFormatter>(ref first, count, counted, ref writer, depth))
+            if (WriteOutside<T, TFormatter>(ref first, count, counted, ref writer, depth))
+                return;
+            // A test of one type: the chain's own sums (FixedBytes, WriteSpace) leave locals for every part until they
+            // fold.
+#if NET8_0_OR_GREATER
+            if (typeof(INinoFixedBody).IsAssignableFrom(typeof(TLayout)))
+#else
+            if (NinoRuns.FixedBody<TLayout>.Is)
+#endif
+            {
+                ref byte free = ref writer.FreeSpace(out int available);
+                writer.UnsafeSetFree(NinoItemRuns.WriteFixedRow<Sealed>(ref first, count, counted, ref free, available,
+                    writer.UnsafeBuffer));
+            }
+            else
+            {
                 NinoItemRuns.WriteRow<T, Sealed>(ref first, count, counted, ref writer);
+            }
         }
 
         /// <summary>As <see cref="WriteSealedRow{T,TFormatter}"/>, a class that is not sealed.</summary>

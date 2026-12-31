@@ -111,6 +111,8 @@
     {"class":"CollectionsTest","case":"NestedLists","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"NestedStringLists","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"DictionaryOfLists","quick":false,"libraries":{"v4":["Nino","MemoryPack","MessagePack","LuminPack"]},"broken":[]},
+    {"class":"CollectionsTest","case":"KeyValuePairsOfLists","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","GoogleProtobuf","LuminPack"]},"broken":[]},
+    {"class":"CollectionsTest","case":"TuplesOfLists","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","MemoryPack","MessagePack","Protobuf","GoogleProtobuf","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"NullableQueueInts","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","NinoNullable","MemoryPack","MemoryPackConverted","MemoryPackUnsafe","MessagePack","Protobuf","GoogleProtobuf","Json","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"NullableHashSetInts","quick":false,"libraries":{"v3":["Nino","MemoryPack"],"v4":["Nino","NinoNullable","MemoryPack","MemoryPackConverted","MemoryPackUnsafe","MessagePack","Protobuf","GoogleProtobuf","Json","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"NullableGridInts","quick":false,"libraries":{"v4":["Nino","NinoNullable","MemoryPack","MemoryPackConverted","MemoryPackUnsafe","MessagePack","LuminPack"]},"broken":[]},

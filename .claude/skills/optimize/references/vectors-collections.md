@@ -241,16 +241,16 @@ queues](#priority-queues).
   form. A/B 48868841939 had the node walk through the reverse gather lose 10-13% for strings on AMD and the Xeon
   Platinum 8573C against the public snapshot (`ProducerConsumerFormatter.WriteOtherSnapshot`) and win only on the Xeon
   6975P (Granite Rapids), and 48924007546 had `(string, int)` lose on EPYC 9V45; a CPU-model gate was not kept. The walk
-  of today is another one: it saves the nodes in the frames of a recursion and writes each element from its node, so
-  nothing is gathered and no reference is stored ([nodes.md](nodes.md); 1,000 strings 9,794 to 8,220 local Arm64 cycles,
-  LuminPack 17,040). Hoisting the old cursor to remove one checked write barrier per node had lost on Arm64 for
-  polymorphic elements and pairs with references.
+  of today is another one: elements go into rows on the stack, where a reference takes no write barrier, the first 128
+  written from there and the rest copied row by row into the gather's chunk ([nodes.md](nodes.md), "Write a chain that
+  is stored newest first", "Fill a chunk of elements with references"). Hoisting the old cursor to remove one checked
+  write barrier per node had lost on Arm64 for polymorphic elements and pairs with references.
 - Count a `ConcurrentStack<T>` of values and fill the reservation backwards in a second walk only up to 32 nodes, where
-  the two walks run beside each other; gather longer ones from the end of their chunk in one walk and copy the block
-  (`NinoNodes.WriteChainReversed`). Above about 64 nodes each walk takes 3 cycles a node: 1,000 `int` took 5,969 local
-  Arm64 cycles in two walks and 3,163 in one (LuminPack 4,739). 22 builds with one walk had been timed before, and each
-  lost somewhere, because each tried one form for every count: appending and `Span.Reverse()` nearly halved large stacks
-  of small values, but a 40-byte struct took 1.5 times as long and 1 to 10 `int` 3 to 6 cycles more; a limit on the
-  count put a second compare into its loop, which pushes the walks apart (24 to 100 `int`: 4 to 19 % slower). Today's
-  short loop keeps that second compare but stops at 32 nodes, and the chunk is filled from its end, so nothing is
-  reversed after. Its wide loads of values just stored narrow may not forward on x64: measure 1,000 `int` there.
+  the two walks run beside each other, or where the values are wider than 16 bytes; follow longer chains of narrow ones
+  once ([nodes.md](nodes.md), "Count a chain first only"). Above about 64 nodes each walk takes 3 cycles a node: 1,000
+  `int` took 5,969 local Arm64 cycles in two walks and 3,163 in one (LuminPack 4,739). 22 builds with one walk had been
+  timed before, and each lost somewhere, because each tried one form for every count and every width: appending and
+  `Span.Reverse()` nearly halved large stacks of small values, but a 40-byte struct took 1.5 times as long and 1 to 10
+  `int` 3 to 6 cycles more; a limit on the count put a second compare into its loop, which pushes the walks apart (24 to
+  100 `int`: 4 to 19 % slower). Today's count takes four nodes a round and stops at 32 narrow ones, and rows and chunks
+  are filled from their end, so nothing is reversed after.

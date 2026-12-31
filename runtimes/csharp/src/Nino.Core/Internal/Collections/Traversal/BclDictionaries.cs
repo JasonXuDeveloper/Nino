@@ -24,7 +24,7 @@ namespace Nino.Core
             _keySize = keySize;
             _valueSize = valueSize;
             _key = key - keySize;
-            _value = value;
+            _value = value - valueSize;
             _end = value + (nint)count * valueSize;
         }
 
@@ -33,18 +33,22 @@ namespace Nino.Core
                 values, ObjectFields.OffsetOf(values, ref NinoUnsafe.GetArrayDataReference(values)), Unsafe.SizeOf<TValue>(), count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte TakeValue()
+        public bool TryTake(out object node)
         {
-            nint value = _value;
+            node = _values;
+            nint value = _value + _valueSize;
             if (value == _end)
-                return ref Unsafe.NullRef<byte>();
-            _value = value + _valueSize;
+                return false;
+            _value = value;
             _key += _keySize;
-            return ref ObjectFields.At<byte>(_values, value);
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte Key(ref byte value, nint offset) => ref ObjectFields.At<byte>(_keys, _key);
+        public ref byte Value(object node) => ref ObjectFields.At<byte>(node, _value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Key(object node, nint offset) => ref ObjectFields.At<byte>(_keys, _key);
     }
 
     /// <summary>

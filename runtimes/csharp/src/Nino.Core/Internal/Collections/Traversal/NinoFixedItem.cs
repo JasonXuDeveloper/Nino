@@ -18,12 +18,17 @@ namespace Nino.Core.Internal
         /// each of <paramref name="count"/>, for <see cref="Settle"/>.</summary>
         int Lead(int count);
 
-        /// <summary>Writes the one whose key and value lie at <paramref name="key"/> and <paramref name="value"/>.</summary>
-        void Write(ref byte key, ref byte value, ref byte destination);
+        /// <summary>Writes the one of <paramref name="node"/>, where <paramref name="walk"/> says it lies,
+        /// <paramref name="at"/> bytes into a reservation. The walk itself, not two references: an address handed on is
+        /// formed by an instruction of its own, one that is loaded from where it is named is part of the load (a pair
+        /// of a <c>ConcurrentDictionary</c>: 2 of 20 instructions), and <paramref name="at"/> is part of the store.
+        /// </summary>
+        void Write<TWalk>(scoped ref TWalk walk, object node, nint keyOffset, ref byte destination, int at = 0)
+            where TWalk : struct, INinoNodeWalk;
 
         /// <summary>The same for the fields at these offsets of <paramref name="node"/> (<see cref="NinoFixedItem.Write"/>).
         /// </summary>
-        void Write(object node, nint key, nint value, ref byte destination);
+        void Write(object node, nint key, nint value, ref byte destination, int at = 0);
 
         /// <summary><see cref="NinoGather.Settle{T,TFormatter}"/>, after the last.</summary>
         void Settle(ref byte at, int lead, int count);
@@ -61,12 +66,20 @@ namespace Nino.Core.Internal
         public int Lead(int count) => NinoGather.Lead<T, TFormatter>(count);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write(ref byte key, ref byte value, ref byte destination) =>
-            NinoGather.WriteFixedItem<T, TFormatter>(in Unsafe.As<byte, T>(ref value), ref destination);
+        public void Write<TWalk>(scoped ref TWalk walk, object node, nint keyOffset, ref byte destination, int at = 0)
+            where TWalk : struct, INinoNodeWalk
+        {
+            if (Unsafe.SizeOf<T>() == sizeof(long) && NinoGather.InPlace<T, TFormatter>())
+                NinoUnsafe.Write(ref destination, at, Unsafe.ReadUnaligned<long>(ref walk.Value(node)));
+            else if (Unsafe.SizeOf<T>() < sizeof(long) && NinoGather.InPlace<T, TFormatter>())
+                NinoUnsafe.Write(ref destination, at, Unsafe.As<byte, T>(ref walk.Value(node)));
+            else
+                NinoGather.WriteFixedItem<T, TFormatter>(in Unsafe.As<byte, T>(ref walk.Value(node)), ref destination, at);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write(object node, nint key, nint value, ref byte destination) =>
-            NinoFixedItem.Write<T, TFormatter>(node, value, ref destination);
+        public void Write(object node, nint key, nint value, ref byte destination, int at = 0) =>
+            NinoFixedItem.Write<T, TFormatter>(node, value, ref destination, at);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Settle(ref byte at, int lead, int count) => NinoGather.Settle<T, TFormatter>(ref at, lead, count);
@@ -94,29 +107,31 @@ namespace Nino.Core.Internal
         public int Lead(int count) => 0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write(ref byte key, ref byte value, ref byte destination)
+        public void Write<TWalk>(scoped ref TWalk walk, object node, nint keyOffset, ref byte destination, int at = 0)
+            where TWalk : struct, INinoNodeWalk
         {
             // Both loaded before either is stored: Arm64 then takes neighbors in one load and one store.
             if (Unsafe.SizeOf<TKey>() <= sizeof(long) && NinoGather.InPlace<TKey, TKeyFormatter>() &&
                 Unsafe.SizeOf<TValue>() <= sizeof(long) && NinoGather.InPlace<TValue, TValueFormatter>())
             {
-                var first = Unsafe.As<byte, TKey>(ref key);
-                var second = Unsafe.As<byte, TValue>(ref value);
-                NinoUnsafe.Write(ref destination, first);
-                NinoUnsafe.Write(ref destination, KeySize, second);
+                var key = Unsafe.As<byte, TKey>(ref walk.Key(node, keyOffset));
+                var value = Unsafe.As<byte, TValue>(ref walk.Value(node));
+                NinoUnsafe.Write(ref destination, at, key);
+                NinoUnsafe.Write(ref destination, at + KeySize, value);
                 return;
             }
 
-            NinoGather.WriteFixedItem<TKey, TKeyFormatter>(in Unsafe.As<byte, TKey>(ref key), ref destination);
-            NinoGather.WriteFixedItem<TValue, TValueFormatter>(in Unsafe.As<byte, TValue>(ref value), ref destination,
-                KeySize);
+            NinoGather.WriteFixedItem<TKey, TKeyFormatter>(in Unsafe.As<byte, TKey>(ref walk.Key(node, keyOffset)),
+                ref destination, at);
+            NinoGather.WriteFixedItem<TValue, TValueFormatter>(in Unsafe.As<byte, TValue>(ref walk.Value(node)),
+                ref destination, at + KeySize);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write(object node, nint key, nint value, ref byte destination)
+        public void Write(object node, nint key, nint value, ref byte destination, int at = 0)
         {
-            NinoFixedItem.Write<TKey, TKeyFormatter>(node, key, ref destination);
-            NinoFixedItem.Write<TValue, TValueFormatter>(node, value, ref destination, KeySize);
+            NinoFixedItem.Write<TKey, TKeyFormatter>(node, key, ref destination, at);
+            NinoFixedItem.Write<TValue, TValueFormatter>(node, value, ref destination, at + KeySize);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

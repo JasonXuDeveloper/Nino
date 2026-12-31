@@ -53,8 +53,8 @@ namespace Nino.Core
         /// <summary>
         /// Whether the values of a run of a collection's storage are written in one loop: <see cref="WriteRun"/> and
         /// <see cref="WriteRow"/>, and the formatter then implements both. Generated formatters of flat classes and
-        /// structs (<see cref="HasFlat"/>, the default), of polymorphic bases and of raw bodies, built-in groups such as
-        /// arrays and lists, composites of items (a pair, a tuple). Called once.
+        /// structs (<see cref="HasFlat"/>, the default), of polymorphic bases and of raw bodies, composites of items (a
+        /// pair, a tuple). Called once.
         /// </summary>
         bool HasRunLoop => HasFlat;
 
