@@ -49,7 +49,6 @@ namespace Nino.Codegen.Model
                 type.Cases.Add(new UnionCaseModel(name, clr, id, value)
                 {
                     Nullable = CanBeNull(value),
-                    Leaf = IsLeaf(value),
                 });
             }
 
@@ -66,20 +65,6 @@ namespace Nino.Codegen.Model
                 or ValueKind.Map or ValueKind.Grid or ValueKind.Version or ValueKind.Named => true,
             ValueKind.Type => value.Type!.Header != HeaderKind.None,
             ValueKind.Generic => !value.Type!.IsValueType,
-            _ => false,
-        };
-
-        /// <summary>
-        /// Whether a case cannot hold its union again: a string, or a value Nino.Core copies as raw memory (a nullable
-        /// one included), as the generator decides it (<c>UnionCase.Leaf</c>): .NET counts no depth for a union of
-        /// such cases.
-        /// </summary>
-        private static bool IsLeaf(ValueModel value) => value.Kind switch
-        {
-            ValueKind.String or ValueKind.Primitive or ValueKind.Enum or ValueKind.RawStruct or ValueKind.RawTuple
-                or ValueKind.RawNullable => true,
-            ValueKind.Type => value.Type!.Raw,
-            ValueKind.Nullable => value.Element != null && value.Element.Kind != ValueKind.String && IsLeaf(value.Element),
             _ => false,
         };
     }

@@ -147,29 +147,24 @@ namespace Nino.Core
                 NinoUnsafe.Write(ref destination, i * NinoWire.LengthSize, value.GetLength(i));
         }
 
-#if NET8_0_OR_GREATER
-        internal static bool TryWriteRawExternal<T, TFormatter>(int rank, Array value, IBufferWriter<byte> buffer)
+        /// <summary>Writes an array straight into a foreign buffer writer (<see cref="NinoExternal"/>).</summary>
+        // Forced inline, with the callers that name their rank, for the reason at NinoFormatterBase.WriteExternal: on
+        // .NET 8 the budget ended before the lengths of an int[2, 2], and each took two calls.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryWriteExternal<T, TFormatter>(int rank, Array value, IBufferWriter<byte> buffer)
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (!BitConverter.IsLittleEndian || NinoKind.Of<T, TFormatter>() != NinoElementKind.Raw || value == null)
+            if (NinoKind.Stride<T, TFormatter>() <= 0 || value == null)
                 return false;
-
             int count = value.Length;
-            int header = rank * NinoWire.LengthSize;
-            long size = (long)count * Unsafe.SizeOf<T>() + header;
-            if (size > int.MaxValue)
+            if (!NinoExternal.TryWriteElements<T, TFormatter>(
+                    ref count == 0 ? ref Unsafe.NullRef<T>() : ref First<T>(value), count, rank * NinoWire.LengthSize,
+                    buffer, out var destination))
                 return false;
-
-            int payload = (int)size - header;
-            var source = MemoryMarshal.CreateReadOnlySpan(ref First<byte>(value), payload);
-            var destination = buffer.GetSpan((int)size);
-            // An external destination can overlap the source. Write the shape after copying the elements.
-            NinoLayout<T>.CopyRawExternal(source, destination.Slice(header, payload), count);
             WriteLengths(rank, value, ref MemoryMarshal.GetReference(destination));
-            buffer.Advance((int)size);
+            buffer.Advance(destination.Length);
             return true;
         }
-#endif
 
         /// <summary>
         /// Reads an array into <paramref name="value"/>: the one it holds where that has the lengths of the data and is of
@@ -363,13 +358,12 @@ namespace Nino.Core
     public struct Array2DFormatter<T, TFormatter> : INinoFormatter<T[,]>
         where TFormatter : struct, INinoFormatter<T>
     {
-#if NET8_0_OR_GREATER
         bool INinoFormatter.HasExternalWrite => true;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<T[,]>.TryWriteExternal(T[,] value, IBufferWriter<byte> buffer) =>
-            MultiDim.TryWriteRawExternal<T, TFormatter>(2, value, buffer);
+            MultiDim.TryWriteExternal<T, TFormatter>(2, value, buffer);
 
-#endif
         public void Serialize(T[,] value, ref Writer writer)
         {
             if (!writer.TryWriteNullLength(value))
@@ -385,13 +379,12 @@ namespace Nino.Core
     public struct Array3DFormatter<T, TFormatter> : INinoFormatter<T[,,]>
         where TFormatter : struct, INinoFormatter<T>
     {
-#if NET8_0_OR_GREATER
         bool INinoFormatter.HasExternalWrite => true;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<T[,,]>.TryWriteExternal(T[,,] value, IBufferWriter<byte> buffer) =>
-            MultiDim.TryWriteRawExternal<T, TFormatter>(3, value, buffer);
+            MultiDim.TryWriteExternal<T, TFormatter>(3, value, buffer);
 
-#endif
         public void Serialize(T[,,] value, ref Writer writer)
         {
             if (!writer.TryWriteNullLength(value))
@@ -407,13 +400,12 @@ namespace Nino.Core
     public struct Array4DFormatter<T, TFormatter> : INinoFormatter<T[,,,]>
         where TFormatter : struct, INinoFormatter<T>
     {
-#if NET8_0_OR_GREATER
         bool INinoFormatter.HasExternalWrite => true;
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<T[,,,]>.TryWriteExternal(T[,,,] value, IBufferWriter<byte> buffer) =>
-            MultiDim.TryWriteRawExternal<T, TFormatter>(4, value, buffer);
+            MultiDim.TryWriteExternal<T, TFormatter>(4, value, buffer);
 
-#endif
         public void Serialize(T[,,,] value, ref Writer writer)
         {
             if (!writer.TryWriteNullLength(value))

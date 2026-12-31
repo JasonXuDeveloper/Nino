@@ -87,7 +87,7 @@ tracked objects are read new. On a failure the value holds what was read before 
 | Classes | `Class[T]`, `ReadClass`, `WriteClass`, `ReadSealed`, `WriteSealed` (depth and deferral, below); `EnterBody` / `ExitBody` on the reader and the writer, to call a body's code directly and fall back to `ReadClassInto` / `WriteClass` from 128 open bodies on, as generated code does |
 | Regions | `BeginRegion` / `EndRegion` (version-tolerant and keyed bodies), `More`, `BeginMember` / `EndMember` / `SkipMember`, `KeyedSeen` |
 | Polymorphism | `TypeID(name)`, `WriteTyped`, `UnknownType`; or `TypeSet`, `ClassType`, `StructType`, `ReadAny`, `WriteAny` |
-| Self-nesting collections | `EnterStruct` / `ExitStruct` |
+| Structs and collections that can hold themselves | `EnterStruct` / `ExitStruct` |
 | Errors | `*nino.Error` (`Code`, `Offset`, `Detail`), `errors.Is(err, nino.ErrTooDeep)`... |
 
 ## Guarantees
@@ -107,8 +107,9 @@ does it.
   are checked one product at a time, each element counted as at least one byte.
 - **Bounded depth.** Class bodies deeper than 128 are deferred exactly as .NET defers them (spec §7.10), so the
   bytes are the same and the stack stays bounded however deep the data is. Bodies that cannot be deferred
-  (`Class.Deferrable` false: records, types built through a constructor) fail past 512. So do collections that
-  contain themselves, counted with `EnterStruct`. The writer finds cycles (Brent's algorithm, as .NET does).
+  (`Class.Deferrable` false: records, types built through a constructor) fail past 512. So do structs and
+  collections that can hold themselves, through a class too, counted with `EnterStruct`. The writer finds cycles
+  (Brent's algorithm, as .NET does).
 - **Restricted polymorphism.** A type id is accepted only if it names a type allowed in that slot: generated
   dispatches switch over the subtypes of the declared type, and `object` slots take an explicit `TypeSet`. An
   unknown id is an error; nothing is ever looked up by name.
@@ -274,8 +275,8 @@ A type the tags cannot map returns a `*nino.TagError` (`Type`, `Field`, `Detail`
 `Unmarshal`, `Register` (joined: `errors.As` finds the first) and `Check`, before a byte is read or written. Bad data
 returns a `*nino.Error`, as for generated code: each plan reads through the same `Reader` with the same checks (bounds,
 lengths before allocation, at least one byte an element, .NET's growth caps, depth counting, deferral and sections,
-`EnterStruct` for types that hold themselves through no class body, strict bools, dates and decimals). The tag path
-runs the whole conformance corpus (`internal/sample/tagged_test.go`: the same values and bytes as the hand-written
+`EnterStruct` for structs and collections that can hold themselves, through a class too, strict bools, dates and
+decimals). The tag path runs the whole conformance corpus (`internal/sample/tagged_test.go`: the same values and bytes as the hand-written
 codecs) and is fuzzed (`FuzzTagged`, `FuzzTaggedDecode`).
 
 A plan is built once per type, under a lock, and cached in a `sync.Map` keyed by `reflect.Type`; after that a call

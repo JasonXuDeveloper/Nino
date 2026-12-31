@@ -31,12 +31,13 @@ func body(c)
   $tp = c.type_params
   $ca = c.codecs_argument
   $o = ""
-  # An empty body leaves its parameters unused: they are named with a `_`, as noUnusedParameters wants.
+  # An empty body leaves its parameters unused, and one without a value of a type parameter its codecs: they are named
+  # with a `_`, as noUnusedParameters wants.
   $empty = c.members.size == 0 && !c.elements
   $r = $empty && c.format == "positional" && !c.counted ? "_r" : "r"
   $w = $empty && c.format == "positional" && !c.counted ? "_w" : "w"
   $v = $empty ? "_v" : "v"
-  $cs = $empty ? (string.replace c.codecs ", c:" ", _c:") : c.codecs
+  $cs = c.uses_codecs ? c.codecs : (string.replace c.codecs ", c:" ", _c:")
   $readBody = "readBody$" + $n
   # A generic type some of whose closed types sit in slots: its codecs name the class to build (their subclass).
   $new = c.closed.size != 0 ? "c.type" : $t
@@ -68,7 +69,7 @@ func body(c)
     $o = $o + "}\n\n"
     $o = $o + "function readBody$" + $n + $tp + "(" + $r + ": NinoReader, " + $v + ": " + $t + $cs + "): void {\n"
   else
-    $o = $o + "function read" + $n + $tp + "(" + $r + ": NinoReader" + $cs + ", v: " + $t + " = new " + $new + "()): " + $t + " {\n"
+    $o = $o + "function read" + $n + $tp + "(" + $r + ": NinoReader" + ($new == $t ? $cs : c.codecs) + ", v: " + $t + " = new " + $new + "()): " + $t + " {\n"
     if c.counted
       $o = $o + "  r.enterStruct();\n"
     end
@@ -306,7 +307,7 @@ func union_type(c)
 
   # Reading: a case read as null is invalid, as .NET writes the empty union for a case given null.
   $o = $o + "function read" + $n + "(r: NinoReader): " + $n + " | null {\n  const id = r.i32();\n  if (id === 0) return null;\n"
-  $nests = c.model.union_nests
+  $nests = c.counted
   if $nests
     $o = $o + "  r.enterStruct();\n  let v: " + $n + ";\n"
   end
@@ -601,16 +602,7 @@ for s in raw_structs
 end
 
 for i in interfaces
-  $self = i.self
-  if i.members.size == 0 && i.parameters.size != 0
-    # No member uses the parameters: "_" keeps noUnusedLocals quiet, and the type has no member a class must declare.
-    $names = []
-    for $p in i.parameters
-      $names = array.add $names ("_" + $p)
-    end
-    $self = i.name + "<" + (array.join $names ", ") + ">"
-  end
-  "/** `" + (i.parameters.size == 0 ? i.model.full_name : i.model.runtime_name) + "`. */\nexport interface " + $self + " {\n"
+  "/** `" + (i.parameters.size == 0 ? i.model.full_name : i.model.runtime_name) + "`. */\nexport interface " + i.declared + " {\n"
   for $m in i.members
     "  " + $m.name + ": " + ts($m.shape) + ";\n"
   end
@@ -622,7 +614,7 @@ for c in classes
     union_type(c)
     continue
   end
-  "/** `" + (c.parameters.size == 0 ? c.model.full_name : c.model.runtime_name) + "`. */\nexport " + (c.model.is_abstract ? "abstract " : "") + "class " + c.self
+  "/** `" + (c.parameters.size == 0 ? c.model.full_name : c.model.runtime_name) + "`. */\nexport " + (c.model.is_abstract ? "abstract " : "") + "class " + c.declared
   if c.base_shape
     " extends " + generic_ts(c.base_shape)
   else if c.base_name

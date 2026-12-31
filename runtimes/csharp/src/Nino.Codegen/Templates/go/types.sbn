@@ -34,7 +34,7 @@ func union_type(c)
     $o = $o + "func (" + c.name + "Object) NinoTypeID() int32 {\n\treturn " + c.id + "\n}\n\n"
     $o = $o + "func (" + c.name + "Object) NinoTypeName() string {\n\treturn " + go_string(c.runtime_name) + "\n}\n\n"
   end
-  $nests = c.model.union_nests
+  $nests = c.counted
   $slabCases = c.slab_cases
   if $slabCases.size != 0
     $o = $o + "type nino" + c.name + "Slabs struct {\n"
@@ -58,7 +58,7 @@ func union_type(c)
     $o = $o + "func read" + c.name + "Slab(r *nino.Reader, slabs *nino" + c.name + "Slabs) " + c.name + " {\n"
   end
   $o = $o + "\tid := r.TypeID()\n\tif id == nino.NullTypeID {\n\t\treturn nil\n\t}\n"
-  # Without a depth count, each case returns its value; with one (a case can hold the union again), the value is kept
+  # Without a depth count, each case returns its value; with one (the union can hold itself), the value is kept
   # until the count is closed (no defer: it keeps the function out of line and costs a call).
   $ret = $nests ? "v = " : "return "
   if $nests
@@ -836,9 +836,8 @@ func generic_type(c)
     $o = $o + $recv + "readBody(r *nino.Reader, v *" + $self + ") {\n" + read_members(c) + "}\n\n"
     $o = $o + $recv + "writeBody(w *nino.Writer, v *" + $self + ") {\n" + write_members(c) + "}\n"
   else
-    # Every generic struct counts toward the depth, as its .NET formatter does.
-    $o = $o + $recv + "read(r *nino.Reader) (v " + $self + ") {\n\tif !r.EnterStruct() {\n\t\treturn v\n\t}\n" + read_members(c) + "\tr.ExitStruct()\n\treturn v\n}\n\n"
-    $o = $o + $recv + "write(w *nino.Writer, v " + $self + ") {\n\tif !w.EnterStruct() {\n\t\treturn\n\t}\n" + write_members(c) + "\tw.ExitStruct()\n}\n"
+    $o = $o + $recv + "read(r *nino.Reader) (v " + $self + ") {\n" + (c.counted ? "\tif !r.EnterStruct() {\n\t\treturn v\n\t}\n" : "") + read_members(c) + (c.counted ? "\tr.ExitStruct()\n" : "") + "\treturn v\n}\n\n"
+    $o = $o + $recv + "write(w *nino.Writer, v " + $self + ") {\n" + (c.counted ? "\tif !w.EnterStruct() {\n\t\treturn\n\t}\n" : "") + write_members(c) + (c.counted ? "\tw.ExitStruct()\n" : "") + "}\n"
   end
   for $d in $derived
     if !$d.generic
@@ -1052,7 +1051,7 @@ for c in types
     continue
   end
   if c.kind == "struct"
-    # A struct: no header, and no class body (it does not count toward the depth).
+    # A struct: no header, and its body counts toward the depth only where it can hold itself (CodegenModel.Counted).
     "func Read" + c.name + "(r *nino.Reader) (v " + c.name + ") {\n\tRead" + c.name + "Into(r, &v)\n\treturn v\n}\n\n"
     "// Read" + c.name + "Into reads a value into *v, its members into what they hold (DeserializeInto).\nfunc Read" + c.name + "Into(r *nino.Reader, v *" + c.name + ") {\n"
     if c.counted

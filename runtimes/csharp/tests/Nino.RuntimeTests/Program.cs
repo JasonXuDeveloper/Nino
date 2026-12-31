@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections;
 using System.Collections.Generic;
@@ -93,9 +94,9 @@ public class Item
 /// Round trips of the built-in collections and types whose fields Nino reads directly on some runtimes
 /// (<c>CollectionViews</c>, <c>HashTables</c>, <c>ConcurrentTables</c>, <c>SortedSetNodes</c>, Nino.Immutable's
 /// <c>HashTrees</c> and <c>SortedTrees</c>), printed as one line per case: name, size, hash of the bytes, and "ok"
-/// when writing what was read gives the same bytes and the public API sees the same contents (also when read into the
-/// instance read before). Each of those paths must have been taken: a runtime where one fell back to the public API
-/// fails (<see cref="FastPaths"/>).
+/// when writing what was read gives the same bytes, so does writing to a buffer writer that is not Nino's own, and the
+/// public API sees the same contents (also when read into the instance read before). Each of those paths must have been
+/// taken: a runtime where one fell back to the public API fails (<see cref="FastPaths"/>).
 /// </summary>
 public static class Program
 {
@@ -133,6 +134,10 @@ public static class Program
             T into = back;
             NinoDeserializer.Deserialize(bytes, ref into);
             same &= bytes.SequenceEqual(NinoSerializer.Serialize(into)) && Contents(into) == contents;
+            // A caller's own buffer writer gets them too, straight into its span or by way of Nino's scratch buffer.
+            var foreign = new ForeignWriter(bytes.Length);
+            NinoSerializer.Serialize(value, foreign);
+            same &= foreign.Written.SequenceEqual(bytes);
             string hash = Fnv64(bytes).ToString("X16");
             if (!same) _failed++;
             Console.WriteLine($"{name,-24} {bytes.Length,6} {hash} {(same ? "ok" : "MISMATCH")}");
@@ -142,6 +147,26 @@ public static class Program
             _failed++;
             Console.WriteLine($"{name,-24} EXCEPTION {e.GetType().Name}: {e.Message}");
         }
+    }
+
+    /// <summary>
+    /// A buffer writer that is not Nino's own with room for <c>size</c> bytes, none of them 0: one left out shows.
+    /// </summary>
+    private sealed class ForeignWriter : IBufferWriter<byte>
+    {
+        private readonly byte[] _bytes;
+        private int _written;
+
+        internal ForeignWriter(int size)
+        {
+            _bytes = new byte[size];
+            _bytes.AsSpan().Fill(0xCC);
+        }
+
+        internal ReadOnlySpan<byte> Written => _bytes.AsSpan(0, _written);
+        public void Advance(int count) => _written += count;
+        public Memory<byte> GetMemory(int sizeHint = 0) => _bytes.AsMemory(_written);
+        public Span<byte> GetSpan(int sizeHint = 0) => _bytes.AsSpan(_written);
     }
 
     /// <summary>

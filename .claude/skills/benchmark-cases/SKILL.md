@@ -246,6 +246,10 @@ python3 runtimes/csharp/benchmarks/reports/test_release_body.py                 
 
 Run the v3 and legacy builds too when a case, a model or an adapter changes. Why: no push builds the legacy one, and it
 had stopped compiling unseen (`GenericPolymorphicBenchmarkData.cs` closed its `#if` before its namespace, #381).
+Run `--verify` with `TZ=UTC`, the runners' time zone. Why: the models' dates are local and reach into 2038, and .NET
+converts 2038-01-01 05:37 in Canberra to UTC by +11 and back by +10, so `NullableTest.JsonDeserializeNullableObjects`
+reads one of `SimpleClass.Dates` an hour early: on a Mac there 1 of 3,129 checks failed in 6 of 6 runs, before #267 as
+after it, and none under UTC.
 ci.yml runs the first two and the schema check, runtimes.yml the Go, Rust and TypeScript benches on every case, and
 unity.yml's benchmark run (dispatched with `benchmark: true`) the Unity player; a case missing from a report there is
 the harness's reason on stderr, never silence.

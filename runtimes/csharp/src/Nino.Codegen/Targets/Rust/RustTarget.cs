@@ -50,13 +50,12 @@ namespace Nino.Codegen.Targets
             var rawStructs = _rawStructs.Select(s => new RustRawStruct(this, s)).ToList();
 
             var refs = types.Where(t => t.Header == HeaderKind.TypeId && !t.Raw && !t.IsGenericDefinition)
-                .Select(t => new RustRef(Name(t) + "Ref", t.FullName, Variants(Allowed(t), t.ClosedAssignable))
-                    { Tracked = t.TrackReferences })
+                .Select(t => Slot(Name(t) + "Ref", t.FullName, Variants(Allowed(t), t.ClosedAssignable), t.TrackReferences))
                 .ToList();
-            refs.AddRange(_slotNames.Select(p => new RustRef(p.Value, p.Key.RuntimeName,
+            refs.AddRange(_slotNames.Select(p => Slot(p.Value, p.Key.RuntimeName,
                 Variants(p.Key.Assignable.Where(_supported.Contains), p.Key.ClosedAssignable))));
             if (_usesObject)
-                refs.Add(new RustRef("AnyObject", "object", Variants(ObjectTypes(), _closed.Keys)));
+                refs.Add(Slot("AnyObject", "object", Variants(ObjectTypes(), _closed.Keys)));
 
             var renderer = new TemplateRenderer("rust");
             renderer.Set("source", source);
@@ -102,6 +101,10 @@ namespace Nino.Codegen.Targets
 
         /// <summary>A closed generic type's body: the generic class or struct with its arguments.</summary>
         private RustShape ClosedShape(ClosedTypeModel closed) => GenericShape(closed.Value);
+
+        private RustRef Slot(string name, string declared, List<RustVariant> allowed, bool tracked = false) =>
+            new(name, declared, allowed,
+                apart: allowed.Any(v => v.IsValueType && (v.Type == null || _model.Counted(v.Type)))) { Tracked = tracked };
 
         /// <summary>
         /// The variants of a slot: its types with layouts, then its closed generic types, by name. A tracked class is

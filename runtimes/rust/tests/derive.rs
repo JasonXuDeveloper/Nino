@@ -1044,6 +1044,52 @@ fn derived_values() {
     std::mem::forget(chain);
 }
 
+/// A struct that holds itself through a class that is never deferred: both count (spec §9.9).
+#[derive(Debug, Default, NinoRead, NinoWrite)]
+#[nino(kind = "struct")]
+struct Link {
+    value: i32,
+    next: Option<Box<Coupling>>,
+}
+
+#[derive(Debug, Default, NinoRead, NinoWrite)]
+#[nino(deferrable = false)]
+struct Coupling {
+    link: Link,
+}
+
+/// A struct of a fixed size, which cannot hold itself, below the class.
+#[derive(Debug, Default, NinoRead, NinoWrite)]
+#[nino(deferrable = false)]
+struct Weights {
+    pair: Pair,
+    next: Option<Box<Weights>>,
+}
+
+#[derive(Debug, Default, NinoRead, NinoWrite)]
+#[nino(kind = "struct")]
+struct Pair {
+    a: i32,
+    b: i32,
+}
+
+#[test]
+fn structs_count_towards_the_depth_limit() {
+    fn links(n: usize) -> Link {
+        (1..n).fold(Link::default(), |link, _| Link { value: 1, next: Some(Box::new(Coupling { link })) })
+    }
+    // Two a level: 256 links with 255 classes between them are 511, one more of each 513.
+    let bytes = nino::serialize(&links(256)).unwrap();
+    assert!(nino::deserialize_exact::<Link>(&bytes).is_ok());
+    assert_eq!(nino::serialize(&links(257)).unwrap_err().kind(), nino::ErrorKind::TooDeep);
+    let deeper = [&[1u8, 0, 0, 0, 1][..], &bytes].concat();
+    assert_eq!(nino::deserialize_exact::<Link>(&deeper).unwrap_err().kind(), nino::ErrorKind::TooDeep);
+
+    let weights = |n| (1..n).fold(Weights::default(), |w, _| Weights { next: Some(Box::new(w)), ..Default::default() });
+    let bytes = nino::serialize(&Some(Box::new(weights(512)))).unwrap();
+    assert!(nino::deserialize_exact::<Option<Box<Weights>>>(&bytes).is_ok());
+}
+
 #[test]
 fn grids_hold_deferred_bodies() {
     // Bodies past the inline depth are put into the grid's elements after it is built, each beside its siblings.

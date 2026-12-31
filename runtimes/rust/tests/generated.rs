@@ -240,6 +240,28 @@ fn shapes_round_trip() {
     assert_eq!(back.as_deref(), Some(&forest));
 }
 
+/// A collection of itself counts each level it opens. An empty one and a null open none, but are written and refused
+/// where a reader, which counts them before it has their length, reads and refuses them: at the last level and the
+/// next, alone and after a sibling as deep.
+#[test]
+fn self_collections_end_at_the_depth_limit() {
+    use shapes::Forest;
+    let nested =
+        |levels, leaf: &Option<Forest>| (0..levels).fold(leaf.clone(), |inner, _: i32| Some(Forest(vec![inner])));
+    for leaf in [Some(Forest::default()), None] {
+        for last in [nested(511, &leaf), Some(Forest(vec![nested(510, &leaf), nested(510, &leaf)]))] {
+            let bytes = nino::serialize(&last).unwrap();
+            assert_eq!(nino::deserialize_exact::<Option<Forest>>(&bytes).unwrap(), last);
+            let deeper = [&1i32.to_le_bytes()[..], &bytes].concat();
+            let refused = nino::deserialize_exact::<Option<Forest>>(&deeper).unwrap_err();
+            assert_eq!(refused.kind(), nino::ErrorKind::TooDeep);
+        }
+        for next in [nested(512, &leaf), Some(Forest(vec![nested(510, &leaf), nested(511, &leaf)]))] {
+            assert_eq!(nino::serialize(&next).unwrap_err().kind(), nino::ErrorKind::TooDeep);
+        }
+    }
+}
+
 /// Generic types: closed uses read and written with the codecs of their arguments.
 #[test]
 fn generic_shapes_round_trip() {

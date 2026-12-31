@@ -54,11 +54,22 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
   (`InspectCommandTests.PayloadsNoLayoutDescribesAreReadAsNinoCoreWritesThem`, the integration tests' `RootCases`):
   add a new kind of value to them first.
 - Ask the IR what a value can hold before a class body opens, never a walk of a target's own:
-  `CodegenModel.Counted` (a struct body that counts toward the depth limit), `OpensBodies` (a value that can hold a
+  `CodegenModel.Counted` (a struct or union body that counts toward the depth limit), `OpensBodies` (a value that can hold a
   class body: Rust's deferral flag) and `Nests` (a body that must check the depth: TypeScript's). Why: three walks
   answered it differently, and Rust could not read a class held through a plain struct or a collection of itself past
   128 levels, nor did TypeScript stop where .NET does. Test a shape that nests at the last depth .NET reads and one
   past it (`GenericSamples.DepthLimits`), measured on .NET, not derived.
+- Follow every way a struct leads back to itself when deciding what counts, a class included. Why: `Counted` stopped
+  at classes, as `OpensBodies` and `Nests` rightly do, and a struct holding itself through a record was read to 513
+  levels where .NET refuses the 257th, in all three languages (#618). The rule is spec §9.9's, one for structs and
+  unions and for both generators (`TypeFacts.HoldsItself`, `CodegenModel.Counted`): change both or neither, and add the
+  shape to `Shapes.cs`, where `ModelTests.DotNetCountsTheSameTypes` compares them.
+  Regenerate the benchmark models too (`runtimes/{go,rust}/bench/generate.sh`): a changed count shows there
+  (`SelfTree`), and only ci.yml compares them.
+- Decide what depends on the whole type graph once the whole graph is built, never while a codec is being built. Why:
+  a Go struct-tag codec still under construction has kind 0, which read as "raw value", so whether a struct was counted
+  and how `[]T` was written depended on which type was asked for first. Test each root of a cycle in a fresh cache
+  (`TestTagDepthLimits`).
 - Give an encoding that depends on where a value sits a form for each place, in the IR and in every runtime, and
   pin each place against bytes .NET writes: a raw `T?` is a slot of a fixed size (`T`'s alignment plus its size) as
   the element of every sequence, grids and nested ones included, and a presence byte with the value when present

@@ -440,7 +440,7 @@ namespace Nino.Codegen.Targets
 
         public bool Deferrable => Model.Deferrable ?? true;
 
-        /// <summary>A struct whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
+        /// <summary>A struct or union whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
         public bool Counted => _target.Counted(Model);
 
         /// <summary>The fewest bytes of a generic struct's body: its members', its arguments' as its codec has them.</summary>

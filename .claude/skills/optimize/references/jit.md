@@ -77,6 +77,9 @@ where that is so, and its x64 sizes are listings, not throughput.
   `HashLinks.LinkBlock`; sets and maps of 4 values did not notice the call. Such a root works out what its type
   arguments tell instead of taking it as an argument: a block's size passed in was a register and two instructions a
   value (67 `TimeSpan`s 2,620 and 2,424 instructions), and x64 spilled the bucket multiplier for it.
+  The budget does the same where it ends inside the loop: ten structs with an ignored member, written through scratch,
+  took 787 instructions and 156 cycles while the loop was inlined and its elements' writes stayed calls, 615 and 78 once
+  the budget ended before it and the loop was a call (#267, M4, .NET 11).
 - Give a large loop that takes a flag its callers know as a constant a `NoInlining` method of its own in a caller that
   is itself inlined into a large body. Why: where the budget ends between the forwarders and the loop, the loop stays a
   call of the body shared by every type, which tests the flag each round, looks its types up in the generic dictionary
@@ -84,14 +87,30 @@ where that is so, and its x64 sizes are listings, not throughput.
   .NET 11): `HashTables.Link` inside `NinoLookup`'s constructor inside a `Lookup<int, int>` read called the shared
   `HashLinks.Link` (1,600 bytes of code, ten arguments); behind a one-line `NoInlining` method it is 580 bytes without
   a stack access, the read of 10 groups of 100 1,030 to 986 cycles and 5,009 to 4,854 instructions.
-- Mark every forwarder between a root and a kernel `AggressiveInlining`, one-line ones too. Why: a forced inline
-  raises the root's budget by its own cost only where each method above it, up to the root, is a forced one as well;
+- Mark every method between a root and a kernel `AggressiveInlining`: one-line forwarders, and overrides, which the JIT
+  inlines behind a test of the class it saw. Why: a forced inline raises the root's budget by its own cost only where
+  each method above it, up to the root, is a forced one as well;
   below one the JIT inlines of its own accord (always, up to 16 bytes of IL) every forced inline is paid from the
   budget. Evidence (claude/lead-hashes, M4, .NET 11): the five `Write` methods of the immutable trees that only call
   `NinoTreeWalk.Write` had no attribute, and an `ImmutableHashSet<DateTimeOffset>` write left
   `NinoUnsafe.Read<short>`, `ObjectFields.At` and four more as calls (`inline exceeds budget`). With it, 4 elements 44
   to 21 cycles and 363 to 173 instructions, `ImmutableDictionary<int, int>` 36 to 25, 1,000 `DateTimeOffset` values of
   one 5,060 to 4,788.
+  A 24-byte block struct written to a buffer writer that is not Nino's (#267): 122 instructions became 182 with the
+  formatter's `WriteExternal` unmarked (five helpers stayed calls), 163 with it marked and 149 with the helper under it
+  marked too. An `int[2, 2]` written there on .NET 8: 235 instructions and 27 cycles with the array formatter's one-line
+  `TryWriteExternal` and `MultiDim.TryWriteExternal` unmarked (the reads and writes of both lengths and the `Advance`
+  stayed calls), 192 and 21 with the two marked.
+- Implement an interface's method that has an `in` parameter explicitly, with the attribute on that implementation,
+  where a hot path calls it through a type parameter; a public method with `AggressiveInlining` is not enough. Why: the
+  `in` of an interface's method carries a `modreq` that a public method's does not, so the C# compiler writes a bridge
+  from one to the other, a few bytes of IL without the attribute, and everything below it is paid from the budget (the
+  rule above). The source does not show it: list the type's non-public methods by reflection. Evidence (#267, M4, .NET
+  8): every generated `WriteFixed(in T value, ref byte destination)` sits behind such a bridge. The write of that
+  24-byte struct took 184 instructions and 24.6 cycles through it (180 and 21.8 before the change) and 126 and 19.0 with
+  an explicit, marked one-liner beside the public method, the same bytes; on .NET 11 both took 118 instructions. The
+  generator does not write one yet: it would change the code of every block's write, so it needs a comparison and an A/B
+  of its own.
 - **Keep a run loop under the JIT's 512 locals** by giving the heaviest neighboring members of a long body a method of
   their own that takes and returns the position by value, and the object's reference by value too
   (`FlatRules.Calls`, `NinoPartCall<TOwner, TPart>`). Why: past the limit every further helper stays a call, the
@@ -206,6 +225,20 @@ where that is so, and its x64 sizes are listings, not throughput.
   Serialize(...)`, folded at Tier1, made PolymorphicClassArray's `Serialize(in PolymorphicClassBase[], IBufferWriter)`
   1,060 bytes instead of main's 770 (single-block inlinees 142 to 155; `DOTNET_TieredPGO=0` dumps), while
   NonGenericBase's 1,112 methods stayed identical.
+  A root that loses a branch loses its budget the same way: look again at the largest type that comes through it.
+  Evidence (#267, M4, .NET 11): `NinoSerializer.SerializeOther` without its branch for raw arrays went from 60 to 28
+  bytes of IL, 2,400 to 1,440 units, and two members' writes of that 24-byte struct became calls (122 to 149
+  instructions, 16.5 to 19.5 cycles). A `!typeof(T).IsValueType` behind the type test, whose branch no value type takes,
+  took that branch out and brought 17 bytes back: 118 and 16, a `(int, long)` 114 to 106 instructions. The scratch
+  fallback moved from the formatter into the root brought the bytes too, but made writes through scratch take 1.13 to
+  1.17 times as long, likely because the root is code shared over a class and no longer knows the formatter there.
+- Put a test the JIT folds behind the one it cannot fold, never in front of it, in a root whose callees it inlines by
+  their profile. Why: Tier 0 of .NET 8 counts no calls of a method that folds to one block (it keeps the class probe
+  alone), so Tier 1 finds no counts (`profile data was all zero` in the listing's header) and leaves calls the profile
+  would have inlined. Evidence (#267, M4): with the value type test in front, `SerializeOther` was one block for every
+  struct, and `ArrayBufferWriter<byte>`'s `Advance` and `CheckAndResizeBuffer` stayed calls on .NET 8: a struct of 12
+  bytes took 142 instructions and 17.3 cycles, 115 and 14.8 with the two tests the other way round (120 and 13.7 before
+  the change); on .NET 11 the two orders were on par.
 - Add nothing to a method whose inlinee sits at the edge of the JIT's inlining budget, not even code that is dead for
   the instantiation at hand: the budget is spent by IL size, before branches fold. A wrapper counts: in `NinoRuns.Write`
   (inlined into every collection's write) call `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` itself, not

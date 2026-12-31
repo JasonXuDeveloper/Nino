@@ -525,6 +525,9 @@ NinoValueChecks.cs           the fields of a raw type Untrusted mode checks (boo
 
 ```
 NinoScratch.cs               the per-thread scratch buffer of the top-level calls (Rent / Return also for NinoStreams)
+NinoExternal.cs              the way into a buffer writer that is not Nino's own for a value whose size is known before:
+                             one span of that size, written, then advanced (a fixed size, a size the formatter tells, a
+                             collection's block of elements behind its lengths); false, and NinoScratch copies, elsewhere
 NinoSequences.cs             the pooled contiguous copy of a multi-segment ReadOnlySequence<byte> the sequence
                              overloads read from
 NinoStreams.cs               the I/O of every Stream overload: writes from the scratch buffer (a pending async write

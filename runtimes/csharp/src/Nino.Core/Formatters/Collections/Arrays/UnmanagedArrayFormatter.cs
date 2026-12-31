@@ -16,6 +16,11 @@ namespace Nino.Core
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<T[], UnmanagedArrayFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);
 
+        bool INinoFormatter.HasExternalWrite => true;
+
+        bool INinoFormatter<T[]>.TryWriteExternal(T[] value, IBufferWriter<byte> buffer) =>
+            NinoExternal.TryWriteCounted<T, UnmanagedFormatter<T>>(value, value == null, buffer);
+
         // Elements with a non-canonical layout take the formatter path, which converts them.
         int INinoRawArrayFormatter.ElementSize => NinoLayout<T>.IsCanonical ? Unsafe.SizeOf<T>() : 0;
 
@@ -27,20 +32,6 @@ namespace Nino.Core
             var values = Unsafe.As<T[]>(array);
             int length = values.Length;
             NinoSized.WriteArray<T, UnmanagedFormatter<T>>(values, ref buffer.Reserve(WireSize(length)));
-        }
-
-        void INinoRawArrayFormatter.WriteTo(IBufferWriter<byte> buffer, Array array)
-        {
-            var values = Unsafe.As<T[]>(array);
-            int length = values.Length;
-            WriteRawTo(buffer, values, length, WireSize(length));
-        }
-
-        internal static void WriteRawTo(IBufferWriter<byte> buffer, ReadOnlySpan<T> values, int length, int size)
-        {
-            var source = MemoryMarshal.CreateReadOnlySpan(
-                ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)), size - NinoWire.LengthSize);
-            NinoLayout<T>.WriteRawExternal(buffer, source, length, size);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -19,7 +19,8 @@ Nino.UnitTests.Subset/       netstandard2.1 library of types the main suite need
 Nino.RuntimeTests/           one program (net10.0; net472, Mono's, with the netstandard2.1 builds, made where Mono is
                              installed) that CI's "Runtime internals" job runs on .NET (x64, Arm64, Arm32 under qemu,
                              Windows x64 and x86) and Mono:
-                             the same bytes everywhere, and every fast path through a runtime's internals taken
+                             the same bytes everywhere (through a foreign buffer writer too), and every fast path
+                             through a runtime's internals taken
                              (FastPaths: a row per startup flag of CollectionViews, HashTables, ConcurrentTables,
                              SortedSetNodes, ObjectTypes, HashTrees, SortedTrees and the tuples' field mirrors
                              (TupleFields1 to 7)); BclStructs.cs: every BCL struct
@@ -67,7 +68,9 @@ Serialization/               round trips of the public API: private members, cus
                              order and counts on every path, with Subset's CallbackTypes.cs); GoldenBytesTests pins the
                              wire format for every Nino.Core build (and seeds the fuzzer); AllocationTests: no box
                              anywhere (writes allocate nothing, reads only the objects they return, reads into a value
-                             nothing) over every shape of value
+                             nothing) over every shape of value; ForeignWriterTests: a buffer writer that is not Nino's
+                             own, with spans exact, longer, short and over the source, and which values are written
+                             into them without the scratch buffer
   Types/                     primitives, BCL types, DateTimeOffset, tuples and pairs, records, generics
   Strings/                   string encodings (StringEncodingTests) and UTF-8 on the wire (Utf8WireTests)
 Collections/                 arrays, BCL and user collections, empty ones, Stack/Queue through their arrays, the
