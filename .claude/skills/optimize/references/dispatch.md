@@ -886,10 +886,27 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
 - Write a hot loop without any call and return what it could not do (`WriteMap.Table.WriteWordBlock`,
   `WriteCopyBlock`): a call in the loop, even one that is never taken, leaves x64 five registers (Linux) for the values
   that live across it. The loop of copies wrote at 1.5 to 2.0, with the calls inside at 1.15 to 1.35.
+  Where an element the loop cannot do has its turn in the order of the data, as in a read, end the loop in front of the
+  call: an outer loop makes it and defines the loop's variables anew behind it, so that only what the call and the rest
+  of the run need lives across it (`NinoDispatch.ReadMappedRun`: the table, the slot, the stride, the count and the
+  reader, five; the cursor goes in and comes back, and the bytes left are its distance from the end). Why: with the two
+  calls inside, the refill of a wide base had its cursor, the bytes left and the count on the stack, each loaded and
+  stored once an element, and every element waited for the one before. Twelve types in a fixed order took 1.39 of main's
+  time on EPYC 9V45 and 1.26 on 9V74, though 0.64 to 0.86 on four other CPUs (`PolymorphicWideFixedOrderedRefill`, run
+  52997252078); why those two alone lost is not known. From 47 x64 instructions and 8 stack accesses an element to 34
+  and none, in llvm-mca's Zen 4 model, which leaves out the waits for the stack, from 9.9 cycles to 6.6 (main's loop 8.0
+  to 8.5). The new figures are of a program of the loops alone: the runners have not timed the library's yet.
+  Step the count last in the `for`, so that its flags are the branch's, and let an inlined lookup return whether it
+  found the entry and its offset, not a reference that is null on a miss, which every hit then tests again: 36 to 34.
 - Let a loop chosen by a run's first values hand over when the rest differs (`NinoDispatch.WriteCopyRun`: the loop of
   copies returns once more than one value in four had another body). After 16 copies, nothing but strings wrote at 1.64
   (0.55 without the hand-over), a string at every third value at 1.22, at every sixth at 1.25, none at 1.60. At one in
   eight every sixth fell to 1.09.
+  Such a refill needs no hand-over: an item the table cannot copy takes one call and the loop goes on
+  (`NinoDispatch.ReadUnmapped`). Reading a rest that doubled with each miss through `ReadItems` before the table was
+  asked again took up to 1.25 times the old loop's time with a fifth to half of the items missing (1.42 under Rosetta)
+  and gained only where all of them missed; one call a miss takes 0.70 to 0.73 of it without misses, 0.80 to 0.97 up to
+  half of them and 1.08 where all of them miss (a program of the loops alone, local M4, .NET 11).
 - Around a body written through the writer, put the id at the cursor and then set the writer's cursor
   (`NinoWriteCursor.Body`): the id written through the writer read its fields back (0.87 at 16 to 32 types). Where a
   body does not fit, call a method that writes it and returns; growing and rejoining the path cost 2 %.

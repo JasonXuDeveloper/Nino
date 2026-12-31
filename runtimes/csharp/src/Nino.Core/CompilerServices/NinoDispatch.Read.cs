@@ -54,70 +54,76 @@ namespace Nino.Core.CompilerServices
                 NinoRun.Value<TBase>(ref run.First) == null)
                 return false;
 
-            ReadMappedRun<TCases>(map.Lookup, in run, ref reader);
+            ReadMappedRun<TCases>(map.Lookup, ref run.First, run.Count, run.Stride, ref reader);
             return true;
         }
 
         // Out of line: inlined into the generated run, the three loops give its fresh reads their frame.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void ReadMappedRun<TCases>(WriteMap table, in NinoRun run, ref Reader reader)
+        private static void ReadMappedRun<TCases>(WriteMap table, ref byte slot, int count, nint stride,
+            ref Reader reader)
             where TCases : struct, INinoReadCases
         {
             if (BodyLength(table.UniformPlan) == sizeof(int))
-                ReadMappedRun<TCases>(table, in run, ref reader, word: true, overlap: false);
+                ReadMappedRun<TCases>(table, ref slot, count, stride, ref reader, word: true, overlap: false);
             else if (NinoUnsafe.Is64Bit && table.OverlappingWords)
-                ReadMappedRun<TCases>(table, in run, ref reader, word: false, overlap: true);
+                ReadMappedRun<TCases>(table, ref slot, count, stride, ref reader, word: false, overlap: true);
             else
-                ReadMappedRun<TCases>(table, in run, ref reader, word: false, overlap: false);
+                ReadMappedRun<TCases>(table, ref slot, count, stride, ref reader, word: false, overlap: false);
         }
 
+        // An item the table cannot copy takes a call, and what lives across a call gets only the registers a call
+        // keeps, on x64 five. With the call inside the loop of copies, the cursor, the bytes left and the count were on
+        // the stack, and each element waited for what the one before it had stored there. So that loop ends in front of
+        // the call: the table, the slot, the stride, the count and the reader take those five, the end of the data is
+        // loaded again behind it, the cursor goes in and comes back, and the rest is defined anew.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadMappedRun<TCases>(WriteMap table, in NinoRun run, ref Reader reader,
-            bool word, bool overlap)
+        private static void ReadMappedRun<TCases>(WriteMap table, ref byte slot, int count, nint stride,
+            ref Reader reader, bool word, bool overlap)
             where TCases : struct, INinoReadCases
         {
-            ref var first = ref table.Plans();
-            ref byte slot = ref run.First;
-            nint stride = run.Stride;
             scoped ref byte cursor = ref reader.Peek();
-            int available = reader.Remaining;
-            int offset = (table.UniformPlan >> 16) & 0x7FFF;
-            for (int left = run.Count; left > 0; left--, slot = ref Unsafe.Add(ref slot, stride))
+            ref byte end = ref Unsafe.Add(ref cursor, reader.Remaining);
+            while (true)
             {
-                object existing = NinoRun.Slot<object>(ref slot);
-                if (existing != null)
+                ref var first = ref table.Plans();
+                nint offset = (table.UniformPlan >> 16) & 0x7FFF;
+                nint available = Unsafe.ByteOffset(ref cursor, ref end);
+                for (; count != 0; slot = ref Unsafe.Add(ref slot, stride), count--)
                 {
+                    object existing = NinoRun.Value<object>(ref slot);
+                    if (existing == null)
+                        break;
+                    if (!table.TryFindSlot(ref first, CheckedHeader(existing), out nint at))
+                        break;
+                    ref var entry = ref Unsafe.AddByteOffset(ref first, at);
+                    // Every entry of a read table is a proved copy (ReadMap), so a hit needs no test of its plan.
                     // The slot's type determines the candidate width independently of the input cursor.
                     // Compare the wire id before mutating the slot, even on a proved layout.
-                    var hit = table.Find(ref first, CheckedHeader(existing));
-                    int width = word ? sizeof(int) : BodyLength(hit.Body);
-                    int consumed = sizeof(int) + width;
-                    if (hit.Body < 0 && available >= consumed && Unsafe.ReadUnaligned<int>(ref cursor) == hit.Id)
-                    {
-                        ref byte source = ref Unsafe.Add(ref cursor, sizeof(int));
-                        if (word)
-                            Unsafe.WriteUnaligned(ref Unsafe.Add(ref NinoObject.DataAnchor(existing), offset),
-                                Unsafe.ReadUnaligned<int>(ref source));
-                        else
-                        {
-                            ref byte target = ref CopySource(existing, hit.Body);
-                            if (overlap)
-                                NinoUnsafe.Copy8To16(ref target, ref source, (uint)width);
-                            else
-                                NinoUnsafe.Copy(ref target, ref source, (uint)width);
-                        }
-                        cursor = ref Unsafe.Add(ref cursor, consumed);
-                        available -= consumed;
-                        continue;
-                    }
+                    int plan = word ? sizeof(int) : entry.Body;
+                    nint width = BodyLength(plan);
+                    available -= sizeof(int) + width;
+                    if (available < 0 || entry.Id != Unsafe.ReadUnaligned<int>(ref cursor))
+                        break;
+                    ref byte source = ref Unsafe.Add(ref cursor, sizeof(int));
+                    if (word)
+                        Unsafe.WriteUnaligned(ref Unsafe.Add(ref NinoObject.DataAnchor(existing), offset),
+                            Unsafe.ReadUnaligned<int>(ref source));
+                    else if (overlap)
+                        NinoUnsafe.Copy8To16(ref CopySource(existing, plan), ref source, (uint)width);
+                    else
+                        CopyBody(ref CopySource(existing, plan), ref source, (uint)width);
+                    cursor = ref Unsafe.Add(ref source, width);
                 }
+                if (count == 0)
+                    break;
 
-                ref byte next = ref ReadUnmapped<TCases>(ref cursor, available, ref NinoRun.Slot<object>(ref slot),
-                    ref reader);
-                available -= (int)Unsafe.ByteOffset(ref cursor, ref next);
-                cursor = ref next;
+                cursor = ref ReadUnmapped<TCases>(ref cursor, (int)Unsafe.ByteOffset(ref cursor, ref end),
+                    ref NinoRun.Slot<object>(ref slot), ref reader);
+                slot = ref Unsafe.Add(ref slot, stride);
+                count--;
             }
-            reader.GiveCursor(ref cursor, available);
+            reader.GiveCursor(ref cursor, (int)Unsafe.ByteOffset(ref cursor, ref end));
         }
 
         // An item the table cannot copy into its slot. Any case can come here, one that nests too, and its run has not
