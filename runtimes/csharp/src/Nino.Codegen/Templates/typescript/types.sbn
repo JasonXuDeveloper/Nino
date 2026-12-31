@@ -430,6 +430,24 @@ func array_helper(h)
   ret $o + ($block ? "  w.numbersAt(at, values);\n" : $loop + "{\n    const value = values[i];\n    " + stmt(write_at($s.element, 0, "value")) + "\n  }\n") + "}\n"
 end
 
+# A collection of itself where no loop counts its level (CodegenModel.CountedLoop): in a pair, a tuple, a nullable, a
+# grid or a map whose keys count too.
+func named_helper(h)
+  $s = h.shape
+  if h.mode == "read"
+    ret "function " + h.name + "(r: NinoReader): " + ts($s) + " {\n  r.enterStruct();\n  const v = " + read($s.named.value) + ";\n  r.exitStruct();\n  return v;\n}\n"
+  end
+  ret "function " + h.name + "(w: NinoWriter, v: " + ts($s) + "): void {\n  w.enterStruct();\n  " + stmt(write($s.named.value, "v")) + "\n  w.exitStruct();\n}\n"
+end
+
+# The loop over `length` items, `loop`, which counts one level around them where the items are a collection of itself.
+func counted(item, rw, length, loop)
+  if !item.level_counted
+    ret loop
+  end
+  ret "  if (" + length + " !== 0) {\n    " + rw + ".enterStruct();\n  " + (loop | string.replace "\n  " "\n    ") + "    " + rw + ".exitStruct();\n  }\n"
+end
+
 # A function shared by every value of one shape.
 func helper_body(h)
   $s = h.shape
@@ -437,6 +455,8 @@ func helper_body(h)
     ret grid_helper(h)
   else if $s.kind == "rawarray"
     ret array_helper(h)
+  else if $s.kind == "named"
+    ret named_helper(h)
   end
   $n = h.name
   $o = ""
@@ -451,14 +471,14 @@ func helper_body(h)
         if $s.element.fixed
           $o = $o + "  for (let i = 0, at = r.take(length * " + $s.element.size + "); i < length; i++, at += " + $s.element.size + ") values.add(" + guarded($s.element, read_at($s.element, 0)) + ");\n"
         else
-          $o = $o + "  for (let i = 0; i < length; i++) values.add(" + guarded($s.element, read($s.element)) + ");\n"
+          $o = $o + counted($s.element, "r", "length", "  for (let i = 0; i < length; i++) values.add(" + guarded($s.element, read($s.element)) + ");\n")
         end
         ret $o + "  if (values.size !== length) throw r.duplicateKey();\n  return values;\n}\n"
       end
       if $s.element.fixed
         $o = $o + "  for (let i = 0, at = r.take(length * " + $s.element.size + "); i < length; i++, at += " + $s.element.size + ") values[i] = " + read_at($s.element, 0) + ";\n"
       else
-        $o = $o + "  for (let i = 0; i < length; i++) values[i] = " + read_into($s.element, "values[i]") + ";\n"
+        $o = $o + counted($s.element, "r", "length", "  for (let i = 0; i < length; i++) values[i] = " + read_into($s.element, "values[i]") + ";\n")
       end
       ret $o + "  if (values.length !== length) values.length = length;\n  return values;\n}\n"
     end
@@ -467,7 +487,7 @@ func helper_body(h)
       $size = $s.key.size + $s.value.size
       $o = $o + "  for (let i = 0, at = r.take(length * " + $size + "); i < length; i++, at += " + $size + ") map.set(" + guarded($s.key, read_at($s.key, 0)) + ", " + read_at($s.value, $s.key.size) + ");\n"
     else
-      $o = $o + "  for (let i = 0; i < length; i++) {\n    const key = " + read($s.key) + ";\n    map.set(" + guarded($s.key, "key") + ", " + read($s.value) + ");\n  }\n"
+      $o = $o + counted($s.value, "r", "length", "  for (let i = 0; i < length; i++) {\n    const key = " + read($s.key) + ";\n    map.set(" + guarded($s.key, "key") + ", " + read($s.value) + ");\n  }\n")
     end
     ret $o + "  if (map.size !== length) throw r.duplicateKey();\n  return map;\n}\n"
   end
@@ -496,7 +516,7 @@ func helper_body(h)
         $o = $o + "  for (let i = 0, at = r.take(length * " + $s.element.size + "); i < length; i++, at += " + $s.element.size + ") " + $add + ($guard ? guarded($s.element, $e) : $e) + $close + ";\n"
       else
         $e = read($s.element)
-        $o = $o + "  for (let i = 0; i < length; i++) " + $add + ($guard ? guarded($s.element, $e) : $e) + $close + ";\n"
+        $o = $o + counted($s.element, "r", "length", "  for (let i = 0; i < length; i++) " + $add + ($guard ? guarded($s.element, $e) : $e) + $close + ";\n")
       end
       if $s.set
         # An element read twice (the set holds fewer than were read) is invalid data, as in .NET.
@@ -509,7 +529,7 @@ func helper_body(h)
         $size = $s.key.size + $s.value.size
         $o = $o + "  for (let i = 0, at = r.take(length * " + $size + "); i < length; i++, at += " + $size + ") map.set(" + guarded($s.key, read_at($s.key, 0)) + ", " + read_at($s.value, $s.key.size) + ");\n"
       else
-        $o = $o + "  for (let i = 0; i < length; i++) {\n    const key = " + read($s.key) + ";\n    map.set(" + guarded($s.key, "key") + ", " + read($s.value) + ");\n  }\n"
+        $o = $o + counted($s.value, "r", "length", "  for (let i = 0; i < length; i++) {\n    const key = " + read($s.key) + ";\n    map.set(" + guarded($s.key, "key") + ", " + read($s.value) + ");\n  }\n")
       end
       # A key read twice (the map holds fewer than were read) is invalid data, as in .NET.
       ret $o + "  if (map.size !== length) throw r.duplicateKey();\n  return map;\n}\n"
@@ -541,7 +561,7 @@ func helper_body(h)
     if $s.element.fixed
       $o = $o + "  let at = " + reserve($length + " * " + $s.element.size, $s.element.zeroed) + ";\n" + $loop + "    " + stmt(write_at($s.element, 0, "value")) + "\n    at += " + $s.element.size + ";\n  }\n"
     else
-      $o = $o + $loop + "    " + stmt(write($s.element, "value")) + "\n  }\n"
+      $o = $o + counted($s.element, "w", $length, $loop + "    " + stmt(write($s.element, "value")) + "\n  }\n")
     end
     ret $o + "}\n"
   else if $s.kind == "map"
@@ -553,7 +573,7 @@ func helper_body(h)
       $size = $s.key.size + $s.value.size
       $o = $o + "  let at = " + reserve("map.size * " + $size, $s.key.zeroed || $s.value.zeroed) + ";\n" + $loop + "    " + stmt(write_at($s.key, 0, "key")) + "\n    " + stmt(write_at($s.value, $s.key.size, "value")) + "\n    at += " + $size + ";\n  }\n"
     else
-      $o = $o + $loop + "    " + stmt(write($s.key, "key")) + "\n    " + stmt(write($s.value, "value")) + "\n  }\n"
+      $o = $o + counted($s.value, "w", "map.size", $loop + "    " + stmt(write($s.key, "key")) + "\n    " + stmt(write($s.value, "value")) + "\n  }\n")
     end
     ret $o + "}\n"
   end
@@ -660,8 +680,6 @@ end
 
 for $n in named
   "/** `" + $n.full_name + "`, a collection of itself: no class body counts its nesting, so each level is counted. */\nexport type " + $n.name + " = " + elements_ts($n.value) + ";\n\n"
-  "function read" + $n.name + "(r: NinoReader): " + $n.name + " | null {\n  r.enterStruct();\n  const v = " + read($n.value) + ";\n  r.exitStruct();\n  return v;\n}\n\n"
-  "function write" + $n.name + "(w: NinoWriter, v: " + $n.name + " | null): void {\n  w.enterStruct();\n  " + stmt(write($n.value, "v")) + "\n  w.exitStruct();\n}\n\n"
 end
 
 # Every type that can be written behind a type id, once its class is declared; a tracked one with its reference header

@@ -2578,6 +2578,55 @@ impl OpenUse {
     nino::type_consts!(0xFA892147u32 as i32, "Shapes.Generic.OpenUse", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xFA892147; deferrable=true; members=Open:Shapes.Generic.Open<int>:type(Shapes.Generic.Open<int>)");
 }
 
+/// `Shapes.OrchardHolder`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct OrchardHolder {
+    pub orchard: Option<Vec<(Option<Orchard>, i32)>>,
+}
+
+impl NinoReadBody for OrchardHolder {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.orchard)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for OrchardHolder {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.orchard)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for OrchardHolder {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for OrchardHolder {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<Vec<(Option<Orchard>, i32)>> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.orchard.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.orchard.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl OrchardHolder {
+    nino::type_consts!(0x8E3A01F6u32 as i32, "Shapes.OrchardHolder", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x8E3A01F6; deferrable=true; members=Orchard:Shapes.Orchard:seq(tuple(type(Shapes.Orchard),raw(4)))");
+}
+
 /// `Shapes.Outer+Inner`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -2665,9 +2714,9 @@ impl<TKey: NinoRead + NinoWrite + Default + 'static, TValue: NinoRead + NinoWrit
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
         // It can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let body = self.read_body(r);
-        r.exit_struct();
+        r.leave_struct(outer);
         body
     }
 }
@@ -2918,9 +2967,9 @@ impl<T: NinoRead + NinoWrite + Default + 'static> NinoRead for RawPair<T> {
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
         // It can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let body = self.read_body(r);
-        r.exit_struct();
+        r.leave_struct(outer);
         body
     }
 }
@@ -2998,9 +3047,9 @@ impl NinoRead for Recursive {
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
         // It can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let body = self.read_body(r);
-        r.exit_struct();
+        r.leave_struct(outer);
         body
     }
 }
@@ -3143,9 +3192,9 @@ impl NinoRead for Ring {
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
         // It can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let body = self.read_body(r);
-        r.exit_struct();
+        r.leave_struct(outer);
         body
     }
 }
@@ -3440,9 +3489,9 @@ impl NinoRead for RingUnion {
             return Ok(Self::Empty);
         }
         // The union can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let value = Self::read_case(r, id);
-        r.exit_struct();
+        r.leave_struct(outer);
         value
     }
 }
@@ -3952,9 +4001,9 @@ impl NinoRead for UnsealedSlot {
 
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
         // It can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let body = self.read_body(r);
-        r.exit_struct();
+        r.leave_struct(outer);
         body
     }
 }
@@ -4556,14 +4605,38 @@ impl NinoRead for Forest {
     }
 
     fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
-        r.enter_struct()?;
-        let v = <Vec<Option<Forest>>>::read_option(r);
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(nino::field!(Self, 0))?.map(Self))
     }
 }
 
 impl NinoWrite for Forest {
+    fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        Self::write_option(Some(self), w)
+    }
+
+    fn write_option<'a>(value: Option<&'a Self>, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write_self_collection(value.map(|v| &v.0), |items| items.is_empty())
+    }
+}
+
+/// `Shapes.Orchard`: a collection of itself. Nothing but the depth counter bounds its nesting.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Orchard(pub Vec<(Option<Orchard>, i32)>);
+
+impl NinoRead for Orchard {
+    const MIN_SIZE: usize = 4;
+
+    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {
+        Self::read_option(r)?.ok_or_else(|| nino::Error::of(nino::ErrorKind::UnexpectedNull))
+    }
+
+    fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
+        Ok(r.read_self_collection(nino::field!(Self, 0))?.map(Self))
+    }
+}
+
+impl NinoWrite for Orchard {
     fn write<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
         Self::write_option(Some(self), w)
     }
@@ -4612,6 +4685,7 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
         "Shapes.NullableSlots" => f.visit::<Option<Box<NullableSlots>>>(),
         "Shapes.OffsetHolder" => f.visit::<Option<Box<OffsetHolder>>>(),
         "Shapes.OpenLink" => f.visit::<Option<OpenLinkRef>>(),
+        "Shapes.OrchardHolder" => f.visit::<Option<Box<OrchardHolder>>>(),
         "Shapes.Outer+Inner" => f.visit::<Option<Box<OuterInner>>>(),
         "Shapes.Pick" => f.visit::<Pick>(),
         "Shapes.PickPair" => f.visit::<PickPair>(),
@@ -4676,6 +4750,7 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
         "Shapes.NullableSlots" => f.visit::<Option<Box<NullableSlots>>>(),
         "Shapes.OffsetHolder" => f.visit::<Option<Box<OffsetHolder>>>(),
         "Shapes.OpenLink" => f.visit::<Option<OpenLinkRef>>(),
+        "Shapes.OrchardHolder" => f.visit::<Option<Box<OrchardHolder>>>(),
         "Shapes.Outer+Inner" => f.visit::<Option<Box<OuterInner>>>(),
         "Shapes.Pick" => f.visit::<Pick>(),
         "Shapes.PickPair" => f.visit::<PickPair>(),

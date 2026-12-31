@@ -11,6 +11,20 @@ value check in a runtime or a template.
   Rust keeps `unsafe` in `src/simd.rs`: take a fixed array (`r.array::<N>()`, `try_into`, `chunks_exact`) so one
   check covers a run. TypeScript: index typed arrays inside a loop whose bound is the array's `length`, read multi-byte
   values through one `DataView` call, not byte by byte.
+- Let a plain raw struct (no padding, no bool, nothing in it to check) join the run of fixed-size members beside it in
+  nino-gen's Go (`GoRawBlock.Plain`): `FixedClass` (int, Vector3, long, Guid) is one `Take(40)` and one `Extend(40)`,
+  where it was three of each. 83 of the 84 raw struct members of the benchmark model have such a neighbor. A read
+  that ends in the run is then reported at the run's start, not at the member. Together with the next rule, in
+  cycles: `FixedClass` -15 % to write and -19 % to read, `FixedClasses` -41 and -21 %, `PolymorphicFooArray` -56 and
+  -33 % (local Apple M4, go 1.26.7, GC off; not yet on runners).
+- Show Go's compiler a small constant length before `clear` or `copy`: `clear(b)` of a slice whose length it does not
+  know is a call of `runtime.memclrNoHeapPointers` even for 12 bytes, and behind `len(b) == n` with a constant `n` it is
+  one or two stores (`Writer.ExtendZero`; nino-gen passes constants).
+- Test bytes that must be zero in words in TypeScript where their offset and size are multiples of four
+  (`Reader.nullablePresentAt`): byte by byte, at 16 instructions each, that was half the time of reading an `int?[]`.
+  The first word has to be 0 or 1 (the presence byte with zeros above it), each one after it, up to the value or, where
+  that is absent, to the slot's end, 0. Arrays of 1,000 read in 50 % less time for `int?`, 36 % for `long?`, 34 % for
+  `Vector3?` and 38 % for raw structs with nullable fields (local Apple M4, Node 22; not yet on runners).
 
 ## Fixed-size blocks in Rust
 

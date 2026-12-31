@@ -78,7 +78,10 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   write; over 16 placements the builds were level (#587).
 - Where one build is slower at the same instructions in every placement of its data, rebuild the harness, or compile
   other methods of the class first, before reading its code: the addresses of the code decide which random branches
-  the predictor tells apart. `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
+  the predictor tells apart. In Go, build both sides four times, with none to three `//go:noinline` functions that
+  something calls in a file whose name sorts first: each moves the code behind it by 16 bytes. Main's own write of a
+  text of 200 chars took 55.6 to 63.9 ns over the four, the change blamed for 7 % of it 59.6 to 63.7 (Apple M4). In
+  .NET, `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
   place, with one build of the harness and in 28,800 with the next, for the same builds of Nino and in 13 loading
   orders (Apple M4).
 - On Arm64, compare the listings before blaming a base's run for 2 to 5 % more instructions: the loop compares method
@@ -98,6 +101,11 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   `libSystem.dylib` gives the process's instructions and cycles without privileges (`ulong` 31 and 32 of the buffer).
   Sleep 2 ms before each query, which brings the counters up to date, and take the least of 8 to 10 stretches. Both
   repeated within 1 % at a load average of 10, where `asm/loop.sh` had main's own rounds up to 2.2 times apart (#587).
+- Count Go's reads with its collector off (`debug.SetGCPercent(-1)`) and each case in a process of its own. With the
+  collector on, the same machine code read in 20 % fewer to 47 % more instructions; in one process a pooled reader keeps
+  what an earlier case left on it, and every small read ran 4 to 11 % more instructions after `SelfTree`. Where a set or
+  a map's keys are checked, compare the least of six processes or more: the table's seed is drawn per process, and one
+  build read `IntDictionary` in 27,835 to 72,050 instructions.
 - Run all four suites for a polymorphic write change. Use `asm/loop.sh` with `PolymorphicTest` (wide,
   ordered, shuffled and mixed), `ScatteredTest` (HotShapes, InOrderShapes, ScatteredShapes,
   ScatteredShapeMap and ScatteredLinkedShapes at their full sizes), `GenericPolymorphicTest`

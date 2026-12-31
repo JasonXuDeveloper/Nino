@@ -84,10 +84,10 @@ tracked objects are read new. On a failure the value holds what was read before 
 | Strings | `String`, `NullableString`, `StringPtr` (default encoding); `UTF8`, `NullableUTF8`, `UTF8Ptr` (`[NinoUtf8]`); `UTF16` (code units) |
 | Raw runs | `Reader.Take(n)`, `Writer.Extend(n)` / `ExtendZero(n)`, `BoolAt` for a bool inside a raw struct, `PrimitivesAt` / `PutPrimitives` for an array of numbers inside one (one block copy) |
 | Collections | `Length`, `ByteArray`, `ReadPrimitives` / `WritePrimitives` (one block copy), `ReadPrimitivesInto` / `WritePrimitivesRaw` (the same without a length, for a member that is an array), `WriteStrings` / `WriteStringPtrs`, `ReadBools`, `ReadBlock` (dates, decimals, Guids, 128-bit integers: one block copy, then checked), `ReadNullableSlots` / `WriteNullableSlots` (a sequence of `T?` of a number: one block), `ReadNinoNullables` / `WriteNinoNullables` (`NinoNullable<T>` of a number: one block), `CheckUniqueKeys`, `CheckUniqueValues` and `CheckUniqueStrings` (the duplicate check for the pairs or set elements read by your own loop, `CheckUniqueStrings` for a set of nullable strings: numbers and strings compared as .NET compares them, a NaN equal to every NaN, a `nino.NullableSlot` of a number as .NET's `Nullable<T>` (two nulls equal: `CheckUniqueValues` over the slots of a `HashSet<T?>`), in a seeded table of the reader's own, no map), `ReadPrimitiveEntries` (dictionaries of primitive keys and values: one block copy on little-endian hosts where a pair has no padding), `ReadPrimitiveMap` (the same into a Go map: one bounds check for the block, no call per pair), `ReadRaw` (raw structs whose Go memory is their bytes: one block copy on little-endian hosts), `ReadShape` (multi-dimensional arrays) and their writers. Other collections are loops of your own with a direct call per element, as nino-gen writes them (`internal/sample/loops.go`); the helpers that took each element's code as a function value (`ReadSlice`, `ReadMap`, `ReadEntries`, `ReadSet`, `ReadUnique`, `ReadUniqueEntries`, `ReadFixed` and their writers, `ReadSealedInto`) were removed in 4.0.0-rc.8 |
-| Classes | `Class[T]`, `ReadClass`, `WriteClass`, `ReadSealed`, `WriteSealed` (depth and deferral, below); `EnterBody` / `ExitBody` on the reader and the writer, to call a body's code directly and fall back to `ReadClassInto` / `WriteClass` from 128 open bodies on, as generated code does |
+| Classes | `Class[T]`, `ReadClass`, `WriteClass`, `ReadSealed`, `WriteSealed` (depth and deferral, below); `EnterBody` / `ExitBody` on the reader and the writer, to call a body's code directly and fall back to `ReadClassInto` / `WriteClass` from 128 open bodies on, as generated code does; `BelowInlineDepth` alone for a body that can hold no class, `object`, type parameter or anything else that is counted |
 | Regions | `BeginRegion` / `EndRegion` (version-tolerant and keyed bodies), `More`, `BeginMember` / `EndMember` / `SkipMember`, `KeyedSeen` |
 | Polymorphism | `TypeID(name)`, `WriteTyped`, `UnknownType`; or `TypeSet`, `ClassType`, `StructType`, `ReadAny`, `WriteAny` |
-| Structs and collections that can hold themselves | `EnterStruct` / `ExitStruct` |
+| Structs and collections that can hold themselves | `EnterStruct` / `ExitStruct` around each value; a writer of a collection of itself puts them around its loop, one count for all of its items. `Reader.EnterSelfCollection` opens an item of such a collection: it reads an empty or null one at once (nothing below it needs the count) and enters any other for `ExitStruct` to close |
 | Errors | `*nino.Error` (`Code`, `Offset`, `Detail`), `errors.Is(err, nino.ErrTooDeep)`... |
 
 ## Guarantees
@@ -347,10 +347,12 @@ code units themselves.
   a whole list in one call into it (strings of fewer than 64 bytes, whose header is one byte; a longer one goes
   through the single-string kernel, which reserves the header its byte length could need and moves the text down
   when the header is shorter). Reading Latin-1 and UTF-16 into UTF-8 has kernels too (NEON; SSSE3 and AVX-512
-  with VBMI). The kernels read past the text only within its page. The `purego` build tag, x64 without SSSE3 and every
-  other platform use the Go loops (whose long runs of ASCII are copied or widened 16 bytes at a time with SSE2 or
-  NEON): the same bytes, which the tests compare with every kernel the machine has (lengths 0 to 256, every kind of
-  char at every position, invalid WTF-8, surrogates, text ending at a page boundary).
+  with VBMI). A kernel needs more room than the text it writes takes, so a single string is given to it in parts, each
+  as long as the room left surely holds, and the Go loops convert the last chars: a long text goes through the kernels
+  in a buffer of just its size as well. The kernels read past the text only within its page. The `purego` build tag,
+  x64 without SSSE3 and every other platform use the Go loops (whose long runs of ASCII are copied or widened 16 bytes
+  at a time with SSE2 or NEON): the same bytes, which the tests compare with every kernel the machine has (lengths 0 to
+  256, every kind of char at every position, invalid WTF-8, surrogates, text ending at a page boundary).
 - **`[NinoUtf8]` strings** are read as strict UTF-8 (no overlong forms, no surrogates, nothing above U+10FFFF), with
   the char count checked against the bytes. When written, anything that is not a scalar value becomes U+FFFD, as
   .NET's encoder does.

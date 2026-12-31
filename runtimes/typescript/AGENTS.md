@@ -25,7 +25,7 @@ src/
     keys.ts                  hash-flooding guard
     numbers.ts               typed arrays, endianness, shared buffer for numeric blocks
     grid.ts                  rectangular array shape and dimension limits
-    scalars.ts               date and GUID constants
+    scalars.ts               date and GUID constants, a decimal's text from its digits
     subtypes.ts              registry by type id and by class
     text.ts                  Node and JavaScript text paths, Wasm text kernels and loader
 scripts/bundle.mjs           npm run build:bundle: flattens the modules into src/nino.ts; build and test check it
@@ -37,7 +37,7 @@ test/
   primitives.test.ts         every primitive's bytes and round trip
   strings.test.ts            both string encodings, Node's and the browser's paths
   collections.test.ts        arrays, sets, maps, nullables, the type id registry, serialize's shared buffers
-  nesting.test.ts            deferral past 128 bodies, the 512 limit, cycles
+  nesting.test.ts            deferral past 128 bodies, the 512 limit (collections of themselves too), cycles
   malicious.test.ts          truncations, forged lengths, bad presence bytes, unknown ids, fast-check mutations
   flooding.test.ts           hash flooding: number and bigint keys V8 puts in one bucket, rejected by NinoKeyGuard
   wasm.test.ts               the kernels against the JavaScript paths; text.wat matches what nino.ts embeds

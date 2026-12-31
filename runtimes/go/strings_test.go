@@ -196,6 +196,24 @@ func checkAppended(t *testing.T, s string, want []byte) {
 	}
 }
 
+// TestIsASCII checks text of every length around the steps of isASCII and isASCIILong, ASCII and with one byte that is
+// not at each position.
+func TestIsASCII(t *testing.T) {
+	for n := range 3*64 + 9 {
+		b := bytes.Repeat([]byte{0x7F}, n)
+		if !isASCII(b) {
+			t.Fatalf("%d bytes of ASCII: not ASCII", n)
+		}
+		for at := range b {
+			b[at] = 0x80
+			if isASCII(b) {
+				t.Fatalf("%d bytes, one of 0x80 at %d: ASCII", n, at)
+			}
+			b[at] = 0x7F
+		}
+	}
+}
+
 // TestStringReadUnits reads strings of code units of every kind, unpaired surrogates included, against the
 // reference: up to 40 units, and longer ones (converted on the heap rather than on the stack).
 func TestStringReadUnits(t *testing.T) {

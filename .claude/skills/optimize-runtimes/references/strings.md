@@ -1,8 +1,9 @@
 # Strings outside .NET
 
 Part of the `optimize-runtimes` skill: the Rust AVX2, AVX-512 and NEON string kernels, the scalar decoders and how
-to model them with llvm-mca before spending runner time, and what was tried in TypeScript. Read it before touching
-`strings_wire`, `simd.rs`, a per-char loop or a string cache.
+to model them with llvm-mca before spending runner time, how much of a text Go hands to its kernels, and what was tried
+in TypeScript. Read it before touching `strings_wire`, `simd.rs`, a per-char loop, a string cache, `[NinoUtf8]` text or
+TypeScript's decimals.
 
 - Keep sizing the Rust AVX2 writer's UTF-16 units by the longest char in the whole 32-byte window: sizing each
   16-byte half by its own longest char (test branch 907b0f7; a lane after a four-byte lead must then count for the
@@ -44,6 +45,31 @@ to model them with llvm-mca before spending runner time, and what was tried in T
 - Rust strings-mixed serialize trails rmp-serde on every CPU by design: the competitors copy UTF-8 with memcpy, and
   Nino's wire format is Latin-1 or UTF-16, so mixed text is transcoded. Narrow it in the kernels; do not expect to
   pass a copy.
+- Hand Go's vector kernel the part of a text that surely fits and leave the rest to the loops (`widePart`,
+  `latin1Parts`, `utf16Parts`), instead of calling it only where the whole text at its longest fits. Why: a kernel
+  stores up to `wireSlack` (64) bytes past what it writes, while a writer's buffer grows by `stringSlack` (16), so a
+  buffer reused for the same value ends a few bytes short (CjkString1000's at 6,038 bytes where 6,067 are wanted) and
+  every such write went through the loops; a long read, whose string is allocated at its exact length, never reached
+  the kernel. The kernel reads only the part it is given, so cut it at a char's start and never between the halves of
+  a pair. Evidence (local M4, go 1.26.7, three alternating rounds of the string files alone, not on runners yet),
+  texts of 200 to 20,000 chars: reads take 61 to 81 % less time for Cyrillic, 67 to 76 % for CJK, 49 to 69 % for mixed
+  text, 29 to 71 % for French, 17 to 59 % for English with one dash and 2 to 4 % for emoji; writes into a buffer as
+  the runtime grows it take 22 to 74 % less (English within 5 %); buffers with room to spare and texts of 10 chars are
+  level.
+- Check a long text for ASCII 64 bytes a test in Go: OR eight words, then branch once (`isASCIILong`), and stop at the
+  first step that is not ASCII. Why: with a branch a word the check took longer than the copy it decides on, 90 % of
+  the write of a `[NinoUtf8]` string of 100,000 chars and 55 % of one of 1,000, and it runs before the copy of every
+  ASCII read; it serves every platform, purego too. Evidence (local M4, go 1.26.7, three alternating rounds, not on
+  runners yet): Utf8AsciiString1000 write 70 to 36 ns, read 117 to 79 ns; Utf8AsciiString100000 5.0 to 2.0 µs and 6.1
+  to 3.0 µs; AsciiString1000 read 107 to 69 ns, AsciiString100000 read 6.1 to 3.0 µs.
+- Measure UTF-16 for Go's reads four units a word (`utf16Size`), with a test of its own for four ASCII units (12
+  instructions a step against 36), and count a word that holds surrogates whole too: going on by one unit after such a
+  word tested it again for each of its units, and text full of emoji took 16 to 18 % longer to read than with a loop
+  over the units (now 2 to 12 % less).
+- End a Go path that made a call with a return of its own; do not let it run into the entry of the loops below. Why: a
+  call leaves nothing in registers and the loops' entry expects everything there, so the merged path loaded ten values
+  it had no use for. `wideString` with the kernel's result handed on to the loops' tail took up to 10 % longer for
+  texts of 10 to 40 chars (0.5 to 3 ns; local M4); with a header and a return of its own that is gone.
 - TypeScript: a cache of decoded map-key strings (4,096 and 16,384 slots, keyed by a hash of the bytes) made Lookup
   deserialize slower (0.90 to 1.12-1.14 ms locally): hashing bytes in JavaScript costs more than decoding them, and
   the case has 5,000 distinct keys. On Chromium, decoding short strings through a windowed `TextDecoder('latin1')`
@@ -53,3 +79,19 @@ to model them with llvm-mca before spending runner time, and what was tried in T
   0.25 with two texts alternating, 7.8-8.4 ms with 200 in turn; string arrays 63 against 112 µs), while building Maps
   from fresh key strings costs the same either way (0.65 against 0.67 ms). Vary the bench data before chasing those
   cases.
+- TypeScript: ask Node's `Buffer` whether a text is ASCII, never a regex. For `[NinoUtf8]` text over 24 chars,
+  `Buffer.byteLength(value) === value.length` and then `latin1Write`; on a read `utf8Slice`, taken only when it has
+  the declared number of chars and no U+FFFD in it (it writes one for bytes that are not UTF-8, which the strict
+  `TextDecoder` must refuse). Why: V8 runs `/[^\x00-\x7f]/` over every char, 0.5 ns each around a copy of 0.01, and
+  `TextEncoder.encodeInto` goes char by char too. `/[^\x00-\xff]/` stays: V8 answers it at once for a string it stores
+  a byte a char (AsciiString100000's write takes 1.4 µs with it). Up to 24 chars JavaScript costs less than a native
+  call: four ASCII chars a store (`shortUtf8`), `decodeShortUtf8` for a read. Evidence (local, M4, Node 22.23.4, three
+  alternating rounds, not on runners yet): Utf8AsciiString1000 write 541 to 56 ns, read 594 to 125 ns;
+  Utf8AsciiString100000 50.8 to 2.7 µs and 52.1 to 5.2 µs; Utf8AsciiString32 66 to 26 ns and 64 to 48 ns;
+  Utf8MixedStrings 54.1 to 32.7 µs and 72.3 to 42.4 µs; Utf8CjkString1000 level.
+- TypeScript's decimals are text: go digit by digit where the digits fit a number. `shortDecimalAt` reads up to 15
+  digits in one loop, where the pattern, its groups and `BigInt` took four times as long; `decimalText` writes units
+  below 2^32 from the last digit to the first into a small buffer, where `toString`, `padStart`, two slices and the
+  joins made the read of a `decimal?[]` a fifth longer. More digits, a plus sign and white space keep the pattern, so
+  what is refused does not change. Evidence (same setup): NullableDecimals write 54.0 to 14.0 µs (-74 %), read 34.5 to
+  25.1 µs (-27 %, about half of it the slots checked in words: [blocks.md](blocks.md), Bounds checks).

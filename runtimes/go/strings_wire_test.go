@@ -81,6 +81,8 @@ func TestWireStringBlocks(t *testing.T) {
 				s := sb.String()
 				writeBoth(t, s, rnd.Intn(5), 0)
 				writeBoth(t, s, 0, 4+2*len(s)+wireSlack)
+				// A buffer the vector path has room in for a part of the text.
+				writeBoth(t, s, 0, rnd.Intn(4+2*len(s)+wireSlack))
 			}
 		}
 	}
@@ -101,6 +103,8 @@ func FuzzWireString(f *testing.F) {
 			t.Skip("no vector path here")
 		}
 		writeBoth(t, string(b), pad&7, 0)
+		// A buffer the vector path has room in for all of the text, a part of it or none.
+		writeBoth(t, string(b), 0, int(uint(pad)%uint(4+2*len(b)+wireSlack)))
 		if utf8.Valid(b) {
 			writeBoth(t, string(b), 0, 4+2*len(b)+64)
 		}
@@ -172,7 +176,8 @@ var wireUnits = []uint16{0, 'a', 0x7F, 0x80, 0xE9, 0xFF, 0x100, 0x416, 0x7FF, 0x
 	0xDC00, 0xDFFF, 0xE000, 0xFFFD, 0xFFFF}
 
 // readBoth converts src as UTF-16 (its even length) and as Latin-1 with each of the reader's vector paths and with
-// the Go loops, and fails when the bytes differ.
+// the Go loops, and fails when the bytes differ: the whole text at once, and as [utf16Text] and [latin1Text] convert
+// it into memory that ends with the text or a little after it.
 func readBoth(t *testing.T, src []byte) {
 	t.Helper()
 	defer setReadTier(best(readTiers))
@@ -181,6 +186,19 @@ func readBoth(t *testing.T, src []byte) {
 	want16 = want16[:utf16UTF8(want16, src[:2*units])]
 	want1 := make([]byte, 2*len(src))
 	want1 = want1[:latin1UTF8(want1, src)]
+	if got := utf16Size(src[:2*units]); got != len(want16) {
+		t.Fatalf("UTF-16 % X: %d bytes, want %d", src[:2*units], got, len(want16))
+	}
+	inParts := func(name string, want []byte, convert func(t []byte) int) {
+		t.Helper()
+		for _, room := range []int{0, 5, wireSlack - 1} {
+			n := len(want) + room
+			got := bytes.Repeat([]byte{0xA5}, n+2*wireSlack)
+			if m := convert(got[:n:n]); !bytes.Equal(got[:m], want) || bytes.Count(got[n:], []byte{0xA5}) != 2*wireSlack {
+				t.Fatalf("%s % X into %d bytes: wrote\n% X\nwant\n% X", name, src, n, got, want)
+			}
+		}
+	}
 	for _, tier := range readTiers {
 		setReadTier(tier)
 		// The room the reader gives them: 64 bytes past the most the text can take, garbage in it.
@@ -194,11 +212,14 @@ func readBoth(t *testing.T, src []byte) {
 		if !bytes.Equal(got, want1) {
 			t.Fatalf("Latin-1 (%s) % X: wrote\n% X\nwant\n% X", tierName(tier), src, got, want1)
 		}
+		inParts("UTF-16 ("+tierName(tier)+")", want16, func(t []byte) int { return utf16Text(t, src[:2*units]) })
+		inParts("Latin-1 ("+tierName(tier)+")", want1, func(t []byte) int { return latin1Text(t, src) })
 	}
 }
 
 // TestReadVector converts UTF-16 and Latin-1 text of every length up to 256 with each vector path and the Go
-// loops: units of every kind at random, and one unit of each kind at each position among ASCII.
+// loops: units of every kind at random, one unit of each kind at each position among ASCII, and nothing but pairs of
+// surrogates (which a text converted in parts must not be cut in).
 func TestReadVector(t *testing.T) {
 	if !hasRead {
 		t.Skip("no vector path here")
@@ -245,6 +266,9 @@ func TestReadVector(t *testing.T) {
 				}
 			}
 		}
+	}
+	for n := range 300 {
+		readBoth(t, append(bytes.Repeat([]byte{'a', 0}, n%2), bytes.Repeat([]byte{0x3C, 0xD8, 0x89, 0xDF}, n)...))
 	}
 }
 

@@ -4,8 +4,8 @@ import { maxGridElements, maxGridLength } from "./grid.ts";
 import { littleEndian, swapBytes, type NinoNumbers } from "./numbers.ts";
 import { hexValues, maxDateMilliseconds, unixEpochMilliseconds } from "./scalars.ts";
 import {
-  headerSize, kernelAscii, kernelText, kernelWrite, kernels, loopText, nodeText, nonAscii, shortText, transfer,
-  utf8Encoder, wasm, wide,
+  headerSize, kernelAscii, kernelText, kernelWrite, kernels, loopText, nodeBuffer, nodeText, shortText, shortUnits,
+  transfer, utf8Encoder, wasm, wide,
 } from "./text.ts";
 
 /** The smallest buffer `serialize` writes its results into (see `NinoWriter.next`). */
@@ -174,32 +174,40 @@ export class NinoWriter {
 
   /** `System.Decimal` from its decimal text, at `at`. */
   decimalAt(at: number, value: string): void {
-    const view = this.view;
-    if (value === "0") {
-      view.setBigUint64(at, 0n);
-      view.setBigUint64(at + 8, 0n);
-      return;
-    }
+    if (value.length <= 17 && this.shortDecimalAt(at, value)) return;
     const match = /^([+-])?(\d*)(?:\.(\d*))?$/.exec(value.trim());
     if (match === null || (match[2] + (match[3] ?? "")).length === 0) throw new NinoError(`invalid decimal "${value}".`);
-    const fraction = match[3] ?? "", text = match[2] + fraction || "0";
+    const fraction = match[3] ?? "";
     if (fraction.length > 28) throw new NinoError(`decimal out of range "${value}".`);
-    let negative = match[1] === "-";
-    // Up to 15 digits in exact Number arithmetic, else as a BigInt.
-    if (text.length <= 15) {
-      const units = Number(text);
-      negative &&= units !== 0;
-      view.setUint32(at + 4, 0, true);
-      view.setUint32(at + 8, units % 4294967296, true);
-      view.setUint32(at + 12, Math.floor(units / 4294967296), true);
-    } else {
-      const units = BigInt(text);
-      if (units >= 1n << 96n) throw new NinoError(`decimal out of range "${value}".`);
-      negative &&= units !== 0n;
-      view.setUint32(at + 4, Number(units >> 64n), true);
-      view.setBigUint64(at + 8, units, true);
+    const units = BigInt(match[2] + fraction), view = this.view;
+    if (units >= 1n << 96n) throw new NinoError(`decimal out of range "${value}".`);
+    view.setInt32(at, (fraction.length << 16) | (match[1] === "-" && units !== 0n ? 0x80000000 : 0), true);
+    view.setUint32(at + 4, Number(units >> 64n), true);
+    view.setBigUint64(at + 8, units, true);
+  }
+  /**
+   * A decimal of at most 15 digits, which a number holds exactly, read digit by digit: matching the text and taking
+   * its groups takes four times as long. False, with nothing written, for more digits and for what only the pattern
+   * decides: a plus sign, white space and text that is no decimal.
+   */
+  private shortDecimalAt(at: number, value: string): boolean {
+    const length = value.length, negative = value.charCodeAt(0) === 45;
+    let units = 0, digits = 0, point = -1;
+    for (let i = negative ? 1 : 0; i < length; i++) {
+      const c = value.charCodeAt(i);
+      if (c >= 48 && c <= 57) {
+        units = units * 10 + (c - 48);
+        digits++;
+      } else if (c === 46 && point < 0) point = i;
+      else return false;
     }
-    view.setInt32(at, (fraction.length << 16) | (negative ? 0x80000000 : 0), true);
+    if (digits === 0 || digits > 15) return false;
+    const view = this.view, scale = point < 0 ? 0 : length - 1 - point;
+    view.setInt32(at, (scale << 16) | (negative && units !== 0 ? 0x80000000 : 0), true);
+    view.setInt32(at + 4, 0, true);
+    view.setUint32(at + 8, units, true); // modulo 2^32
+    view.setUint32(at + 12, units / 4294967296, true);
+    return true;
   }
 
   /**
@@ -321,9 +329,26 @@ export class NinoWriter {
 
   /** The `length` chars of `value`, every one at most U+00FF, one byte each after their header. */
   private latin1(value: string, length: number): void {
-    const start = headerSize(2 * length), at = this.reserve(start + length);
-    this.headerAt(at, 2 * length + 1);
-    this.encodeLatin1(value, at + start);
+    const start = headerSize(2 * length), header = this.reserve(start + length), at = header + start;
+    const buffer = this.buffer;
+    this.headerAt(header, 2 * length + 1);
+    if (nodeText !== null && length > shortText) {
+      nodeText.latin1Write.call(buffer, value, at, length);
+      return;
+    }
+    // Here nodeText is null, or the text is short.
+    const k = length > kernelWrite && length <= kernelText ? (kernels === undefined ? wasm() : kernels) : null;
+    if (length > (k !== null ? kernelAscii : loopText)) {
+      // ASCII is the same in UTF-8, written in one native call; other text by the kernels or char by char below.
+      const { read, written } = utf8Encoder.encodeInto(value, new Uint8Array(buffer.buffer, at, length));
+      if (read === length && written === length) return;
+    }
+    if (k !== null) {
+      k.narrow(value, length, transfer);
+      buffer.set(k.bytes.subarray(transfer, transfer + length), at);
+      return;
+    }
+    for (let i = 0; i < length; i++) buffer[at + i] = value.charCodeAt(i);
   }
 
   /** Without Node's methods: the `length` chars of `value` as UTF-16 code units, after their header. */
@@ -372,47 +397,72 @@ export class NinoWriter {
     if (value === null || value === undefined) { this.u8(0); return; }
     const length = value.length;
     if (length === 0) { this.u8(1); return; }
-    // The char count plus one, then the byte count: string headers.
+    // The char count plus one, then the byte count: string headers. The text goes after a byte count as long as the
+    // char count's (there are at least as many bytes as chars), and moves up when it is longer.
     const countSize = headerSize(length + 1), sizeSize = headerSize(length);
-    if (!nonAscii.test(value)) {
-      // ASCII: as many bytes as chars, the same as Latin-1.
-      const at = this.reserve(countSize + sizeSize + length);
-      this.headerAt(at, length + 1);
-      this.headerAt(at + countSize, length);
-      this.encodeLatin1(value, at + countSize + sizeSize);
-      return;
-    }
-    // At most 3 bytes per UTF-16 code unit; the bytes not written are given back. They go after a byte count as
-    // long as the char count's (there are at least as many bytes as chars), and move up when it is longer.
-    const at = this.reserve(countSize + 5 + 3 * length), text = at + countSize + sizeSize;
-    const { written } = utf8Encoder.encodeInto(value, new Uint8Array(this.buffer.buffer, this.buffer.byteOffset + text, 3 * length));
-    this.headerAt(at, length + 1);
+    const at = this.reserve(countSize + 5), text = at + countSize + sizeSize;
+    let written = length <= (nodeText === null ? loopText : shortUnits) ? this.shortUtf8(value, text) : 0;
+    if (written === 0) written = this.longUtf8(value, text);
     const actual = headerSize(written);
+    this.headerAt(at, length + 1);
     if (actual !== sizeSize) this.buffer.copyWithin(at + countSize + actual, text, text + written);
     this.headerAt(at + countSize, written);
     this.pos = at + countSize + actual + written;
   }
 
-  /** Text whose every char is at most U+00FF, one byte per char at `at` (reserved). */
-  private encodeLatin1(value: string, at: number): void {
-    const length = value.length, buffer = this.buffer;
-    if (nodeText !== null && length > shortText) {
-      nodeText.latin1Write.call(buffer, value, at, length);
-      return;
+  /**
+   * `value` as UTF-8 at `start`, at or before `pos`, in one pass over its chars. Returns its bytes; 0 when more than
+   * `shortText` chars are left at the first that is not ASCII, which the encoder writes in less time.
+   */
+  private shortUtf8(value: string, start: number): number {
+    const length = value.length;
+    this.reserve(3 * length);
+    const buffer = this.buffer, view = this.view;
+    let at = start, i = 0;
+    // ASCII, four chars a store, as `string` writes them.
+    for (; i + 3 < length; i += 4) {
+      const a = value.charCodeAt(i);
+      if (a > 0x7f) break;
+      const b = value.charCodeAt(i + 1), c = value.charCodeAt(i + 2), d = value.charCodeAt(i + 3);
+      if ((b | c | d) > 0x7f) break;
+      view.setUint32(at, a | (b << 8) | (c << 16) | (d << 24), true);
+      at += 4;
     }
-    // Here nodeText is null, or the text is short.
-    const k = length > kernelWrite && length <= kernelText ? (kernels === undefined ? wasm() : kernels) : null;
-    if (length > (k !== null ? kernelAscii : loopText)) {
-      // ASCII is the same in UTF-8, written in one native call; other text by the kernels or char by char below.
-      const { read, written } = utf8Encoder.encodeInto(value, new Uint8Array(buffer.buffer, at, length));
-      if (read === length && written === length) return;
+    if (length - i > shortText) return 0;
+    for (; i < length; i++) {
+      let c = value.charCodeAt(i);
+      if (c < 0x80) { buffer[at++] = c; continue; }
+      if (c < 0x800) buffer[at++] = 0xc0 | (c >> 6);
+      else {
+        if ((c & 0xf800) === 0xd800) {
+          // A pair is one code point of 4 bytes; a surrogate without its other half is written as U+FFFD.
+          c = value.codePointAt(i)!;
+          if (c > 0xffff) i++; else c = 0xfffd;
+        }
+        if (c > 0xffff) {
+          buffer[at++] = 0xf0 | (c >> 18);
+          buffer[at++] = 0x80 | ((c >> 12) & 0x3f);
+        } else buffer[at++] = 0xe0 | (c >> 12);
+        buffer[at++] = 0x80 | ((c >> 6) & 0x3f);
+      }
+      buffer[at++] = 0x80 | (c & 0x3f);
     }
-    if (k !== null) {
-      k.narrow(value, length, transfer);
-      buffer.set(k.bytes.subarray(transfer, transfer + length), at);
-      return;
+    return at - start;
+  }
+
+  /** `value` as UTF-8 at `at`, at or before `pos`, by the native methods. Returns its bytes. */
+  private longUtf8(value: string, at: number): number {
+    const length = value.length, narrow = !wide.test(value);
+    if (nodeBuffer !== null && narrow && nodeBuffer.byteLength(value) === length) {
+      // ASCII, the same as Latin-1: a count and a copy, where the encoder goes char by char, and so would a regex.
+      this.reserve(length);
+      nodeBuffer.prototype.latin1Write.call(this.buffer, value, at, length);
+      return length;
     }
-    for (let i = 0; i < length; i++) buffer[at + i] = value.charCodeAt(i);
+    // A char (a UTF-16 code unit) takes up to 3 bytes, one up to U+00FF up to 2.
+    const room = (narrow ? 2 : 3) * length;
+    this.reserve(room);
+    return utf8Encoder.encodeInto(value, new Uint8Array(this.buffer.buffer, at, room)).written;
   }
 
   /** A `byte[]`: length, then the bytes. */

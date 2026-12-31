@@ -19119,10 +19119,7 @@ impl NinoRead for SelfTree {
     }
 
     fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
-        r.enter_struct()?;
-        let v = <Vec<Option<SelfTree>>>::read_option(r);
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(nino::field!(Self, 0))?.map(Self))
     }
 }
 

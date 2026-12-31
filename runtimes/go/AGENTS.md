@@ -89,7 +89,8 @@ internal/
   asm/                       command (own module, avo) writing strings_wire_amd64.s and strings_wire_arm64.s;
                              main_test.go checks the committed files are current
   corpustest/                runs the conformance corpus (valid, malicious, truncations) over a set of codecs;
-                             render.go: values to the corpus's JSON (reflection, test code only)
+                             render.go: values to the corpus's JSON (reflection, test code only); nesting.go: where the
+                             nesting of a collection that holds itself ends
   sample/                    the corpus's types (runtimes/csharp/tests/Nino.Conformance/Types.cs) with hand-written codecs in the
                              style a generator emits (codec_*.go; their collection loops and raw values in loops.go, as
                              the template writes them), their ids, layouts and tags; conformance, deep, registry and
@@ -97,7 +98,8 @@ internal/
   generated/                 nino_types.go: the corpus's types as nino-gen writes them (do not edit), its corpus test
                              (with the generated codecs, and with the struct tags on the same types) and
                              into_test.go (DeserializeInto: objects, slices, slots, failures, deferral),
-                             nesting_test.go (nested claims share the read's allocation budget);
+                             nesting_test.go (nested claims share the read's allocation budget, which bodies defer,
+                             where collections of themselves end);
                              shapes/: runtimes/csharp/tests/Nino.Codegen.Tests/Shapes.cs as nino-gen writes it, round-tripped
 bench/                       module of its own: the .NET suite's cases (runtimes/csharp/benchmarks) on the bytes
                              Nino.Benchmark writes, the runtime against Protocol Buffers, MessagePack, encoding/json
@@ -139,8 +141,9 @@ requirements:
   the stack must stay bounded however deep the data. A polymorphic slot accepts only the ids of the types it allows.
 - Hot paths: no reflection, no boxing into `any` outside polymorphic slots; a run of fixed-size members is one
   `Take`/`Extend` and `binary.LittleEndian` at constant offsets; blocks of primitives are one copy (guarded for
-  big-endian hosts). Keep rare paths (`Fail`, growth, deferral) in `//go:noinline` functions. Check
-  `go build -gcflags=-d=ssa/check_bce/debug=1` and `-gcflags=-m` on what you change, and keep writing a value free
+  big-endian hosts). Keep rare paths (`Fail`, growth, deferral) in `//go:noinline` functions; a read of a few bytes
+  fails with `stop`, a store, so that Go inlines it (`optimize-runtimes`, references/inlining-gc.md). Check
+  `go build -gcflags=-d=ssa/check_bce/debug=1` and `-gcflags=-m=2` on what you change, and keep writing a value free
   of allocations (`bench`, `-benchmem`). A collection of fixed-size elements takes a block helper
   (`ReadPrimitives`, `ReadPrimitiveEntries`, `ReadPrimitiveMap`), never the generic helpers that take element
   functions: those are an indirect call per element (`(*Reader).I32` is never inlined through a func value) and a

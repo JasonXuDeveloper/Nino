@@ -22,15 +22,14 @@ const latin1Decoder = new TextDecoder("latin1");
 export const utf16Decoder = new TextDecoder("utf-16le", { ignoreBOM: true });
 /** A char wider than a byte. A string without one is one byte per char in Nino. */
 export const wide = /[^\x00-\xff]/;
-/** A char outside ASCII. */
-export const nonAscii = /[^\x00-\x7f]/;
 
 /** Chars per `String.fromCharCode` call, well under any engine's argument limit. */
 const chunk = 4096;
 /**
  * With Node's methods, text longer than this is written by a native call (`latin1Write`, `ucs2Write`, after a regex
  * for chars past U+00FF); shorter text is narrowed char by char in JavaScript, which costs less up to about 48 chars
- * on x64 and Arm64 (32 and 64 measured the same, 8 took twice as long on short text).
+ * on x64 and Arm64 (32 and 64 measured the same, 8 took twice as long on short text). In UTF-8, more chars than this
+ * from the first that is not ASCII on go to the encoder.
  */
 export const shortText = 48;
 /** Without Node's methods, the longest text read and written in JavaScript: TextDecoder and TextEncoder cost more. */
@@ -50,28 +49,35 @@ export const textWindow = 4096;
 /** The char codes of a text being read, passed to `String.fromCharCode` at once. */
 export const codes: number[] = [];
 
-/** The native Latin-1 and UTF-16 text methods of Node's `Buffer` (Bun's and Deno's too), called on a Uint8Array. */
+/** The native text methods of Node's `Buffer` (Bun's and Deno's too), called on a Uint8Array. */
 interface NodeText {
   latin1Slice(this: Uint8Array, start: number, end: number): string;
   ucs2Slice(this: Uint8Array, start: number, end: number): string;
+  utf8Slice(this: Uint8Array, start: number, end: number): string;
   latin1Write(this: Uint8Array, text: string, offset: number, length: number): number;
   ucs2Write(this: Uint8Array, text: string, offset: number, length: number): number;
 }
 
-/** `Buffer.prototype` when it reads and writes Latin-1 and UTF-16 (unpaired surrogates included) as Nino does. */
-export const nodeText = ((): NodeText | null => {
+/** `Buffer`, as far as text needs it: `byteLength` counts the bytes a text takes in UTF-8. */
+interface NodeBuffer { prototype: NodeText; byteLength(text: string): number }
+
+/** `Buffer` when it reads and writes Latin-1, UTF-16 (unpaired surrogates included) and UTF-8 as Nino does. */
+export const nodeBuffer = ((): NodeBuffer | null => {
   try {
-    const text = (globalThis as { Buffer?: { prototype: NodeText } }).Buffer?.prototype;
-    if (text === undefined) return null;
-    const probe = new Uint8Array(5);
+    const buffer = (globalThis as { Buffer?: NodeBuffer }).Buffer;
+    if (buffer === undefined) return null;
+    const text = buffer.prototype, probe = new Uint8Array(5);
     text.latin1Write.call(probe, "\u00e9", 0, 1);
     text.ucs2Write.call(probe, "\ud800\u0101", 1, 4);
     return text.latin1Slice.call(probe, 0, 1) === "\u00e9" && text.ucs2Slice.call(probe, 1, 5) === "\ud800\u0101" &&
-      probe[1] === 0x00 && probe[2] === 0xd8 ? text : null;
+      probe[1] === 0x00 && probe[2] === 0xd8 && text.utf8Slice.call(probe, 0, 1) === "\ufffd" &&
+      buffer.byteLength("a\u00e9") === 3 ? buffer : null;
   } catch {
     return null;
   }
 })();
+/** Its methods on the bytes of text. */
+export const nodeText = nodeBuffer === null ? null : nodeBuffer.prototype;
 
 /**
  * The WebAssembly kernels (wasm/text.wat, built by `npm run build:wasm`): text between JavaScript strings and the
@@ -106,9 +112,9 @@ export const kernelText = 4096;
 export const transfer = scratchSize;
 /**
  * In Chromium the kernels read Latin-1 text longer than `mediumText` up to `kernelLatin1` chars (TextDecoder costs
- * the same for longer text), UTF-16 text longer than `kernelUtf16` (shorter: `decodeShortUtf16`), and write text
- * longer than `kernelWrite` (shorter costs less in JavaScript than a call), except ASCII longer than `kernelAscii`,
- * which `TextEncoder.encodeInto` writes faster.
+ * the same for longer text), UTF-16 text longer than `kernelUtf16` (shorter: `decodeShortUtf16`), and write text in
+ * the default encoding longer than `kernelWrite` (shorter costs less in JavaScript than a call), except ASCII longer
+ * than `kernelAscii`, which `TextEncoder.encodeInto` writes faster.
  */
 export const kernelLatin1 = 128, kernelUtf16 = 24, kernelWrite = 64, kernelAscii = 1024;
 
@@ -337,4 +343,50 @@ export function decodeShortUtf16(v: DataView, at: number, length: number): strin
         v.getUint16(at + 32, true), v.getUint16(at + 34, true), v.getUint16(at + 36, true), v.getUint16(at + 38, true),
         v.getUint16(at + 40, true), v.getUint16(at + 42, true), v.getUint16(at + 44, true), v.getUint16(at + 46, true));
   }
+}
+
+/**
+ * The longest UTF-8 text read in JavaScript, and with Node's methods written: `decodeShortUtf16` makes this many chars
+ * in one call, and for longer ASCII Node's methods cost less.
+ */
+export const shortUnits = 24;
+/** The code units of a short UTF-8 text: at most one a byte, of which a char takes up to 3. */
+const units = new DataView(new ArrayBuffer(2 * 3 * shortUnits));
+
+/**
+ * The text of the `bytes` UTF-8 bytes at `at`, decoded to UTF-16 code units in JavaScript: up to 24 chars this costs
+ * less than a `TextDecoder` call and the view it takes. Null when they are not valid UTF-8 (as a fatal decoder has it)
+ * or are not `chars` chars.
+ */
+export function decodeShortUtf8(data: Uint8Array, at: number, bytes: number, chars: number): string | null {
+  const end = at + bytes;
+  let n = 0;
+  while (at < end) {
+    let c = data[at++];
+    if (c >= 0x80) {
+      // XOR leaves 0 to 0x3f of a continuation byte, more of any other.
+      if (at === end) return null;
+      const b = data[at++] ^ 0x80;
+      if (c < 0xe0) {
+        if (c < 0xc2 || b > 0x3f) return null;
+        c = ((c & 0x1f) << 6) | b;
+      } else {
+        if (at === end) return null;
+        const d = data[at++] ^ 0x80;
+        if (c < 0xf0) {
+          c = ((c & 0xf) << 12) | (b << 6) | d;
+          if ((b | d) > 0x3f || c < 0x800 || (c & 0xf800) === 0xd800) return null;
+        } else {
+          if (at === end) return null;
+          const e = data[at++] ^ 0x80;
+          c = ((c & 0xf) << 18) | (b << 12) | (d << 6) | e;
+          if ((b | d | e) > 0x3f || c < 0x10000 || c > 0x10ffff) return null;
+          units.setUint16(2 * n++, 0xd7c0 + (c >> 10), true);
+          c = 0xdc00 | (c & 0x3ff);
+        }
+      }
+    }
+    units.setUint16(2 * n++, c, true);
+  }
+  return n === chars ? decodeShortUtf16(units, 0, n) : null;
 }

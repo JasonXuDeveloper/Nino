@@ -725,10 +725,14 @@ func writeStringDictTreeEntries(w *nino.Writer, v []nino.Entry[string, DictTree]
 		return
 	}
 	w.Length(len(v))
+	if len(v) == 0 || !w.EnterStruct() {
+		return
+	}
 	for _, e := range v {
 		w.String(e.Key)
-		writeDictTree(w, e.Value)
+		writeStringDictTreeEntries(w, e.Value)
 	}
+	w.ExitStruct()
 }
 
 func writeStringI32Entries(w *nino.Writer, v []nino.Entry[string, int32]) {
@@ -784,9 +788,13 @@ func writeTrees(w *nino.Writer, v []Tree) {
 		return
 	}
 	w.Length(len(v))
-	for _, e := range v {
-		writeTree(w, e)
+	if len(v) == 0 || !w.EnterStruct() {
+		return
 	}
+	for _, e := range v {
+		writeTrees(w, e)
+	}
+	w.ExitStruct()
 }
 
 // readMixed and writeMixed are one Mixed (raw, 12 bytes), from one Take or ExtendZero.
@@ -817,7 +825,7 @@ func writeNested(w *nino.Writer, v Nested) {
 	}
 }
 
-// readPacked and writePacked are one Packed (raw, 11 bytes), from one Take or ExtendZero.
+// readPacked and writePacked are one Packed (raw, 11 bytes), from one Take or Extend: its fields fill its bytes.
 func readPacked(r *nino.Reader) (v Packed) {
 	if b := r.Take(11); len(b) == 11 {
 		v = decodePacked(r, b)
@@ -826,7 +834,7 @@ func readPacked(r *nino.Reader) (v Packed) {
 }
 
 func writePacked(w *nino.Writer, v Packed) {
-	if b := w.ExtendZero(11); len(b) == 11 {
+	if b := w.Extend(11); len(b) == 11 {
 		encodePacked(b, v)
 	}
 }
@@ -859,7 +867,7 @@ func writeSized(w *nino.Writer, v Sized) {
 	}
 }
 
-// readVec2 and writeVec2 are one Vec2 (raw, 8 bytes), from one Take or ExtendZero.
+// readVec2 and writeVec2 are one Vec2 (raw, 8 bytes), from one Take or Extend: its fields fill its bytes.
 func readVec2(r *nino.Reader) (v Vec2) {
 	if b := r.Take(8); len(b) == 8 {
 		v = decodeVec2(r, b)
@@ -868,7 +876,7 @@ func readVec2(r *nino.Reader) (v Vec2) {
 }
 
 func writeVec2(w *nino.Writer, v Vec2) {
-	if b := w.ExtendZero(8); len(b) == 8 {
+	if b := w.Extend(8); len(b) == 8 {
 		encodeVec2(b, v)
 	}
 }

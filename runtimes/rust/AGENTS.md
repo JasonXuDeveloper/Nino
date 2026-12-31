@@ -101,8 +101,8 @@ Generated files: `tests/generated/*` is rewritten by `NINO_UPDATE_GENERATED=1 do
   input byte plus 4 KiB) stops nested collections each pre-allocating against the same bytes (the fuzz found that).
   Check a count against the bytes left (`length(min_size)`) before reading elements.
 - Depth: class bodies recurse up to `INLINE_DEPTH` and are deferred past it, as .NET does; structs that can
-  hold themselves count toward the limit through `enter_struct`/`exit_struct`, in the reader and the writer, and
-  collections of themselves on write through `write_self_collection` (nino-gen:
+  hold themselves count toward the limit through `enter_struct`, in the reader and the writer, and collections of
+  themselves through `read_self_collection` and `write_self_collection` (nino-gen:
   `CodegenModel.Counted`; the derive cannot see what a member's type holds, so it counts every struct that is not of a
   fixed size). Never add a recursive path that skips them.
 - Stricter than .NET, never looser: reject what .NET never writes (bools other than 0/1, out-of-range dates, decimal

@@ -3009,9 +3009,9 @@ impl NinoRead for Choice {
             return Ok(Self::Empty);
         }
         // The union can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let value = Self::read_case(r, id);
-        r.exit_struct();
+        r.leave_struct(outer);
         value
     }
 }
@@ -7702,9 +7702,9 @@ impl NinoRead for UnionTree {
             return Ok(Self::Empty);
         }
         // The union can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let value = Self::read_case(r, id);
-        r.exit_struct();
+        r.leave_struct(outer);
         value
     }
 }
@@ -10924,10 +10924,7 @@ impl NinoRead for DictTree {
     }
 
     fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
-        r.enter_struct()?;
-        let v = <indexmap::IndexMap<nino::WideString, Option<DictTree>>>::read_option(r);
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(nino::field!(Self, 0))?.map(Self))
     }
 }
 
@@ -10954,10 +10951,7 @@ impl NinoRead for Tree {
     }
 
     fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
-        r.enter_struct()?;
-        let v = <Vec<Option<Tree>>>::read_option(r);
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(nino::field!(Self, 0))?.map(Self))
     }
 }
 

@@ -4610,34 +4610,8 @@ function writeBody$Puppy(w: NinoWriter, v: Puppy): void {
 /** `Conformance.DictTree`, a collection of itself: no class body counts its nesting, so each level is counted. */
 export type DictTree = Map<string | null, DictTree | null>;
 
-function readDictTree(r: NinoReader): DictTree | null {
-  r.enterStruct();
-  const v = read$85(r);
-  r.exitStruct();
-  return v;
-}
-
-function writeDictTree(w: NinoWriter, v: DictTree | null): void {
-  w.enterStruct();
-  write$85(w, v);
-  w.exitStruct();
-}
-
 /** `Conformance.Tree`, a collection of itself: no class body counts its nesting, so each level is counted. */
 export type Tree = (Tree | null)[];
-
-function readTree(r: NinoReader): Tree | null {
-  r.enterStruct();
-  const v = read$84(r);
-  r.exitStruct();
-  return v;
-}
-
-function writeTree(w: NinoWriter, v: Tree | null): void {
-  w.enterStruct();
-  write$84(w, v);
-  w.exitStruct();
-}
 
 types.add(-731494840, AnimalSlot, readAnimalSlot, writeAnimalSlot);
 types.add(-862583198, Bag, readBag, writeBag);
@@ -8723,7 +8697,11 @@ function read$84(r: NinoReader): (Tree | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Tree | null>(r.capacity(length));
-  for (let i = 0; i < length; i++) values[i] = readTree(r);
+  if (length !== 0) {
+    r.enterStruct();
+    for (let i = 0; i < length; i++) values[i] = read$84(r);
+    r.exitStruct();
+  }
   return values;
 }
 
@@ -8731,7 +8709,11 @@ function readInto$84(r: NinoReader, cur: (Tree | null)[]): (Tree | null)[] | nul
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
-  for (let i = 0; i < length; i++) values[i] = readTree(r);
+  if (length !== 0) {
+    r.enterStruct();
+    for (let i = 0; i < length; i++) values[i] = read$84(r);
+    r.exitStruct();
+  }
   if (values.length !== length) values.length = length;
   return values;
 }
@@ -8741,9 +8723,13 @@ function read$85(r: NinoReader): Map<string | null, DictTree | null> | null {
   if (length < 0) return null;
   const map = new Map<string | null, DictTree | null>();
   const guard = r.keyGuard(length);
-  for (let i = 0; i < length; i++) {
-    const key = r.string();
-    map.set(guard === null ? key : guard.string(key), readDictTree(r));
+  if (length !== 0) {
+    r.enterStruct();
+    for (let i = 0; i < length; i++) {
+      const key = r.string();
+      map.set(guard === null ? key : guard.string(key), read$85(r));
+    }
+    r.exitStruct();
   }
   if (map.size !== length) throw r.duplicateKey();
   return map;
@@ -8755,9 +8741,13 @@ function readInto$85(r: NinoReader, cur: Map<string | null, DictTree | null>): M
   const map = cur;
   map.clear();
   const guard = r.keyGuard(length);
-  for (let i = 0; i < length; i++) {
-    const key = r.string();
-    map.set(guard === null ? key : guard.string(key), readDictTree(r));
+  if (length !== 0) {
+    r.enterStruct();
+    for (let i = 0; i < length; i++) {
+      const key = r.string();
+      map.set(guard === null ? key : guard.string(key), read$85(r));
+    }
+    r.exitStruct();
   }
   if (map.size !== length) throw r.duplicateKey();
   return map;
@@ -8769,9 +8759,13 @@ function write$84(w: NinoWriter, values: readonly (Tree | null)[] | null): void 
     return;
   }
   w.i32(values.length);
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i];
-    writeTree(w, value);
+  if (values.length !== 0) {
+    w.enterStruct();
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      write$84(w, value);
+    }
+    w.exitStruct();
   }
 }
 
@@ -8781,10 +8775,14 @@ function write$85(w: NinoWriter, map: ReadonlyMap<string | null, DictTree | null
     return;
   }
   w.i32(map.size);
-  for (let keys = map.keys(), values = map.values(), i = map.size; i > 0; i--) {
-    const key = keys.next().value as string | null, value = values.next().value as DictTree | null;
-    w.string(key);
-    writeDictTree(w, value);
+  if (map.size !== 0) {
+    w.enterStruct();
+    for (let keys = map.keys(), values = map.values(), i = map.size; i > 0; i--) {
+      const key = keys.next().value as string | null, value = values.next().value as DictTree | null;
+      w.string(key);
+      write$85(w, value);
+    }
+    w.exitStruct();
   }
 }
 

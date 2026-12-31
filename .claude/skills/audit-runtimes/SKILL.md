@@ -55,7 +55,8 @@ Each runtime's rules are in its `AGENTS.md` (`runtimes/go`, `runtimes/rust`, `ru
   add a new kind of value to them first.
 - Ask the IR what a value can hold before a class body opens, never a walk of a target's own:
   `CodegenModel.Counted` (a struct or union body that counts toward the depth limit), `OpensBodies` (a value that can hold a
-  class body: Rust's deferral flag) and `Nests` (a body that must check the depth: TypeScript's). Why: three walks
+  class body: Rust's deferral flag), `Nests` (a body that must check the depth: TypeScript's and Go's) and `CountedLoop`
+  (a collection of itself whose items' level is counted once, around the loop: both too). Why: three walks
   answered it differently, and Rust could not read a class held through a plain struct or a collection of itself past
   128 levels, nor did TypeScript stop where .NET does. Test a shape that nests at the last depth .NET reads and one
   past it (`GenericSamples.DepthLimits`), measured on .NET, not derived.

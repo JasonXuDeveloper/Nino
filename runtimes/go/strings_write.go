@@ -14,8 +14,9 @@ import (
 // a Go string (read only within its length), and the room written is reserved first, as much as the text can take,
 // the buffer cut to the bytes written at the end. Every store in the UTF-16 loops is a whole word (8 or 16 bytes)
 // whatever is left, so they run when the buffer's capacity holds that much past the most the string can take, which
-// it nearly always does (a buffer that grows for a string gets [stringSlack] more); in a buffer that ends sooner the
-// chars are written one at a time (utf16Tail). Latin-1 is written only within the string's bytes. A buffer with room for a string's bytes is never grown for it.
+// it nearly always does (a buffer that grows for a string gets [stringSlack] more, for one with chars above ASCII
+// [wireSlack]); in a buffer that ends sooner the chars are written one at a time (utf16Tail). Latin-1 is written only
+// within the string's bytes. A buffer with room for a string's bytes is never grown for it.
 // Each word is read and written with encoding/binary's little-endian order, so the code is the same on every
 // platform: the compiler makes each one load or store on hosts that allow unaligned ones (amd64, arm64, ppc64le,
 // ...), byte-reversed on big-endian hosts that have such loads (ppc64, s390x), and byte by byte elsewhere. The
@@ -272,74 +273,97 @@ func (w *Writer) emptyString(n int) {
 // byte i on, its first byte of 0x80 or above, the bytes before it ASCII and written (short is the text as a word when
 // it is fewer than eight bytes, see [textWord]): Latin-1 when every char is at most U+00FF, else UTF-16. Latin-1 is
 // written in place; at the first char above U+00FF (or byte that is not UTF-8), the Latin-1 bytes written so far are
-// widened in place to code units, and the rest of the text is written as UTF-16 after them, so no byte of the text
-// is decoded twice. The header is written last ([Writer.endShort], [Writer.endLongString]). Each count is at most len(s), which fits the
-// header.
+// widened in place to code units, and the rest of the text is written as UTF-16 after them, so no byte of UTF-8 text
+// is decoded twice. The header is written last ([Writer.endShort], [Writer.endLongString]). Each count is at most
+// len(s), which fits the header.
+//
+// Where the platform has a vector path (strings_wire.go), it takes all of the text or, in a buffer without the room for
+// that and for its stores past it, the part that has it ([widePart]), and the loops here the rest.
 //
 //go:noinline
 func (w *Writer) wideString(s string, at, i int, short uint64) {
 	n := len(s)
 	room := stringRoom(n)
 	src := unsafe.Pointer(unsafe.StringData(s))
-	if useWire && cap(w.buf)-at-room >= 2*n+wireSlack {
-		// The vector path, where the platform has one (strings_wire_amd64.s), for UTF-8 (WTF-8) text in a buffer
-		// with room for its stores.
+	// What the buffer holds of the text's bytes before i: j bytes of Latin-1 or, once a char needs them, units code
+	// units (and no Latin-1: j is 0).
+	j, units := i, 0
+	if useWire {
 		dst := unsafe.Pointer(&w.buf[at+room])
-		if r := wireString(dst, i, src, n); r != wireInvalid {
-			if r >= 0 {
-				j := i + r
-				if room == 1 {
-					w.endShort(at, j, uint32(2*j+1))
-				} else {
-					w.endLongString(at, room, j, uint32(2*j+1))
-				}
-				return
+		if have := cap(w.buf) - at - room; have < 2*n+wireSlack {
+			i, j, units = widePart(dst, src, i, n, have)
+		} else if r := wireString(dst, i, src, n); r != wireInvalid {
+			size, v := i+r, 2*(i+r)+1
+			if r < 0 {
+				widenInPlace(dst, i)
+				size = 2 * (i + ^r)
+				v = size
 			}
-			units := i + ^r
-			widenInPlace(dst, i)
 			if room == 1 {
-				w.endShort(at, 2*units, uint32(2*units))
+				w.endShort(at, size, uint32(v))
 			} else {
-				w.endLongString(at, room, 2*units, uint32(2*units))
+				w.endLongString(at, room, size, uint32(v))
 			}
 			return
 		}
+		// Text that is not UTF-8 (WTF-8) is left to the loops, which tell the bytes that are not.
 	}
-	j := i
-	if load8(src, i)&0xFE == 0xC2 {
-		// A char of U+0080 to U+00FF (or a lead of one, the rest not checked yet) first: try Latin-1.
-		i, j = latin1Into(unsafe.Pointer(&w.buf[at+room]), src, i, n)
-		if i == n {
-			if room == 1 {
-				w.endShort(at, j, uint32(2*j+1))
-			} else {
-				w.endLongString(at, room, j, uint32(2*j+1))
-			}
+	if units == 0 && load8(src, i) < 0xC4 {
+		// ASCII (after a part) or the lead byte of a char up to U+00FF, or no char at all, where the loop stops at once.
+		i, j = latin1Into(unsafe.Pointer(&w.buf[at+room]), src, i, j, n)
+	}
+	size, v := j, 2*j+1
+	if i < n {
+		// Each byte left takes at most one code unit (the sum wraps only on 32-bit hosts, for text of about 2^30
+		// bytes).
+		w.buf = w.buf[:at+room+j+2*units]
+		end := at + room + 2*(j+units+n-i)
+		if end < at {
+			w.buf = w.buf[:at]
+			w.Fail(CodeTooLarge, "string")
 			return
 		}
+		if end > cap(w.buf) {
+			w.grow(end - len(w.buf) + wireSlack)
+		}
+		w.buf = w.buf[:end]
+		dst := unsafe.Pointer(&w.buf[at+room])
+		if j > 0 {
+			widenInPlace(dst, j)
+		}
+		size = 2 * utf16Into(dst, 2*(j+units), cap(w.buf)-at-room, s, i, short)
+		v = size
 	}
-	// Each byte left takes at most one code unit (the sum wraps only on 32-bit hosts, for text of about 2^30 bytes).
-	w.buf = w.buf[:at+room+j]
-	end := at + room + 2*j + 2*(n-i)
-	if end < at {
-		w.buf = w.buf[:at]
-		w.Fail(CodeTooLarge, "string")
-		return
-	}
-	if end > cap(w.buf) {
-		w.grow(end - len(w.buf) + stringSlack)
-	}
-	w.buf = w.buf[:end]
-	dst := unsafe.Pointer(&w.buf[at+room])
-	if j > 0 {
-		widenInPlace(dst, j)
-	}
-	units := utf16Into(dst, 2*j, cap(w.buf)-at-room, s, i, short)
 	if room == 1 {
-		w.endShort(at, 2*units, uint32(2*units))
+		w.endShort(at, size, uint32(v))
 	} else {
-		w.endLongString(at, room, 2*units, uint32(2*units))
+		w.endLongString(at, room, size, uint32(v))
 	}
+}
+
+// widePart hands the vector path the bytes of the text at src (n bytes) from byte i on, those before it ASCII, that dst
+// has room for, its stores past them included: have bytes, too few for all of the text. A buffer reused for one value
+// often ends a few bytes short of that. It returns the byte it stopped at and what dst holds of the text before it: j
+// bytes of Latin-1 or, once a char needs them, units code units (j is then 0). It takes nothing where fewer than
+// wireRun bytes fit or the part is not UTF-8 (WTF-8).
+func widePart(dst, src unsafe.Pointer, i, n, have int) (at, j, units int) {
+	m := (have - wireSlack) >> 1
+	// Not within a char.
+	for m > i && load8(src, m)&0xC0 == 0x80 {
+		m--
+	}
+	if m-i < wireRun {
+		return i, i, 0
+	}
+	r := wireString(dst, i, src, m)
+	if r == wireInvalid {
+		return i, i, 0
+	}
+	if r >= 0 {
+		return m, i + r, 0
+	}
+	widenInPlace(dst, i)
+	return m, 0, i + ^r
 }
 
 // textWord returns the eight bytes of the text at src (n bytes) from i on, little-endian; fewer than eight are left
@@ -356,12 +380,11 @@ func textWord(src unsafe.Pointer, i, n int, short uint64) uint64 {
 	return short >> (8 * i & 63)
 }
 
-// latin1Into writes the Latin-1 bytes of s (UTF-8, at src, n bytes) from byte i on at dst+i (room for n bytes from
-// dst on), and returns where it stopped: n and the bytes dst holds, or the first char above U+00FF or byte that is
+// latin1Into writes the Latin-1 bytes of s (UTF-8, at src, n bytes) from byte i on at dst+j (j <= i, room for n bytes
+// from dst on), and returns where it stopped: n and the bytes dst holds, or the first char above U+00FF or byte that is
 // not UTF-8 and the bytes dst holds before it. It writes only the bytes of the chars (a Latin-1 char is never longer
 // than its UTF-8), so it needs no room past them.
-func latin1Into(dst, src unsafe.Pointer, i, n int) (int, int) {
-	j := i
+func latin1Into(dst, src unsafe.Pointer, i, j, n int) (int, int) {
 	for {
 		var run bool
 		i, j, run = latin1Chars(dst, src, i, j, n)

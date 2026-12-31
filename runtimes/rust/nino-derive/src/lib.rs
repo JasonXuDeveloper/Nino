@@ -747,9 +747,9 @@ fn expand_struct(
                         if <Self as #krate::NinoRead>::FIXED_SIZE != 0 {
                             return #krate::NinoReadBody::read_body(self, r);
                         }
-                        r.enter_struct()?;
+                        let outer = r.enter_struct()?;
                         let result = #krate::NinoReadBody::read_body(self, r);
-                        r.exit_struct();
+                        r.leave_struct(outer);
                         result
                     }
                 }
