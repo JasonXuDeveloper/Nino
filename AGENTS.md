@@ -231,6 +231,10 @@ reusing is written down before the task ends, in the same series of commits as t
 - **Shell**: never bare `git stash`, `pkill -f` or `pgrep -f`; heavy commands (builds, tests, benchmarks, cargo) run
   under `flock -o /tmp/nino-heavy.lock` when agents share the machine (macOS has no `flock`: `lockf -k
   /tmp/nino-heavy.lock <command>`), and none starts while another agent's timing runs, which it would spoil; scratch files stay out of the repository.
+  On a Mac put worktrees under `.claude/worktrees/` (git ignores it), never under `/tmp`: macOS deletes every file there
+  that nobody touched for three days, at midnight, and one swept a worktree's `.git` link and 1,684 files. Get such a
+  worktree back with `git worktree repair <path>`, then `git ls-files -z -d | xargs -0 git checkout --`; never
+  `git worktree prune` or `git checkout -- .` before that.
   Remove each experiment's worktree and temporary builds once its timing is done (keep uncommitted source changes,
   live processes and inputs other runs still use), then check the paths are gone; branches go when their pull request
   has merged (`housekeeping`). In
