@@ -414,31 +414,16 @@ namespace Nino.Core.Internal
 #pragma warning restore CS0649
         }
 
-        /// <summary>
-        /// Links <paramref name="node"/> (new) into <paramref name="list"/> after <paramref name="last"/> (null: as the
-        /// first). The list's own fields are set at the end, by the caller and <see cref="Close{T}"/>.
-        /// </summary>
+        /// <summary>The list of a node.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Append<T>(LinkedList<T> list, LinkedListNode<T> node, LinkedListNode<T> last,
-            ref LinkedListNode<T> first)
-        {
-            var m = Unsafe.As<LinkedNode<T>>(node);
-            m.list = list;
-            if (last != null)
-            {
-                m.prev = last;
-                Unsafe.As<LinkedNode<T>>(last).next = node;
-            }
-            else
-                first = node;
-        }
+        public static ref LinkedList<T> List<T>(LinkedListNode<T> node) => ref Unsafe.As<LinkedNode<T>>(node).list;
 
-        /// <summary>Closes the ring of nodes <see cref="Append{T}"/> linked.</summary>
+        /// <summary>Links a node of a list's ring to the one after it: the first is the one after the last.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void Close<T>(LinkedListNode<T> first, LinkedListNode<T> last)
+        public static void Link<T>(LinkedListNode<T> node, LinkedListNode<T> next)
         {
-            Unsafe.As<LinkedNode<T>>(first).prev = last;
-            Unsafe.As<LinkedNode<T>>(last).next = first;
+            Unsafe.As<LinkedNode<T>>(next).prev = node;
+            Unsafe.As<LinkedNode<T>>(node).next = next;
         }
 
         /// <summary>The set of the dictionary's pairs, ordered by key.</summary>

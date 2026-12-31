@@ -286,17 +286,19 @@ namespace Nino.Core.Internal
 
             // Built as Nino builds it: the list works through its public API.
             var built = new LinkedList<string>();
-            LinkedListNode<string> first = null, last = null;
-            for (int i = 0; i < 40; i++)
+            LinkedListNode<string> first = new("n0"), last = first;
+            CollectionFields.List(first) = built;
+            for (int i = 1; i < 40; i++)
             {
                 var node = new LinkedListNode<string>("n" + i);
-                CollectionFields.Append(built, node, last, ref first);
+                CollectionFields.List(node) = built;
+                CollectionFields.Link(last, node);
                 last = node;
             }
             ObjectFields.At<LinkedListNode<string>>(built, at.Head) = first;
             ObjectFields.At<int>(built, at.Count) = 40;
             ObjectFields.At<int>(built, at.Version)++;
-            CollectionFields.Close(first, last);
+            CollectionFields.Link(last, first);
             int seen = 0;
             foreach (var item in built)
                 if (item != "n" + seen++)

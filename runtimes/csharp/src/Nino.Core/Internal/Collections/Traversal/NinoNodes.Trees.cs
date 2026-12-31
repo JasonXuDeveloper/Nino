@@ -22,13 +22,13 @@ namespace Nino.Core.Internal
         public int Depth { get; private set; }
 
         /// <summary>
-        /// The next node of a tree in order, or null after the last: <paramref name="next"/> is the subtree walked next
+        /// The next node of a tree in order, false after the last: <paramref name="next"/> is the subtree walked next
         /// (<paramref name="end"/> for none), <paramref name="floor"/> the depth the tree began at.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public object Next(ref object next, object end, nint left, nint right, int floor)
+        public bool TryTake(ref object next, object end, nint left, nint right, int floor, out object node)
         {
-            object node = next;
+            node = next;
             while (node != end)
             {
                 if (node == null)
@@ -37,7 +37,7 @@ namespace Nino.Core.Internal
                 if (below == end)
                 {
                     next = ObjectFields.At<object>(node, right);
-                    return node;
+                    return true;
                 }
 
                 int depth = Depth;
@@ -51,11 +51,11 @@ namespace Nino.Core.Internal
 
             int top = Depth;
             if (top == floor)
-                return null;
+                return false;
             Depth = --top;
             node = (uint)top < NinoNodes.Row<object>.Length ? _near[top].Value : _far[top - NinoNodes.Row<object>.Length];
             next = ObjectFields.At<object>(node, right);
-            return node;
+            return true;
         }
 
         // Values only: the walk's address, taken for a call, would keep it in memory over the whole loop.
@@ -112,14 +112,13 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte TakeValue()
-        {
-            object node = _ancestors.Next(ref _next, _end, _left, _right, 0);
-            return ref (node == null ? ref Unsafe.NullRef<byte>() : ref ObjectFields.At<byte>(node, _value));
-        }
+        public bool TryTake(out object node) => _ancestors.TryTake(ref _next, _end, _left, _right, 0, out node);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+        public readonly ref byte Value(object node) => ref ObjectFields.At<byte>(node, _value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly ref byte Key(object node, nint offset) => ref ObjectFields.At<byte>(node, _value + offset);
     }
 
     /// <summary>The values of a hash tree: each bucket's first element, then the tree of its further ones (keys that share
@@ -129,6 +128,7 @@ namespace Nino.Core.Internal
         private NinoAncestors _ancestors;
         private object _next, _more;
         private int _floor; // The depth a bucket's further elements began at, -1 outside of them.
+        private int _at; // Where the node taken last keeps its value.
         private readonly object _end, _noMore;
         private readonly int _left, _right, _value, _rest, _moreLeft, _moreRight, _moreValue;
 
@@ -139,6 +139,7 @@ namespace Nino.Core.Internal
             _next = root;
             _more = null;
             _floor = -1;
+            _at = value;
             _end = end;
             _left = left;
             _right = right;
@@ -162,30 +163,36 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte TakeValue()
+        public bool TryTake(out object node)
         {
             if (_floor >= 0)
             {
-                object item = _ancestors.Next(ref _more, _noMore, _moreLeft, _moreRight, _floor);
-                if (item != null)
-                    return ref ObjectFields.At<byte>(item, _moreValue);
+                if (_ancestors.TryTake(ref _more, _noMore, _moreLeft, _moreRight, _floor, out node))
+                {
+                    _at = _moreValue;
+                    return true;
+                }
+
                 _floor = -1;
+                _at = _value;
             }
 
-            object bucket = _ancestors.Next(ref _next, _end, _left, _right, 0);
-            if (bucket == null)
-                return ref Unsafe.NullRef<byte>();
-            object more = ObjectFields.At<object>(bucket, _rest);
+            if (!_ancestors.TryTake(ref _next, _end, _left, _right, 0, out node))
+                return false;
+            object more = ObjectFields.At<object>(node, _rest);
             if (more != _noMore)
             {
                 _more = more;
                 _floor = _ancestors.Depth;
             }
 
-            return ref ObjectFields.At<byte>(bucket, _value);
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+        public readonly ref byte Value(object node) => ref ObjectFields.At<byte>(node, _at);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly ref byte Key(object node, nint offset) => ref ObjectFields.At<byte>(node, _at + (int)offset);
     }
 }

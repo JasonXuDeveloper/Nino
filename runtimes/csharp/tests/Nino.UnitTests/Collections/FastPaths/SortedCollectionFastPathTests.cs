@@ -356,6 +356,32 @@ public class SortedCollectionFastPathTests
     }
 
     [TestMethod]
+    public void ImmutableRawCacheHitsEndWhereTheirPayloadDoes()
+    {
+        byte[] data = NinoSerializer.Serialize(new[] { 3, 1, 2 }), other = NinoSerializer.Serialize(new[] { 5, 4 });
+        var reader = new Reader(data.Concat(data).Concat(other).ToArray());
+        ImmutableList<int> first = null, second = null, third = null;
+        var formatter = default(ImmutableListFormatter<int, UnmanagedFormatter<int>>);
+        formatter.Deserialize(ref reader, ref first);
+        formatter.Deserialize(ref reader, ref second);
+        formatter.Deserialize(ref reader, ref third);
+        Assert.AreEqual(0, reader.Remaining);
+        CollectionAssert.AreEqual(new[] { 3, 1, 2 }, first);
+        Assert.AreSame(first, second);
+        CollectionAssert.AreEqual(new[] { 5, 4 }, third);
+
+        // The count of the one it knows, without all of its bytes.
+        var known = Read<ImmutableList<int>, ImmutableListFormatter<int, UnmanagedFormatter<int>>>(data);
+        for (int length = 0; length < data.Length; length++)
+        {
+            var cut = data.AsSpan(0, length).ToArray();
+            Assert.ThrowsExactly<NinoDataException>(() =>
+                Read<ImmutableList<int>, ImmutableListFormatter<int, UnmanagedFormatter<int>>>(cut), $"{length} bytes");
+        }
+        Assert.AreSame(known, Read<ImmutableList<int>, ImmutableListFormatter<int, UnmanagedFormatter<int>>>(data));
+    }
+
+    [TestMethod]
     public void ImmutableRawListAdmitsLargeSnapshotsAfterARepeat()
     {
         var items = new int[2048];

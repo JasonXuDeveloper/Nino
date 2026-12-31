@@ -221,11 +221,12 @@ Rules in short:
   version check across reservation, and use the same slot bound for a bucket's first value and additional
   immutable-list nodes. The final alternating Arm64 probes had base/candidate ratios of 1.09–1.10 for the linked
   list, 1.11–1.19 for the immutable hash set and 1.11–1.14 for the immutable dictionary. Count a chain's nodes first
-  only where it is short: up to 32 values of a stack are counted and filled in from the last place (4 `int`s 18 cycles,
-  50 through a chunk), longer ones gathered from the end of their chunk in one walk, since counting first walks every
-  node twice (it roughly doubled ImmutableQueue's and ImmutableStack's write times and slowed a concurrent stack of
-  padded pairs by 15–19%). A chain written forwards needs no count: its values go into the writer's free space and the
-  count is patched after (`NinoNodes.WriteFixed`).
+  only where it is short or its values are wide: up to 32 values of a stack, and all of them where they are wider than
+  16 bytes, are counted and filled in from the last place (4 `int`s 18 cycles, 50 through a chunk), other chains
+  followed once ([nodes.md](nodes.md), "Count a chain first only"), since counting first walks every node twice (it
+  roughly doubled ImmutableQueue's and ImmutableStack's write times and slowed a concurrent stack of padded pairs by
+  15–19%). A chain written forwards needs no count: its values go into the writer's free space and the count is patched
+  after (`NinoNodes.WriteFixed`).
 - Give the immutable hash bucket walk a static stride and write a verified left leaf without a recursive frame.
   The Haswell Tier1 listing of `WriteBuckets` at 0c096217 already inlined the node's value store. It used
   six saved registers, a 40-byte stack reservation and an inlined recursive step. Bypassing the leaf frame
