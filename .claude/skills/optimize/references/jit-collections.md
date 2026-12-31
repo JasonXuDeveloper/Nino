@@ -190,7 +190,12 @@ Rules in short:
   saved five registers for. Evidence: `BclArray32` (32 classes of 52 raw bytes) took 1.02 to 1.13 of the time before
   #631 on runners with a check an element. What is left are the stores: the presence byte and a first block of 4 bytes
   in one 8-byte store took 0.87 (M4) and 0.89 (x64 under Rosetta) of it in a trial, but that is an item of its own,
-  which the generator would have to choose. Not done.
+  which the generator would have to choose. Not done. Where the stores of a body are the limit already, taking the check
+  away gains little, and one CPU took longer: `Box<long>[]`, five stores an element on x64, took 900 ns on EPYC 9V45
+  (Zen 5) against 800 with the check, and 898 in the loop before #631, which had none either (runs 52902051269,
+  52456111229), while four other CPUs took 0.88 to 0.99. All three loops hold the same five stores, in the same order
+  at the same places, and one `add` for the cursor, and the new one takes no more cache lines than the one with the
+  check. The cure is fewer stores (vectors-copies.md, "one block copy"), not the check put back.
 - Keep such a loop a method of its own, however short it is: inlined into the write that calls it, it starts as deep as
   its caller stands, and the JIT inlines 20 levels. A `byte[]` result or a list in a list puts it 5 to 9 levels further
   in, and the copies in its elements became calls. Evidence (.NET 11, local M4, of its own -> in its caller): a

@@ -697,12 +697,18 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   decisions. Evidence (`LockstepFrames` write, #587): none of its Tier1 methods was compiled with minopt; the cross JIT
   below compiled that case's loops, which return a `Span<byte>`, and the methods calling them without optimization, and
   the listing read as a slower program. Without `ROSETTA_ADVERTISE_AVX=1` the listing is a machine's with SSE4.2. The
-  last `(Tier1)` listing of a method is the one that runs. Take times from an x64 runner: Rosetta runs a translation.
+  last `(Tier1)` listing of a method is the one that runs, unless it is inlined: an `AggressiveInlining` loop also gets
+  a Tier1 listing of its own, for the calls its caller made while still unoptimized, so read it inside the caller
+  (`WriteItemsInline` in `WriteFixedRow`: 19 instructions an element in its own listing, 18 in the one that runs).
+  Take times from an x64 runner: Rosetta runs a translation.
   Check that the case's method is there as `(Tier1)`: on a busy Mac five seconds were not enough to get there (a
   time a hundred times the usual one says so too), and then give it 15.
   Delete `<out.asm>` before each run: `DOTNET_JitStdOutFile` appends, and a method of the build before reads as one of
   this build. Compare a loop by what it does per element (stack accesses, calls, stores a load waits for), not by the
   method's length.
+- Do not read Zen 5's cycles from llvm-mca: `-mcpu=znver5` is its Zen 4 model (LLVM 23.1.2 prints the same for both),
+  which stores one 8-byte word a cycle where Zen 5 stores two. It gave three loops 5.01 cycles an element that took
+  800, 898 and 900 ns there (`GenericBoxes`).
 - For AVX-512, which Rosetta lacks, use the matching cross JIT (`asm/cross-jit.sh`) in a private .NET runtime copy.
   A short-copy change (88315b4c) grew `ToArray` from 205 to 412 x64 bytes, or 478 with AVX2 and AVX-512
   disabled, while the x64 serialization caller's normalized listing stayed identical.
