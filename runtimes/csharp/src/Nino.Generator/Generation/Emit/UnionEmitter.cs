@@ -44,10 +44,7 @@ internal static class UnionEmitter
     {
         string type = model.TypeName;
         var cases = model.Cases;
-        // Only a union with a case that can hold it again counts its own depth; leaves (raw values, strings) cannot.
-        bool nests = false;
-        foreach (var item in cases)
-            nests |= !item.Leaf;
+        bool counted = model.Depth.Counted;
         var seen = new HashSet<int>();
         bool checkIds = false;
         for (int i = 0; i < cases.Length; i++)
@@ -83,10 +80,10 @@ internal static class UnionEmitter
             w.Line("if (!s_uniqueIds)");
             w.IndentedLine($"throw new global::System.InvalidOperationException(\"Nino: union {type} has colliding case type ids.\");");
         }
-        if (nests)
+        if (counted)
         {
-            // A case that can hold the union again (an array of it, a struct of it) opens no class body to count
-            // the nesting: the writer counts it here, as a struct that can reach itself does (BodyEmitter).
+            // A union that can hold itself opens no class body for itself: the writer counts its nesting here, as a
+            // struct's body does (BodyEmitter).
             w.Line($"writer.EnterStruct(typeof({type}));");
             w.Open("try");
             w.Line("__WriteCase(payload, ref writer);");
@@ -117,7 +114,7 @@ internal static class UnionEmitter
             w.Line("if (!s_uniqueIds)");
             w.IndentedLine("throw __InvalidCase(id);");
         }
-        if (nests)
+        if (counted)
         {
             w.Line($"reader.EnterStruct(typeof({type}));");
             w.Open("try");
@@ -142,7 +139,7 @@ internal static class UnionEmitter
         w.Line("if (next.Value == null)");
         w.IndentedLine("throw __InvalidCase(id);");
         w.Line("value = next;");
-        if (nests)
+        if (counted)
         {
             w.Close();
             w.Open("finally");

@@ -64,6 +64,7 @@ func codecOf(t reflect.Type, variant uint8) (*codec, error) {
 		cache.errs.Store(k, err)
 		return nil, err
 	}
+	b.countNesting()
 	for bk, bc := range b.building {
 		cache.codecs.Store(bk, bc)
 	}

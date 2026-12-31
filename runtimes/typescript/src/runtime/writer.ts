@@ -528,7 +528,7 @@ export class NinoWriter {
   /** Generated code: the body of a class that cannot be deferred (built by its constructor in .NET), in place. */
   deep<T>(value: T, body: (writer: NinoWriter, value: T) => void): void {
     const depth = this.depth;
-    if (depth >= maxDepth) throw tooDeep();
+    if (depth + this.structs >= maxDepth) throw tooDeep();
     this.depth = depth + 1;
     body(this, value);
     this.depth = depth;
@@ -541,8 +541,8 @@ export class NinoWriter {
   }
 
   /**
-   * Generated code: opens the body of a struct that can hold itself, which no class body counts (a value .NET could
-   * not read, or a cycle, throws).
+   * Generated code: opens the body of a struct that can hold itself, counted with the open class bodies (a value .NET
+   * could not read, or a cycle, throws).
    */
   enterStruct(): void {
     if (++this.structs + this.depth > maxDepth) throw tooDeep();

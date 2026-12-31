@@ -273,14 +273,14 @@ namespace Nino.Benchmark
         public static Memory<int?> Memory() => Values().ToArray();
         public static IList<int?> IList() => Values().ToList();
 
-        /// <summary>40 rows of 25.</summary>
-        public static int?[,] Grid()
+        /// <summary>The first <paramref name="rows"/> * <paramref name="columns"/> of the values.</summary>
+        public static int?[,] Grid(int rows = 40, int columns = 25)
         {
-            var grid = new int?[40, 25];
+            var grid = new int?[rows, columns];
             int i = 0;
-            foreach (var value in Values())
+            foreach (var value in Values().Take(rows * columns))
             {
-                grid[i / 25, i % 25] = value;
+                grid[i / columns, i % columns] = value;
                 i++;
             }
 

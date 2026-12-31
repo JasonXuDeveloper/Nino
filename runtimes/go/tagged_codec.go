@@ -56,15 +56,14 @@ type codec struct {
 	elem  *codec
 	key   *codec
 	plan  *plan
-	// enter: the value can hold itself through no class body, so its reads count with EnterStruct.
-	enter bool
 	read  func(r *Reader, v reflect.Value)
 	write func(w *Writer, v reflect.Value)
 }
 
-// rawCapable: the value can be a field of a raw struct (a fixed-size leaf, a raw struct or an array of them).
+// rawCapable: the value can be a field of a raw struct (a fixed-size leaf, a raw struct or an array of them). A codec
+// still being built (kind 0) was reached from itself, which raw memory cannot be.
 func (c *codec) rawCapable() bool {
-	return c.kind <= kHalf || c.kind == kRawStruct || c.kind == kNinoNullable || c.kind == kArray
+	return c.kind != 0 && c.kind <= kHalf || c.kind == kRawStruct || c.kind == kNinoNullable || c.kind == kArray
 }
 
 // isNumber: every bit pattern is a value, so a run of them is copied as one block where the CPU is little-endian.

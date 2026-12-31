@@ -105,13 +105,11 @@ namespace Nino.Core
         }
 
         /// <summary>
-        /// Serializes <paramref name="value"/> into <paramref name="bufferWriter"/>. Writing into a
-        /// <see cref="NinoArrayBufferWriter"/> or writing a raw value, raw array, raw list or fixed-size value is done
-        /// in place.
-        /// The .NET Standard 2.1 and modern .NET builds also write raw array-backed slices and single-segment
-        /// sequences in place.
-        /// Modern .NET also writes raw multidimensional arrays in place.
-        /// Other values are copied from a scratch buffer.
+        /// Serializes <paramref name="value"/> into <paramref name="bufferWriter"/>. A <see cref="NinoArrayBufferWriter"/>
+        /// is always written in place. Any other buffer writer is asked for one span and written in place where the size
+        /// is known beforehand: a value of a fixed size (<see cref="GetFixedSize{T}"/>, tuples and pairs of such values),
+        /// and most arrays (of several dimensions too), lists, segments and memory over an array, of such values or of
+        /// <c>T?</c> of a raw <c>T</c>. Other values are copied from a scratch buffer.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Serialize<T>(in T value, IBufferWriter<byte> bufferWriter)
@@ -145,19 +143,15 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void SerializeOther<T>(T value, IBufferWriter<byte> bufferWriter, NinoFormatterBase<T> formatter)
         {
-            if (bufferWriter is NinoArrayBufferWriter nino)
-            {
+            // Nino's own writer gets here only with a null array of raw values, never with a value type. The constant
+            // says so for the JIT, which sizes the inlining budget of the whole write by this method's IL: without it
+            // the budget ended before the members of a 24-byte struct, which stayed calls. It stands behind the type
+            // test because .NET 8 counts no calls of a method with one path left, and then leaves the buffer writer's
+            // own methods as calls.
+            if (bufferWriter is NinoArrayBufferWriter nino && !typeof(T).IsValueType)
                 WriteFormatted(value, nino, formatter);
-                return;
-            }
-
-            if (value != null && NinoRawArray<T>.Formatter is { } raw)
-            {
-                raw.WriteTo(bufferWriter, AsArray(in value));
-                return;
-            }
-
-            formatter.WriteExternal(value, bufferWriter);
+            else
+                formatter.WriteExternal(value, bufferWriter);
         }
 
         /// <summary>

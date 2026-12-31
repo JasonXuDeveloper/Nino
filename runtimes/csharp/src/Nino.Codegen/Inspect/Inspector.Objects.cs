@@ -190,7 +190,7 @@ namespace Nino.Codegen.Inspect
 
         /// <summary>
         /// A C# union's body (§7.12): the type id of its case (0: the empty union), then the case's value, which is
-        /// never null. A union whose cases can hold it again counts its body toward the depth limit, as .NET does.
+        /// never null. One that can hold itself counts its body toward the depth limit, as a struct does.
         /// </summary>
         private void Union(TypeModel type, InspectNode node)
         {
@@ -210,7 +210,7 @@ namespace Nino.Codegen.Inspect
                        throw WireReader.Fail(at, $"type id {TypeNames.Hex(id)} is not a case of union {type.RuntimeName}");
             idNode.Note = item.RuntimeName;
             node.AddNote(item.RuntimeName);
-            bool counted = type.UnionNests;
+            bool counted = Counted(type);
             if (counted && ++_structs + _depth > MaxDepth)
                 throw TooDeep(_r.Pos);
             var child = node.Add("value", _r.Pos);

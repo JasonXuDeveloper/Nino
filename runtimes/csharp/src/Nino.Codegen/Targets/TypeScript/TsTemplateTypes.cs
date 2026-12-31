@@ -334,7 +334,7 @@ namespace Nino.Codegen.Targets
         /// </summary>
         public bool Nests => _target.Nests(Model);
 
-        /// <summary>A struct whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
+        /// <summary>A struct or union whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
         public bool Counted => _target.Counted(Model);
 
         /// <summary>The type parameters of a generic definition (empty otherwise).</summary>
@@ -345,6 +345,29 @@ namespace Nino.Codegen.Targets
 
         /// <summary>The type as its code names it: <c>Box&lt;T&gt;</c>.</summary>
         public string Self => Name + TypeParams;
+
+        /// <summary>
+        /// The type as its declaration names it: a type parameter nothing in it uses gets a <c>_</c>
+        /// (<c>Labelled&lt;_T&gt;</c>), which keeps noUnusedLocals quiet.
+        /// </summary>
+        public string Declared
+        {
+            get
+            {
+                var values = Own.Concat(Rebound).Select(m => m.Model.Value)
+                    .Concat(DeclaresElements ? new[] { Model.Elements! } : Array.Empty<ValueModel>())
+                    .Concat(BaseShape != null ? new[] { Model.BaseValue! } : Array.Empty<ValueModel>())
+                    .Concat(Model.InterfaceValues.Where((v, i) =>
+                        v != null && _target.SupportedInterfaces(Model).Contains(Model.Interfaces[i])).Select(v => v!));
+                var used = new HashSet<int>(values.SelectMany(v => v.Walk()).Where(v => v.Kind == ValueKind.Parameter)
+                    .Select(v => v.Parameter));
+                return Parameters.Count == 0 ? Name
+                    : Name + "<" + string.Join(", ", Parameters.Select((p, i) => used.Contains(i) ? p : "_" + p)) + ">";
+            }
+        }
+
+        /// <summary>Whether its body reads and writes with the codecs of its type arguments: a value of it is open.</summary>
+        public bool UsesCodecs => Members.Any(m => m.Model.Value.IsOpen) || Model.Elements is { IsOpen: true };
 
         /// <summary>The codecs parameter of a generic type's code (<c>, c: Box$Codecs&lt;T&gt;</c>), else empty.</summary>
         public string Codecs => Parameters.Count == 0 ? "" : ", c: " + Name + "$Codecs" + TypeParams;

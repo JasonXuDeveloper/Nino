@@ -63,8 +63,10 @@ directory, deleting what the list names but this run no longer writes.
 The generated API of each language is on the site; these are the decisions behind it.
 
 - **TypeScript** (`TypeScriptTarget`): the module of an assembly, with the embedded runtime bundle (`runtimes/typescript/src/nino.ts`)
-  written next to it unless `--runtime` names a module. The bodies of types without members (`readBody$Empty`, `writeBody$Empty` and the version-tolerant ones) name their parameters `_r`, `_w` and
-  `_v`, so the code compiles under `noUnusedParameters`. With `--numeric-arrays typed`,
+  written next to it unless `--runtime` names a module. The bodies of types without members (`readBody$Empty`,
+  `writeBody$Empty` and the version-tolerant ones) name their parameters `_r`, `_w` and `_v`, and a generic type that
+  holds no value of a type parameter names it `_T` and its codecs `_c`, so the code compiles under
+  `noUnusedParameters` and `noUnusedLocals`. With `--numeric-arrays typed`,
   `TypeScriptTarget.NumberArrays` chooses the typed array of each fixed-size number. Rectangular arrays of any
   rank have a `NinoGrid<TData>` shape with `lengths` and flat row-major `data`. Numeric grids use typed storage
   in either mode, and grids of raw nullable elements use `NullableSlot<T>[]`.
@@ -85,8 +87,11 @@ The generated API of each language is on the site; these are the decisions behin
     directly;
   - the shape is the one `runtimes/rust/tests/conformance/gen.py` proved on the whole corpus (and which the derive
     generates), so the performance and safety rules of runtimes/rust hold: one bounds check per run of fixed-size
-    members, collections reserve through `r.capacity`, structs count depth through `enter_struct`/`exit_struct`, raw
-    structs check padding, and a struct whose members are all of fixed size has a `FIXED_SIZE` (`nino::sum_fixed_sizes` of
+    members, collections reserve through `r.capacity`, structs that can hold themselves count depth through
+    `enter_struct`/`exit_struct` (`CodegenModel.Counted`, one answer for the three languages and the rule .NET's
+    generator follows, spec §9.9; a derive, which sees one type at a time, counts every struct that is not of a fixed
+    size), a slot such a struct can fill reads each type in a frame of its own (`Reader::read_boxed_apart`), raw structs
+    check padding, and a struct whose members are all of fixed size has a `FIXED_SIZE` (`nino::sum_fixed_sizes` of
     theirs), so a list of it is one block.
 
   A generic type's impls are bounded `impl<T: NinoRead + NinoWrite + Default + 'static>`.
@@ -224,8 +229,8 @@ the type id of its case, then the case's value: the cases are the union's constr
 order (`TypeModel.Cases`); a case's id is its `[NinoType]`'s (a former name included) or the hash of its runtime-form
 name (`System.Int32`); its value is what the formatter Nino.Core finds for the type writes (`CodegenModel.RootValue`,
 as for a type argument). `UnionCaseModel.Nullable` says the value can read as null, which data must not hold (.NET
-writes the empty union, id 0, for a case given null); `TypeModel.UnionNests` that a case can hold the union again (any
-case but a string or a raw value), so the body counts toward the depth limit after the case's id, as .NET counts it.
+writes the empty union, id 0, for a case given null). Where a union can hold itself (`CodegenModel.Counted`, as for a
+struct), the body counts toward the depth limit after the case's id, as .NET counts it.
 A generic union is left out of every language with NINOGEN002 (`TypeModel.UnionProblem`: its case ids depend on its
 type arguments).
 
@@ -260,8 +265,8 @@ Go, `Value`, which keeps an empty union apart from a null object); Rust's `AnyOb
 
 A case holding null in another language (a `None`, a nil pointer) is written as the empty union, as .NET writes it.
 Every read and write dispatches through one `switch` on the case's id and one chain of type tests, a type switch or a
-`match`. A tagged TypeScript case is one object literal, and Go interfaces store the case pointer directly. The depth is counted
-only for a union with a case that can hold it again, as .NET counts it (`UnionNests`). `nino-gen inspect` reads the
+`match`. A tagged TypeScript case is one object literal, and Go interfaces store the case pointer directly. The depth
+is counted only for a union that can hold itself, on reads and writes (spec §9.9). `nino-gen inspect` reads the
 case id, names the case, and rejects an id that is not a case and a null value. The corpus's `Choice` and `UnionTree`
 (`unions-*`, `union-root`, `type-id-union-*`), `Shapes.Pick` (plain) and `Shapes.Measure` (direct and tagged), and the
 integration tests' `Samples.Shot` (plain) and `Samples.Amount` (direct and tagged) test them.

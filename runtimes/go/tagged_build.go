@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"strings"
 	"unsafe"
 )
 
@@ -14,7 +15,6 @@ type builder struct {
 	fast     bool
 	building map[codecKey]*codec // codecs of this build, complete or in progress
 	plans    map[reflect.Type]*plan
-	stack    []*codec // composite codecs being built, outermost first
 }
 
 var (
@@ -45,9 +45,6 @@ func typeErr(t reflect.Type, format string, args ...any) *TagError {
 func (b *builder) codec(t reflect.Type, variant uint8, owner reflect.Type) (*codec, error) {
 	k := codecKey{t, variant}
 	if c, ok := b.building[k]; ok {
-		if c.read == nil {
-			b.markCycle(c)
-		}
 		return c, nil
 	}
 	if c, ok := b.cache.codecs.Load(k); ok {
@@ -55,29 +52,99 @@ func (b *builder) codec(t reflect.Type, variant uint8, owner reflect.Type) (*cod
 	}
 	c := &codec{typ: t}
 	b.building[k] = c
-	b.stack = append(b.stack, c)
-	err := b.fill(c, variant)
-	b.stack = b.stack[:len(b.stack)-1]
-	if err != nil {
+	if err := b.fill(c, variant); err != nil {
 		delete(b.building, k)
 		return nil, err
 	}
 	return c, nil
 }
 
-// markCycle: c is being built and reached again, so its values can nest in themselves. Unless a class body (which
-// counts toward the depth) lies on the way, its reads count with EnterStruct.
-func (b *builder) markCycle(c *codec) {
-	for i := len(b.stack) - 1; i >= 0; i-- {
-		s := b.stack[i]
-		if s.kind == kClass {
-			return
+// countNesting makes the values of this build that can nest in themselves count with EnterStruct, as .NET counts them
+// (spec §9.9). It looks at the finished codecs, not at the one a build happens to meet twice: which one that is
+// depends on the type asked for first, and a struct reached again through a class is one too.
+//
+// First the structs, by any route: a class on the way counts its own body and the struct counts beside it. Then what
+// still nests with nothing counting it: a collection of itself, its named type first (type list []map[string]list is
+// one level each, .NET's class of that name), and last a pair.
+func (b *builder) countNesting() {
+	counted := map[*codec]bool{}
+	count := func(which, nests func(c *codec) bool) {
+		// All of a kind at once: of two that hold each other, both count, whatever order the map gives them in.
+		var found []*codec
+		for _, c := range b.building {
+			if !counted[c] && which(c) && nests(c) {
+				found = append(found, c)
+			}
 		}
-		if s == c {
-			break
+		for _, c := range found {
+			counted[c] = true
+			c.countLevels()
 		}
 	}
-	c.enter = true
+	isEntry := func(c *codec) bool { return c.kind == kStruct && c.plan.entry }
+	isCollection := func(c *codec) bool { return c.kind == kSlice || c.kind == kMap || c.kind == kSet }
+	uncounted := func(c *codec) bool {
+		return c.reaches(func(x *codec) bool { return x == c }, func(x *codec) bool { return x.kind == kClass || counted[x] })
+	}
+	count(func(c *codec) bool { return c.kind == kStruct && !c.plan.entry }, func(c *codec) bool {
+		// .NET counts what an open slot can fill with anything, this struct too: a value behind a type id, and every
+		// instance of a generic struct, whose type arguments its one formatter does not know.
+		return strings.Contains(c.typ.Name(), "[") || c.reaches(func(x *codec) bool {
+			return x == c || x.kind == kIface || x.kind == kClass && x.plan.header == headerTypeID
+		}, func(*codec) bool { return false })
+	})
+	count(func(c *codec) bool { return isCollection(c) && c.typ.Name() != "" }, uncounted)
+	count(isCollection, uncounted)
+	count(isEntry, uncounted)
+}
+
+// reaches reports whether a value of c can hold, at any depth, one whose codec is found, on a way that passes no codec
+// stop tells to leave.
+func (c *codec) reaches(found, stop func(x *codec) bool) bool {
+	seen := map[*codec]bool{}
+	var visit func(x *codec) bool
+	visit = func(x *codec) bool {
+		if x == nil || seen[x] {
+			return false
+		}
+		seen[x] = true
+		return found(x) || !stop(x) && x.holds(visit)
+	}
+	return c.holds(visit)
+}
+
+// holds reports whether visit says so of a codec of what a value of c holds directly.
+func (c *codec) holds(visit func(x *codec) bool) bool {
+	if visit(c.elem) || visit(c.key) {
+		return true
+	}
+	if c.plan != nil {
+		for i := range c.plan.fields {
+			if visit(c.plan.fields[i].c) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// countLevels makes each value of c a level of nesting, a null one too, as .NET's formatters do.
+func (c *codec) countLevels() {
+	read, write := c.read, c.write
+	c.read = func(r *Reader, v reflect.Value) {
+		if !r.EnterStruct() {
+			return
+		}
+		read(r, v)
+		r.ExitStruct()
+	}
+	c.write = func(w *Writer, v reflect.Value) {
+		if !w.EnterStruct() {
+			return
+		}
+		write(w, v)
+		w.ExitStruct()
+	}
 }
 
 func (b *builder) fill(c *codec, variant uint8) error {
@@ -311,7 +378,7 @@ func (b *builder) pointer(c *codec, variant uint8) error {
 		return nil
 	case et.Kind() == reflect.Struct && !isNinoValue(et):
 		if declaredHeader(et) != headerNone {
-			c.kind = kClass // for markCycle while the plan is built
+			c.kind = kClass // for a member that holds this class again: its plan checks the kind
 		}
 		p, err := b.plan(et)
 		if err != nil {
@@ -365,15 +432,7 @@ func (b *builder) nullable(c *codec) error {
 			return
 		}
 		p := reflect.New(et)
-		if e.enter {
-			if !r.EnterStruct() {
-				return
-			}
-			e.read(r, p.Elem())
-			r.ExitStruct()
-		} else {
-			e.read(r, p.Elem())
-		}
+		e.read(r, p.Elem())
 		if r.err == nil {
 			v.Set(p)
 		}
@@ -384,15 +443,7 @@ func (b *builder) nullable(c *codec) error {
 			return
 		}
 		w.U8(1)
-		if e.enter {
-			if !w.EnterStruct() {
-				return
-			}
-			e.write(w, v.Elem())
-			w.ExitStruct()
-		} else {
-			e.write(w, v.Elem())
-		}
+		e.write(w, v.Elem())
 	}
 	return nil
 }
@@ -579,28 +630,8 @@ func (b *builder) valueStruct(c *codec, p *plan) error {
 		}
 	}
 	c.min = min
-	c.read = func(r *Reader, v reflect.Value) {
-		if c.enter {
-			if !r.EnterStruct() {
-				return
-			}
-			p.readBody(r, v)
-			r.ExitStruct()
-			return
-		}
-		p.readBody(r, v)
-	}
-	c.write = func(w *Writer, v reflect.Value) {
-		if c.enter {
-			if !w.EnterStruct() {
-				return
-			}
-			p.writeBody(w, v)
-			w.ExitStruct()
-			return
-		}
-		p.writeBody(w, v)
-	}
+	c.read = p.readBody
+	c.write = p.writeBody
 	return nil
 }
 
@@ -649,13 +680,8 @@ func (b *builder) iface(c *codec) error {
 			sc.plan.readClass(r, ptr)
 			return
 		}
-		// A struct behind a type id: it can hold itself through the slot, so it counts with EnterStruct.
-		if !r.EnterStruct() {
-			return
-		}
 		tmp := reflect.New(e.t).Elem()
 		sc.read(r, tmp)
-		r.ExitStruct()
 		if r.err == nil {
 			v.Set(tmp)
 		}
@@ -686,13 +712,9 @@ func (b *builder) iface(c *codec) error {
 			return
 		}
 		w.I32(e.id)
-		if !w.EnterStruct() {
-			return
-		}
 		tmp := reflect.New(e.t).Elem()
 		tmp.Set(dyn)
 		sc.write(w, tmp)
-		w.ExitStruct()
 	}
 	return nil
 }

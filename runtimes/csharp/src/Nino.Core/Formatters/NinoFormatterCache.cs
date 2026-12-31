@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -252,6 +253,9 @@ namespace Nino.Core
 
         internal override void Write(T value, NinoArrayBufferWriter buffer) =>
             NinoFormatterCache<T>.Instance.Write(value, buffer);
+
+        internal override void WriteExternal(T value, IBufferWriter<byte> buffer) =>
+            NinoFormatterCache<T>.Instance.WriteExternal(value, buffer);
 
         internal override T Read(ReadOnlySpan<byte> data) => NinoFormatterCache<T>.Instance.Read(data);
 

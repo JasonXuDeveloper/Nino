@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -773,38 +772,6 @@ namespace Nino.Core.Internal
             NinoUnsafe.Write(ref destination, count);
             if (count != 0)
                 CopyToWire(ref Unsafe.Add(ref destination, NinoWire.LengthSize), ref source, count);
-        }
-
-        /// <summary>Writes a checked canonical block into a caller-provided buffer.</summary>
-        internal static void WriteRawExternal(IBufferWriter<byte> buffer, ReadOnlySpan<byte> source, int count, int size)
-        {
-            var destination = buffer.GetSpan(size);
-            // An external destination can overlap the source. Publish the header after the payload copy.
-            CopyRawExternal(source, destination.Slice(NinoWire.LengthSize, source.Length), count);
-            NinoUnsafe.Write(ref MemoryMarshal.GetReference(destination), count);
-            buffer.Advance(size);
-        }
-
-        /// <summary>
-        /// Copies a canonical block into a caller's buffer: <see cref="CopyToWire"/> (Nino's block copy, or the masked
-        /// copy) where the two are disjoint, the overlap-safe span move (then the padding cleared) where the caller's
-        /// span aliases the source, and for one padded value.
-        /// </summary>
-        // The span move is Memmove at every size: glibc runs it as rep movsb on AMD, 2 to 30 times as slow as Nino's
-        // vector loop up to 16 KB (NinoUnsafe.CopyOver64). Only buffer writers other than NinoArrayBufferWriter come
-        // here (that one is written through the Writer).
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void CopyRawExternal(ReadOnlySpan<byte> source, Span<byte> body, int count)
-        {
-            if (source.IsEmpty)
-                return;
-            if (HasPadding && count == 1 || source.Overlaps(body))
-            {
-                source.CopyTo(body);
-                ClearPadding(ref MemoryMarshal.GetReference(body), count);
-            }
-            else
-                CopyToWire(ref MemoryMarshal.GetReference(body), ref MemoryMarshal.GetReference(source), count);
         }
 
         /// <summary>Writes <paramref name="value"/> in its wire layout (<see cref="Size"/> bytes).</summary>

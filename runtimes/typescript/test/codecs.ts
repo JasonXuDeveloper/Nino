@@ -185,6 +185,70 @@ function writeNest(w: NinoWriter, v: Nest): void {
 
 export const NestCodec: NinoCodec<Nest> = { read: readNest, write: writeNest };
 
+/** A struct that holds itself through a record, which is never deferred: `Hook { int Value; Coupling Next; }`. */
+export class Hook {
+  value: number = 0;
+  next: Coupling | null = null;
+}
+
+/** `record Coupling(Hook Hook)`. */
+export class Coupling {
+  hook: Hook = new Hook();
+}
+
+function readHook(r: NinoReader): Hook {
+  r.enterStruct();
+  const v = new Hook();
+  v.value = r.i32();
+  v.next = CouplingCodec.read(r);
+  r.exitStruct();
+  return v;
+}
+
+function writeHook(w: NinoWriter, v: Hook): void {
+  w.enterStruct();
+  w.i32(v.value);
+  CouplingCodec.write(w, v.next);
+  w.exitStruct();
+}
+
+function readCoupling(r: NinoReader): Coupling {
+  const v = new Coupling(), depth = r.depth;
+  if (depth >= 128) return r.deep(v, readBody$Coupling);
+  r.depth = depth + 1;
+  readBody$Coupling(r, v);
+  r.exitBody(depth);
+  return v;
+}
+
+function writeCoupling(w: NinoWriter, v: Coupling): void {
+  const depth = w.depth;
+  if (depth >= 128) {
+    w.deep(v, writeBody$Coupling);
+    return;
+  }
+  w.depth = depth + 1;
+  writeBody$Coupling(w, v);
+  w.exitBody(depth);
+}
+
+function readBody$Coupling(r: NinoReader, v: Coupling): void { v.hook = readHook(r); }
+
+function writeBody$Coupling(w: NinoWriter, v: Coupling): void { writeHook(w, v.hook); }
+
+export const HookCodec: NinoCodec<Hook> = { read: readHook, write: writeHook };
+
+export const CouplingCodec: NinoCodec<Coupling | null> = {
+  read: (r) => (r.present() ? readCoupling(r) : null),
+  write: (w, v) => {
+    if (v === null) w.u8(0);
+    else {
+      w.u8(1);
+      writeCoupling(w, v);
+    }
+  },
+};
+
 /** A chain `length` links long, valued 1 to `length`. */
 export function chain(length: number): Chain {
   let head: Chain | null = null;

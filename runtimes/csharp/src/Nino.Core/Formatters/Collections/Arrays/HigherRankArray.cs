@@ -27,7 +27,7 @@ namespace Nino.Core
         bool INinoFormatter.HasExternalWrite => true;
 
         bool INinoFormatter<TArray>.TryWriteExternal(TArray value, IBufferWriter<byte> buffer) =>
-            MultiDim.TryWriteRawExternal<T, TFormatter>(Rank, Unsafe.As<Array>(value), buffer);
+            MultiDim.TryWriteExternal<T, TFormatter>(Rank, Unsafe.As<Array>(value), buffer);
 
 #endif
         public void Serialize(TArray value, ref Writer writer)

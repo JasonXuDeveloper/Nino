@@ -2,7 +2,6 @@ using System;
 using System.Buffers;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 
@@ -157,8 +156,10 @@ namespace Nino.Core
         internal bool HasSizedWrite => false;
 
         /// <summary>
-        /// Whether <see cref="INinoFormatter{T}.TryWriteExternal"/> may write a whole payload straight into a
-        /// caller's buffer (false, the default). Nino.Core's alone. Called once.
+        /// Whether a value may go straight into a foreign buffer writer by its elements
+        /// (<see cref="INinoFormatter{T}.TryWriteExternal"/>; false, the default). A value of a fixed size, or one that
+        /// tells its size (<see cref="HasSizedWrite"/>), goes there without it (<see cref="NinoExternal"/>). Nino.Core's
+        /// alone. Called once.
         /// </summary>
         internal bool HasExternalWrite => false;
 
@@ -370,9 +371,10 @@ namespace Nino.Core
             NinoThrow.MissingCapability(typeof(T), nameof(WriteSized));
 
         /// <summary>
-        /// Writes <paramref name="value"/> as a whole payload straight into <paramref name="buffer"/> and returns true,
-        /// or returns false (nothing written) where it cannot, and the caller writes it through a scratch copy. Called
-        /// only where <see cref="INinoFormatter.HasExternalWrite"/> is true.
+        /// Writes <paramref name="value"/> as a whole payload straight into <paramref name="buffer"/>, which is not
+        /// Nino's own, and returns true, or returns false (nothing written) where it cannot, and the caller writes it
+        /// through a scratch copy: hands its elements to <see cref="NinoExternal"/>. Called only where
+        /// <see cref="INinoFormatter.HasExternalWrite"/> is true.
         /// </summary>
         internal bool TryWriteExternal(T value, IBufferWriter<byte> buffer)
         {
@@ -489,7 +491,11 @@ namespace Nino.Core
         /// </summary>
         internal abstract void Write(T value, NinoArrayBufferWriter buffer);
 
-        /// <summary>Writes a whole payload to an external buffer, using scratch when the size is unknown.</summary>
+        /// <summary>Writes a whole payload into a buffer writer that is not Nino's own: through the scratch buffer here,
+        /// straight into its span where the size is known before (<see cref="NinoExternal"/>).</summary>
+        // The overrides are forced inline, and so are the steps below them for a single value and for an array of two
+        // to four dimensions: SerializeOther inlines the override its calls go to, and pays from its own budget for
+        // what is below a step that is not.
         internal virtual void WriteExternal(T value, IBufferWriter<byte> buffer) =>
             NinoScratch.CopyTo(value, new NinoSerializer.FormatterWriter<T>(this), buffer);
 
@@ -572,9 +578,6 @@ namespace Nino.Core
         /// <paramref name="buffer"/>: one capacity check, the length and one block copy.
         /// </summary>
         void Write(NinoArrayBufferWriter buffer, System.Array array);
-
-        /// <summary>Writes the array directly into a caller-provided buffer.</summary>
-        void WriteTo(IBufferWriter<byte> buffer, System.Array array);
 
         /// <summary><paramref name="array"/> (not null) as a new byte array of exactly its size.</summary>
         byte[] Serialize(System.Array array);
@@ -686,9 +689,8 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal override void WriteExternal(T value, IBufferWriter<byte> buffer)
         {
-            if (NinoKind<TFormatter>.ExternalWrite && default(TFormatter).TryWriteExternal(value, buffer))
-                return;
-            base.WriteExternal(value, buffer);
+            if (!NinoExternal.TryWrite<T, TFormatter>(value, buffer))
+                base.WriteExternal(value, buffer);
         }
     }
 
@@ -738,29 +740,12 @@ namespace Nino.Core
 
         internal override byte[] SerializeFixed(T value) => NinoDirect.WriteFixed<T, TFormatter>(value);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal override void WriteExternal(T value, IBufferWriter<byte> buffer)
         {
-            int size = default(TFormatter).FixedSize;
-            if (size < 0)
-            {
+            // The generated getter's literal, for a class too (TryWrite knows a fixed size only of a block).
+            if (!NinoExternal.TryWriteFixed<T, TFormatter>(value, default(TFormatter).FixedSize, buffer))
                 base.WriteExternal(value, buffer);
-                return;
-            }
-
-            if (!BitConverter.IsLittleEndian)
-                NinoThrow.BigEndianHost();
-            bool absent = value == null;
-            if (absent)
-                size = 1;
-            var span = buffer.GetSpan(size);
-            if (span.Length < size)
-                NinoThrow.EndOfData();
-            ref byte destination = ref MemoryMarshal.GetReference(span);
-            if (absent)
-                destination = NinoWire.Null;
-            else
-                default(TFormatter).WriteFixed(in value, ref destination);
-            buffer.Advance(size);
         }
     }
 

@@ -79,8 +79,10 @@ Each library serializes to its own buffer writer: Nino to `NinoArrayBufferWriter
 `ArrayBufferWriter<byte>`, protobuf-net to a `MemoryStream` (its fastest writer), Google.Protobuf to
 `ArrayBufferWriter<byte>` (its own messages, generated from the schema protobuf-net's contracts produce: the same
 messages, subtypes as a `oneof` per level), System.Text.Json UTF-8 through its source generator into a reused
-`Utf8JsonWriter` and LuminPack to its own `LuminBufferWriter`, sized up front. Into any other `IBufferWriter<byte>` Nino writes raw and fixed-size values in place too, and
-everything else into a pooled buffer that it then copies over, one copy more than these tables measure.
+`Utf8JsonWriter` and LuminPack to its own `LuminBufferWriter`, sized up front. Into any other `IBufferWriter<byte>` Nino
+writes a value whose size it knows beforehand in place too (a raw or fixed-size value, an array or list whose elements
+are one block, `int?[]` among them), and everything else into a pooled buffer that it then copies over, one copy more
+than these tables measure.
 Before the benchmarks run, `--verify` (`runtimes/csharp/benchmarks/Nino.Benchmark/Harness/Verify.cs`) checks every case: each serialize case writes
 its payload's bytes, and every deserialize case of a category reads back the same value, deep-compared. The data is
 seeded, so every run serializes the same values.

@@ -899,8 +899,8 @@ wire marks deferral when it does not happen. **Every reader MUST implement this 
 
 - The depth `D` is the number of `[NinoType]` **class** bodies open at the current position. It is 0 at the top
   level and when a deferred body starts (see below).
-- Struct bodies, collections, tuples and other built-in types do not count. Struct bodies and collections that can
-  hold themselves still count toward the limit of 512 below (§9.9).
+- Struct bodies, collections, tuples and other built-in types do not count. Struct bodies, union bodies and
+  collections that can hold themselves still count toward the limit of 512 below (§9.9).
 - A class body opens (`D` increases by 1) after its header, and closes when its last member has been written.
 
 When a class body is about to open while `D >= 128` (`NinoDepth.Inline`):
@@ -1292,16 +1292,32 @@ is not what writers produce:
 Non-deferrable bodies MUST NOT exceed depth 512. **.NET:** done, with `NinoSettings.MaxDepth` in place of 512 (the
 default). It also fails early when its thread is low on stack.
 
-Struct bodies do not count toward `D` (§7.10.1) and are never deferred, but they do count toward the limit of 512,
-when reading and when writing: a struct that can hold itself (through a collection, a nullable, a `Lazy` or an interface) would
-otherwise nest without bound. **.NET** counts, while reading, each open body of such a struct (`Reader.EnterStruct`,
-emitted for structs whose nesting no bound covers; collections that hold themselves count their levels the same way)
-and fails when that count plus `D` exceeds 512 (`NinoSettings.MaxDepth`), or when a non-deferrable class body opens
-with `D` plus that count at 512 or more. Structs that cannot reach themselves are not counted (their nesting is
-bounded by their types). The .NET writer counts the same struct bodies (`Writer.EnterStruct`) and throws
-`InvalidOperationException` instead of writing nesting its reader would reject. Readers in other
-languages MUST count the same struct bodies the same way (Rust: `enter_struct`), so that they accept exactly what
-.NET reads.
+Struct and union bodies do not count toward `D` (§7.10.1) and are never deferred, but those that can hold themselves
+count toward the limit of 512, when reading and when writing: they would otherwise nest without bound. **One rule
+decides which count, in every language, for a union as for a struct:** a value of the type can hold another of the same
+type through its members, elements or cases, whatever is on the way (a collection, a nullable, a `Lazy`, another
+struct, a class), or through an *open slot*, which code the reader's author does not see can fill:
+
+- `object`,
+- a value behind a type id (an interface, a class that is not sealed),
+- a type parameter of its own,
+- a type or a formatter of another assembly.
+
+An open slot counts whatever is known to fill it: two structs of two assemblies can hold each other through a third's
+interfaces, and neither sees the cycle. A raw struct never counts.
+
+A reader keeps the number of such bodies open and MUST fail when it plus `D` exceeds 512, or when a non-deferrable
+class body opens with `D` plus that number at 512 or more; collections that hold themselves count their levels the same
+way. A struct that reaches itself through a class that cannot be deferred therefore takes two of the 512 a level: 256
+of its values nest, and the next is refused. **.NET:** `Reader.EnterStruct`, with `NinoSettings.MaxDepth` in place of
+512; the writer counts the same bodies (`Writer.EnterStruct`) and throws `InvalidOperationException` instead of writing
+nesting its reader would reject. Other languages count as .NET does (Rust: `enter_struct`), or they accept data it
+refuses. A reader that sees one type at a time (Rust's derive) MAY count every struct, which only refuses sooner.
+
+A struct or union that does not count nests no deeper than its types do. Values nest without end only around a cycle
+of types. A class on the cycle counts its own body, a collection of itself its own level; a struct or union on it
+reaches itself, so it counts, or the cycle passes an open slot, and its holder counts. Between two levels that count,
+every other type is entered at most once.
 
 ### 9.10 Value ranges
 
