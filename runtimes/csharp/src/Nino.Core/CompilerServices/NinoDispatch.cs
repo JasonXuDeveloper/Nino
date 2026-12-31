@@ -390,6 +390,18 @@ namespace Nino.Core.CompilerServices
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal ref Entry Plans() => ref First(_entries);
 
+            /// <summary>Finds the slot of an exact type among <see cref="Plans"/>. It probes in place, where
+            /// <see cref="Find(ref Entry, nint)"/> calls, for a loop that is to have no call.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal bool TryFindSlot(ref Entry first, nint handle, out nint slot)
+            {
+                slot = Slot(handle, _multiplier, _mask);
+                if (Unsafe.AddByteOffset(ref first, slot).Handle == handle)
+                    return true;
+                slot = Probe(ref first, handle, slot, _mask);
+                return slot >= 0;
+            }
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             private static ref Entry First(Entry[] entries) => ref NinoUnsafe.GetArrayDataReference(entries);
 
