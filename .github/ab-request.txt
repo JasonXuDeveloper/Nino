@@ -236,13 +236,13 @@
 # done: rust a8b72d0 a8b72d0 (scattered-1m|re{1}cords-1000|strings-1000|strings-mixed-1000)/serialize/nino$
 # done: rust a8b72d0 a8b72d0 (scattered-1m|rec{1}ords-1000|strings-1000|strings-mixed-1000)/serialize/nino$
 # done: rust a8b72d0 a8b72d0 (scattered-1m|reco{1}rds-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scattered{1}-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scattered-1{1}m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scattered-1m{1}|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scattered-1m|r{1}ecords-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scattered-1m|re{1}cords-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scattered-1m|rec{1}ords-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scattered-1m|reco{1}rds-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scattered{1}-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scattered-1{1}m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scattered-1m{1}|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scattered-1m|r{1}ecords-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scattered-1m|re{1}cords-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scattered-1m|rec{1}ords-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scattered-1m|reco{1}rds-1000|strings-1000|strings-mixed-1000)/serialize/nino$
 # rust prefetch round 1 (aligned build), push A of two: b93fe69 (prefetch ahead in long lists) against its bench
 # commit a8b72d0, with both floors; scattered-1m is the case, the others check that short lists stay as they were.
 # done: rust a8b72d0 b93fe69 (s{1}cattered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
@@ -262,14 +262,14 @@ rust b93fe69 b93fe69 (scattered-1m|reco{1}rds-1000|strings-1000|strings-mixed-10
 # done: rust a8b72d0 a8b72d0 (scatt{1}ered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
 # done: rust a8b72d0 a8b72d0 (scatte{1}red-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
 # done: rust a8b72d0 a8b72d0 (scatter{1}ed-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (s{1}cattered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (sc{1}attered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (sca{1}ttered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scat{1}tered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scatt{1}ered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scatte{1}red-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scatter{1}ed-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
-rust b93fe69 b93fe69 (scattere{1}d-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (s{1}cattered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (sc{1}attered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (sca{1}ttered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scat{1}tered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scatt{1}ered-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scatte{1}red-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scatter{1}ed-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
+# done (run 52966128380): rust b93fe69 b93fe69 (scattere{1}d-1m|records-1000|strings-1000|strings-mixed-1000)/serialize/nino$
 # rust strings round 2 (aligned build): mixed strings on Neoverse-N2. 63d1033 = short text decoded a char a word,
 # no branch on its class (2.7x the instructions on x86); 0f9d909 = short text through neon::wide in the list loop.
 # done: rust c13bbf7 63d1033 strings-mixed-1000/serialize/nino$
@@ -283,12 +283,12 @@ rust b93fe69 b93fe69 (scattere{1}d-1m|records-1000|strings-1000|strings-mixed-10
 # done: rust c13bbf7 c13bbf7 strings-mixed-1000/se{1}rialize/nino$
 # rust strings round 1: main 536e45a against itself on the whole compare suite, every serializer: where Nino trails
 # a competitor, per CPU (the newest release, rc.7, has no Rust section).
-rust 536e45a 536e45a .
-rust 536e45a 536e45a ..
-rust 536e45a 536e45a .*
-rust 536e45a 536e45a ^.
-rust 536e45a 536e45a (.)
-rust 536e45a 536e45a .{1}
+# done (run 52966128380): rust 536e45a 536e45a .
+# done (run 52966128380): rust 536e45a 536e45a ..
+# done (run 52966128380): rust 536e45a 536e45a .*
+# done (run 52966128380): rust 536e45a 536e45a ^.
+# done (run 52966128380): rust 536e45a 536e45a (.)
+# done (run 52966128380): rust 536e45a 536e45a .{1}
 # land/rust round 21, push B: the same three pairs, spelled differently.
 # done (runs 40641650339, 40641666188; landed 536e45a): rust:blocks 1696e9f 38a0948 (write/(u64|dat{1}etime)|read/map-i32-i32)$
 # done (runs 40641650339, 40641666188; landed 536e45a): rust:blocks 1696e9f 38a0948 (write/(u64|date{1}time)|read/map-i32-i32)$
@@ -615,15 +615,15 @@ rust 536e45a 536e45a .{1}
 # phase10/rust round 5: HashMap loops aligned (a012ca5) against 781d955 / 717f4bb / main, with floors; text-different filters for more samples a CPU.
 # phase10/ts 8a96588 (otherString kept over V8's inlining limit) against main, 6ed8a8a against main, and main against
 # itself: each three times, spelled differently, for 15 jobs a side on Neoverse-N2 (Chromium ASCII reads 28 or 32 ms).
-typescript 506720c2 8a96588c
-typescript 506720c22 8a96588c5
-typescript 506720c223 8a96588c57
-typescript 506720c2 6ed8a8a9
-typescript 506720c22 6ed8a8a93
-typescript 506720c223 6ed8a8a936
-typescript 506720c2 506720c2
-typescript 506720c22 506720c22
-typescript 506720c223 506720c223
+# done (run 52966128380): typescript 506720c2 8a96588c
+# done (run 52966128380): typescript 506720c22 8a96588c5
+# done (run 52966128380): typescript 506720c223 8a96588c57
+# done (run 52966128380): typescript 506720c2 6ed8a8a9
+# done (run 52966128380): typescript 506720c22 6ed8a8a93
+# done (run 52966128380): typescript 506720c223 6ed8a8a936
+# done (run 52966128380): typescript 506720c2 506720c2
+# done (run 52966128380): typescript 506720c22 506720c22
+# done (run 52966128380): typescript 506720c223 506720c223
 # done (runs 40561143391, 40565075571): rust:blocks 781d955 a012ca5 blocks/
 # done (runs 40561143391, 40565075571): rust:blocks 781d955 a012ca5 ^blocks/
 # done (runs 40561143391, 40565075571): rust:blocks 781d955 a012ca5 blocks/.*
@@ -976,22 +976,22 @@ typescript 506720c223 506720c223
 # done (run 40816601617): typescript 78ceaa1 78ceaa1 # all-data 2
 # done (run 40816601617): typescript 78ceaa1 78ceaa1 # all-data 3
 # TS typed arrays for fixed-size number sequences (97deeca) against main (78ceaa1); without the shared buffer (56ea681)
-typescript 78ceaa1 97deeca # typed 1
-typescript 78ceaa1 97deeca # typed 2
-typescript 78ceaa1 97deeca # typed 3
-typescript 56ea681 97deeca # pool vs no pool 1
-typescript 56ea681 97deeca # pool vs no pool 2
-typescript 97deeca 97deeca # typed floor 1
-typescript 97deeca 97deeca # typed floor 2
+# done (run 52966128380): typescript 78ceaa1 97deeca # typed 1
+# done (run 52966128380): typescript 78ceaa1 97deeca # typed 2
+# done (run 52966128380): typescript 78ceaa1 97deeca # typed 3
+# done (run 52966128380): typescript 56ea681 97deeca # pool vs no pool 1
+# done (run 52966128380): typescript 56ea681 97deeca # pool vs no pool 2
+# done (run 52966128380): typescript 97deeca 97deeca # typed floor 1
+# done (run 52966128380): typescript 97deeca 97deeca # typed floor 2
 # go dispatch: nino-gen's Go collections with direct calls instead of func values (4225c20) against main (78ceaa1), floor main vs main.
-go#12 78ceaa1 4225c20 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # dispatch 1
-go#12 78ceaa1 4225c20 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # dispatch 2
-go#12 78ceaa1 78ceaa1 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # dispatch floor 1
-go#12 78ceaa1 78ceaa1 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # dispatch floor 2
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # dispatch 1
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # dispatch 2
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # dispatch floor 1
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # dispatch floor 2
 # go dispatch proposal (owner's decision, not for landing): class bodies called directly through Reader/Writer.BeginBody (479f92e) against 4225c20.
-go#12 4225c20 479f92e ^Benchmark(Serialize|Deserialize)$/./^Nino$ # body 1
-go#12 4225c20 479f92e ^Benchmark(Serialize|Deserialize)$/./^Nino$ # body 2
-go#12 4225c20 4225c20 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # body floor 1
+# done (run 52966128380): go#12 4225c20 479f92e ^Benchmark(Serialize|Deserialize)$/./^Nino$ # body 1
+# done (run 52966128380): go#12 4225c20 479f92e ^Benchmark(Serialize|Deserialize)$/./^Nino$ # body 2
+# done (run 52966128380): go#12 4225c20 4225c20 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # body floor 1
 # Go block checks four a step (d2512f3) and UTF-16 copies (b3459bf) on the BenchmarkBlocks / BenchmarkUTF16 bench (a309ab3)
 # done (run 40822228516): go:. a309ab3 d2512f3 Blocks # blocks 1
 # done (run 40822228516): go:. a309ab3 d2512f3 Blocks # blocks 2
@@ -1021,33 +1021,33 @@ go#12 4225c20 4225c20 ^Benchmark(Serialize|Deserialize)$/./^Nino$ # body floor 1
 # TS cold serialize (runs 40815167424, 40816601617): cause is Node 24 full GCs on external memory over a heap of every
 # serializer's data; landed 0c5ad99 (bench keeps only the running serializer's data). Gather/Ahead loops: no gain.
 # TS typed arrays rebased (30eb091) against main with the own-data bench (7c30927); without the shared buffer (f85f4e7)
-typescript 7c30927 30eb091 # typed 1
-typescript 7c30927 30eb091 # typed 2
-typescript 7c30927 30eb091 # typed 3
-typescript f85f4e7 30eb091 # pool vs no pool 1
-typescript f85f4e7 30eb091 # pool vs no pool 2
-typescript 30eb091 30eb091 # typed floor 1
-typescript 7c30927 7c30927 # main floor 1
+# done (run 52966128380): typescript 7c30927 30eb091 # typed 1
+# done (run 52966128380): typescript 7c30927 30eb091 # typed 2
+# done (run 52966128380): typescript 7c30927 30eb091 # typed 3
+# done (run 52966128380): typescript f85f4e7 30eb091 # pool vs no pool 1
+# done (run 52966128380): typescript f85f4e7 30eb091 # pool vs no pool 2
+# done (run 52966128380): typescript 30eb091 30eb091 # typed floor 1
+# done (run 52966128380): typescript 7c30927 7c30927 # main floor 1
 # TS serializeInto (7927f28): Nino serialize vs serializeInto into one reset NinoWriter, same code both sides
-typescript 7927f28 7927f28 # serializeInto 1
-typescript 7927f28 7927f28 # serializeInto 2
-typescript 7c30927 7927f28 # serializeInto vs main 1
-typescript 7c30927 7927f28 # serializeInto vs main 2
+# done (run 52966128380): typescript 7927f28 7927f28 # serializeInto 1
+# done (run 52966128380): typescript 7927f28 7927f28 # serializeInto 2
+# done (run 52966128380): typescript 7c30927 7927f28 # serializeInto vs main 1
+# done (run 52966128380): typescript 7c30927 7927f28 # serializeInto vs main 2
 # go dispatch: Xeon 8573C showed Serialize/scattered-1m 1.22 (n=2, no floor on that CPU): more samples of 4225c20 against main, and main's floor.
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 3
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 4
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 5
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 6
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 3
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 4
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 5
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 6
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 3
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 4
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 5
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 6
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 3
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 4
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 5
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 6
 # TS typed arrays, short ones element by element (d07506b) against main (7c30927) and against all-block typed arrays (30eb091)
-typescript 7c30927 d07506b # short inline 1 rerun
-typescript 7c30927 d07506b # short inline 2 rerun
-typescript 7c30927 d07506b # short inline 3 rerun
-typescript 30eb091 d07506b # short inline vs block 1 rerun
-typescript 30eb091 d07506b # short inline vs block 2 rerun
+# done (run 52966128380): typescript 7c30927 d07506b # short inline 1 rerun
+# done (run 52966128380): typescript 7c30927 d07506b # short inline 2 rerun
+# done (run 52966128380): typescript 7c30927 d07506b # short inline 3 rerun
+# done (run 52966128380): typescript 30eb091 d07506b # short inline vs block 1 rerun
+# done (run 52966128380): typescript 30eb091 d07506b # short inline vs block 2 rerun
 # Round 1 (run 40822228516): block checks 7-38 % faster writing on every CPU but Xeon 8370C dateonly/write +20.5 % (one job);
 # Latin-1 widening on read +86 % on EPYC 7763: dropped (7101288). Round 2: more samples of the blocks line, UTF-16 without it.
 # cancelled (run 40841478581): go:. a309ab3 d2512f3 Blocks # blocks 4
@@ -1067,129 +1067,129 @@ typescript 30eb091 d07506b # short inline vs block 2 rerun
 # cancelled (run 40841478581): go:. a309ab3 a309ab3 Blocks|UTF16 # blocks floor 4
 # done (run 40864042296): go:. a309ab3 a309ab3 Blocks|UTF16 # blocks floor 4 again
 # go dispatch (rerun after the cancelled run 40837874482): Xeon 8573C showed Serialize/scattered-1m 1.22 (n=2, no floor on that CPU): more samples of 4225c20 against main, and main's floor.
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 3 rerun
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 4 rerun
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 5 rerun
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 6 rerun
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 3 rerun
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 4 rerun
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 5 rerun
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 6 rerun
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 3 rerun
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 4 rerun
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 5 rerun
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch 6 rerun
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 3 rerun
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 4 rerun
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 5 rerun
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch floor 6 rerun
 # go dispatch: EPYC 7763 showed Serialize/simple-class 1.012 and the unchanged strings-mixed-1000 1.012 (n=5): more samples with main's floor.
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 1
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 2
-go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 3
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 floor 1
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 floor 2
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 floor 3
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 1
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 2
+# done (run 52966128380): go#12 78ceaa1 4225c20 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 3
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 floor 1
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 floor 2
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^(simple-class|strings-mixed-1000)$/^Nino$ # dispatch 7763 floor 3
 # TS serializeInto rebased (78774c3 on 341f9f2); 971bacb/2dbf0a6's runs were cancelled
-typescript 78774c3 78774c3 # serializeInto rebased 1
-typescript 78774c3 78774c3 # serializeInto rebased 2
-typescript 341f9f2 78774c3 # serializeInto vs main rebased 1
-typescript 341f9f2 78774c3 # serializeInto vs main rebased 2
-typescript 341f9f2 341f9f2 # serializeInto main floor 1
+# done (run 52966128380): typescript 78774c3 78774c3 # serializeInto rebased 1
+# done (run 52966128380): typescript 78774c3 78774c3 # serializeInto rebased 2
+# done (run 52966128380): typescript 341f9f2 78774c3 # serializeInto vs main rebased 1
+# done (run 52966128380): typescript 341f9f2 78774c3 # serializeInto vs main rebased 2
+# done (run 52966128380): typescript 341f9f2 341f9f2 # serializeInto main floor 1
 # Rust plain-struct blocks, round 2 (02e51df: tuples and bool back to main's code) against 6af5111
-rust:blocks 6af5111 02e51df # rsblk2 1
-rust:blocks 6af5111 02e51df # rsblk2 2
-rust:blocks 6af5111 02e51df # rsblk2 3
-rust:blocks 6af5111 02e51df # rsblk2 4
-rust:blocks 6af5111 02e51df # rsblk2 5
-rust:blocks 6af5111 02e51df # rsblk2 6
-rust 6af5111 02e51df # rsblk2 compare 1
-rust 6af5111 02e51df # rsblk2 compare 2
-rust 6af5111 02e51df # rsblk2 compare 3
-rust:blocks 6af5111 6af5111 # rsblk2 floor 1
-rust:blocks 6af5111 6af5111 # rsblk2 floor 2
+# done (run 52966128380): rust:blocks 6af5111 02e51df # rsblk2 1
+# done (run 52966128380): rust:blocks 6af5111 02e51df # rsblk2 2
+# done (run 52966128380): rust:blocks 6af5111 02e51df # rsblk2 3
+# done (run 52966128380): rust:blocks 6af5111 02e51df # rsblk2 4
+# done (run 52966128380): rust:blocks 6af5111 02e51df # rsblk2 5
+# done (run 52966128380): rust:blocks 6af5111 02e51df # rsblk2 6
+# done (run 52966128380): rust 6af5111 02e51df # rsblk2 compare 1
+# done (run 52966128380): rust 6af5111 02e51df # rsblk2 compare 2
+# done (run 52966128380): rust 6af5111 02e51df # rsblk2 compare 3
+# done (run 52966128380): rust:blocks 6af5111 6af5111 # rsblk2 floor 1
+# done (run 52966128380): rust:blocks 6af5111 6af5111 # rsblk2 floor 2
 # Round 2 (run 40864042296): Xeon 8370C dateonly/write +18.7 % again (four compare-branches in 16 bytes); DateOnly now
 # tested as two words of two lanes, one branch (f5ac426, d2512f3 with that). UTF-16 without the Latin-1 widening: on par
 # reading Latin-1, 40-64 % faster writing it, 60-63 % faster reading and 92-96 % writing wide text.
-go:. a309ab3 f5ac426 Blocks # blocks swar 1
-go:. a309ab3 f5ac426 Blocks # blocks swar 2
-go:. a309ab3 f5ac426 Blocks # blocks swar 3
-go:. a309ab3 f5ac426 Blocks # blocks swar 4
-go:. a309ab3 f5ac426 Blocks # blocks swar 5
-go:. a309ab3 f5ac426 Blocks # blocks swar 6
-go a309ab3 d16dd6a .*/.*/Nino # blocks bench module 2
+# done (run 52966128380): go:. a309ab3 f5ac426 Blocks # blocks swar 1
+# done (run 52966128380): go:. a309ab3 f5ac426 Blocks # blocks swar 2
+# done (run 52966128380): go:. a309ab3 f5ac426 Blocks # blocks swar 3
+# done (run 52966128380): go:. a309ab3 f5ac426 Blocks # blocks swar 4
+# done (run 52966128380): go:. a309ab3 f5ac426 Blocks # blocks swar 5
+# done (run 52966128380): go:. a309ab3 f5ac426 Blocks # blocks swar 6
+# done (run 52966128380): go a309ab3 d16dd6a .*/.*/Nino # blocks bench module 2
 # go dispatch, Xeon 8573C scattered-1m serialize 1.20 (n=4): A = 4225c20 with the records list through WriteSlice again (does the rest of the binary move it?), B = main with only the records loop written out.
-go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 1
-go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 2
-go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 3
-go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 4
-go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 5
-go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 6
-go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 1
-go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 2
-go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 3
-go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 4
-go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 5
-go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 6
+# done (run 52966128380): go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 1
+# done (run 52966128380): go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 2
+# done (run 52966128380): go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 3
+# done (run 52966128380): go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 4
+# done (run 52966128380): go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 5
+# done (run 52966128380): go#12 4225c20 31b8e79 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control A 6
+# done (run 52966128380): go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 1
+# done (run 52966128380): go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 2
+# done (run 52966128380): go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 3
+# done (run 52966128380): go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 4
+# done (run 52966128380): go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 5
+# done (run 52966128380): go#12 78ceaa1 bcbbcbe ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # control B 6
 # TS typed arrays with a 1 MiB pool for arrays up to 64 KiB (65c395e) against the 64 KiB pool (d07506b) and main (7c30927)
-typescript d07506b 65c395e # 1 MiB pool 1
-typescript d07506b 65c395e # 1 MiB pool 2
-typescript 7c30927 65c395e # 1 MiB pool vs main 1
+# done (run 52966128380): typescript d07506b 65c395e # 1 MiB pool 1
+# done (run 52966128380): typescript d07506b 65c395e # 1 MiB pool 2
+# done (run 52966128380): typescript 7c30927 65c395e # 1 MiB pool vs main 1
 # Batch (agent-notes queue): ts serializeInto null, rust read-into, Go block checks final, ts numeric arrays
-typescript 0b46472 78774c3 # serializeInto null (a0f34ddb0aa4462cf); ref origin/ab/ts-into-null
-rust 9e3499e 8d5ebba # rust read-into (a0f34ddb0aa4462cf); ref origin/ab/rust-read-into
-rust 9e3499e 8d5ebba # rust read-into (a0f34ddb0aa4462cf) copy 2
-rust 9e3499e 9e3499e # rust read-into floor (a0f34ddb0aa4462cf)
-go:. a309ab3 ae414a0 Blocks # go blocks final, DateOnly back to one at a time (Go block worker); ref origin/ab/go-blocks
-go:. a309ab3 ae414a0 Blocks # go blocks final copy 2 (Go block worker); ref origin/ab/go-blocks
-typescript 9a3287d b8c2891 # ts --numeric-arrays typed vs main (aa6215930cf014838); ref origin/ab/ts-numeric-typed
-typescript 9a3287d b8c2891 # ts --numeric-arrays typed copy 2 (aa6215930cf014838)
-typescript 9a3287d 9a3287d # ts floor on main 9a3287d (aa6215930cf014838)
+# done (run 52966128380): typescript 0b46472 78774c3 # serializeInto null (a0f34ddb0aa4462cf); ref origin/ab/ts-into-null
+# done (run 52966128380): rust 9e3499e 8d5ebba # rust read-into (a0f34ddb0aa4462cf); ref origin/ab/rust-read-into
+# done (run 52966128380): rust 9e3499e 8d5ebba # rust read-into (a0f34ddb0aa4462cf) copy 2
+# done (run 52966128380): rust 9e3499e 9e3499e # rust read-into floor (a0f34ddb0aa4462cf)
+# done (run 52966128380): go:. a309ab3 ae414a0 Blocks # go blocks final, DateOnly back to one at a time (Go block worker); ref origin/ab/go-blocks
+# done (run 52966128380): go:. a309ab3 ae414a0 Blocks # go blocks final copy 2 (Go block worker); ref origin/ab/go-blocks
+# done (run 52966128380): typescript 9a3287d b8c2891 # ts --numeric-arrays typed vs main (aa6215930cf014838); ref origin/ab/ts-numeric-typed
+# done (run 52966128380): typescript 9a3287d b8c2891 # ts --numeric-arrays typed copy 2 (aa6215930cf014838)
+# done (run 52966128380): typescript 9a3287d 9a3287d # ts floor on main 9a3287d (aa6215930cf014838)
 # Go block checks out of line (c532513), run 40925188020 had DateOnly +6.8 % on Neoverse-N2 from layout
-go:. a309ab3 c532513 Blocks # go blocks, per-type checks out of line (Go block worker); ref origin/ab/go-blocks-3
-go:. a309ab3 c532513 Blocks # go blocks out of line copy 2 (Go block worker); ref origin/ab/go-blocks-3
+# done (run 52966128380): go:. a309ab3 c532513 Blocks # go blocks, per-type checks out of line (Go block worker); ref origin/ab/go-blocks-3
+# done (run 52966128380): go:. a309ab3 c532513 Blocks # go blocks out of line copy 2 (Go block worker); ref origin/ab/go-blocks-3
 # batch: ts read-into, go body + UniqueEntries with 8573C re-check, go read-into (queue taken by the dispatch worker)
-typescript 3be95efd 97c75ff2 # ts read-into (agent a0f34ddb0aa4462cf): readX(r, v = new X()) and members read into, must be on par; make 97c75ff2 reachable with merge -s ours (ref origin/ab/ts-read-into)
-typescript 3be95efd 97c75ff2 # ts read-into (agent a0f34ddb0aa4462cf) copy 2
-typescript 3be95efd 3be95efd # ts read-into floor (agent a0f34ddb0aa4462cf); shares a 3be95efd floor
-go#12 46b461ad ffa2829c ^Benchmark(Serialize|Deserialize)$/./^Nino$ # go class bodies direct + UniqueEntries (agent dispatch worker); make ffa2829c reachable with merge -s ours (ref origin/ab/go-body)
-go#12 46b461ad ffa2829c ^Benchmark(Serialize|Deserialize)$/./^Nino$ # go body (dispatch worker) copy 2
-go#12 46b461ad 46b461ad ^Benchmark(Serialize|Deserialize)$/./^Nino$ # go floor on 46b461ad (dispatch worker); shares a 46b461ad floor
-go#12 78ceaa1 ffa2829c ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # go body vs old base, Xeon 8573C scattered-1m serialize re-check (dispatch worker) 1
-go#12 78ceaa1 ffa2829c ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch worker 8573C re-check 2
-go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch worker 8573C floor
-go 97c75ff2 ae46b36d # go read-into (agent a0f34ddb0aa4462cf): ReadX through ReadXInto, lists through readinto, must be on par; make ae46b36d reachable with merge -s ours (ref origin/ab/go-read-into)
-go 97c75ff2 97c75ff2 # go read-into floor (agent a0f34ddb0aa4462cf)
-typescript e5e92702 c37701a7 # ts read-into, fresh reads without the into branches (agent a0f34ddb0aa4462cf); make c37701a7 reachable with merge -s ours (ref origin/ab/ts-read-into-2)
-typescript e5e92702 c37701a7 # ts read-into 2 copy 2 (agent a0f34ddb0aa4462cf)
-typescript e5e92702 e5e92702 # ts read-into 2 floor (agent a0f34ddb0aa4462cf)
-go#12 a8bcbc5b 5e6da5c3 ^BenchmarkDeserialize$/./^Nino$ # go read-into on main with direct class calls (agent a0f34ddb0aa4462cf); make 5e6da5c3 reachable with merge -s ours (ref origin/ab/go-read-into-2)
-go#12 a8bcbc5b a8bcbc5b ^BenchmarkDeserialize$/./^Nino$ # go read-into 2 floor (agent a0f34ddb0aa4462cf)
-go#12 73b513fad88d729385c76e6c53fea4c8c1dda8f0 e3e9bee64829521998a2aeb59036f35a973c4991 /(simple|int-set|string-set) # r101-runtimes go sets
-go#12 73b513fad88d729385c76e6c53fea4c8c1dda8f0 73b513fad88d729385c76e6c53fea4c8c1dda8f0 /(simple|int-set|string-set) # r101-runtimes go floor
-go#12 3ba1d533bdd7e996ec3a2f53b3e93da1f5e22310 73b513fad88d729385c76e6c53fea4c8c1dda8f0 /int-set # r101-runtimes UniqueValues vs ReadUnique
-rust 9064fa6eaf66860147350dc9f69a33dfacd2e775 9064fa6eaf66860147350dc9f69a33dfacd2e775 (set-1000|records-1000) # r101-runtimes rust sets vs competitors, records floor
-typescript cff5bd50f498118807e2350d0f9fe46f52d356c4 20468a3d6df289f4460594d321a7b18281a7e4ba int-set # r101-runtimes ts sets and NinoKeyGuard cost
-typescript cff5bd50f498118807e2350d0f9fe46f52d356c4 cff5bd50f498118807e2350d0f9fe46f52d356c4 string-set # r101-runtimes ts sets
-rust 9064fa6eaf66860147350dc9f69a33dfacd2e775 e3e9bee64829521998a2aeb59036f35a973c4991 records-1000 # r101-runtimes rust sealed_read!/PREFETCH_BYTES
-typescript 179af9674bbe4693213a0dec89d28cafe99d42b1 884a99b988c423b22add9aa0d5d291aecc098592 int-set # r101-runtimes TS set from array (base: NinoKeyGuard commit)
-typescript 4db6bcc4 30c2074b string-set # r103-rt NinoKeyGuard.string
-typescript 4db6bcc4 4db6bcc4 string-set # r103-rt floor
-rust 4d817c95 be2de580 (tracked|records-1000) # r103-rt arena per read
-rust 4d817c95 4d817c95 (tracked|records-1000) # r103-rt floor
-rust 75acd217 182d5123 (strings|records-1000) # r103-rt neon wide16
-rust 75acd217 75acd217 (strings|records-1000) # r103-rt floor
-typescript 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 int-set # ts-intset gap check 1
-typescript 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 int-set # ts-intset gap check 2
-typescript 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 int-set # ts-intset gap check 3
-typescript 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 string-set # ts-intset gap check
-rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 62e33f5402c57fa735db262b94a8ec34efc8dfcd (strings|records-1000) # rust-scalar head 1
-rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 62e33f5402c57fa735db262b94a8ec34efc8dfcd (strings|records-1000) # rust-scalar head 2
-rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 62e33f5402c57fa735db262b94a8ec34efc8dfcd (strings|records-1000) # rust-scalar head 3
-rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 (strings|records-1000) # rust-scalar floor 1
-rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 (strings|records-1000) # rust-scalar floor 2
-rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 (strings|records-1000) # rust-scalar floor 3
-rust:text 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 62e33f5402c57fa735db262b94a8ec34efc8dfcd write/(latin1|cyrillic|cjk|mixed)/(16|24|64) # rust-scalar text head
-rust:text 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 write/(latin1|cyrillic|cjk|mixed)/(16|24|64) # rust-scalar text floor
+# done (run 52966128380): typescript 3be95efd 97c75ff2 # ts read-into (agent a0f34ddb0aa4462cf): readX(r, v = new X()) and members read into, must be on par; make 97c75ff2 reachable with merge -s ours (ref origin/ab/ts-read-into)
+# done (run 52966128380): typescript 3be95efd 97c75ff2 # ts read-into (agent a0f34ddb0aa4462cf) copy 2
+# done (run 52966128380): typescript 3be95efd 3be95efd # ts read-into floor (agent a0f34ddb0aa4462cf); shares a 3be95efd floor
+# done (run 52966128380): go#12 46b461ad ffa2829c ^Benchmark(Serialize|Deserialize)$/./^Nino$ # go class bodies direct + UniqueEntries (agent dispatch worker); make ffa2829c reachable with merge -s ours (ref origin/ab/go-body)
+# done (run 52966128380): go#12 46b461ad ffa2829c ^Benchmark(Serialize|Deserialize)$/./^Nino$ # go body (dispatch worker) copy 2
+# done (run 52966128380): go#12 46b461ad 46b461ad ^Benchmark(Serialize|Deserialize)$/./^Nino$ # go floor on 46b461ad (dispatch worker); shares a 46b461ad floor
+# done (run 52966128380): go#12 78ceaa1 ffa2829c ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # go body vs old base, Xeon 8573C scattered-1m serialize re-check (dispatch worker) 1
+# done (run 52966128380): go#12 78ceaa1 ffa2829c ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch worker 8573C re-check 2
+# done (run 52966128380): go#12 78ceaa1 78ceaa1 ^BenchmarkSerialize$/^scattered-1m$/^Nino$ # dispatch worker 8573C floor
+# done (run 52966128380): go 97c75ff2 ae46b36d # go read-into (agent a0f34ddb0aa4462cf): ReadX through ReadXInto, lists through readinto, must be on par; make ae46b36d reachable with merge -s ours (ref origin/ab/go-read-into)
+# done (run 52966128380): go 97c75ff2 97c75ff2 # go read-into floor (agent a0f34ddb0aa4462cf)
+# done (run 52966128380): typescript e5e92702 c37701a7 # ts read-into, fresh reads without the into branches (agent a0f34ddb0aa4462cf); make c37701a7 reachable with merge -s ours (ref origin/ab/ts-read-into-2)
+# done (run 52966128380): typescript e5e92702 c37701a7 # ts read-into 2 copy 2 (agent a0f34ddb0aa4462cf)
+# done (run 52966128380): typescript e5e92702 e5e92702 # ts read-into 2 floor (agent a0f34ddb0aa4462cf)
+# done (run 52966128380): go#12 a8bcbc5b 5e6da5c3 ^BenchmarkDeserialize$/./^Nino$ # go read-into on main with direct class calls (agent a0f34ddb0aa4462cf); make 5e6da5c3 reachable with merge -s ours (ref origin/ab/go-read-into-2)
+# done (run 52966128380): go#12 a8bcbc5b a8bcbc5b ^BenchmarkDeserialize$/./^Nino$ # go read-into 2 floor (agent a0f34ddb0aa4462cf)
+# done (run 52966128380): go#12 73b513fad88d729385c76e6c53fea4c8c1dda8f0 e3e9bee64829521998a2aeb59036f35a973c4991 /(simple|int-set|string-set) # r101-runtimes go sets
+# done (run 52966128380): go#12 73b513fad88d729385c76e6c53fea4c8c1dda8f0 73b513fad88d729385c76e6c53fea4c8c1dda8f0 /(simple|int-set|string-set) # r101-runtimes go floor
+# done (run 52966128380): go#12 3ba1d533bdd7e996ec3a2f53b3e93da1f5e22310 73b513fad88d729385c76e6c53fea4c8c1dda8f0 /int-set # r101-runtimes UniqueValues vs ReadUnique
+# done (run 52966128380): rust 9064fa6eaf66860147350dc9f69a33dfacd2e775 9064fa6eaf66860147350dc9f69a33dfacd2e775 (set-1000|records-1000) # r101-runtimes rust sets vs competitors, records floor
+# done (run 52966128380): typescript cff5bd50f498118807e2350d0f9fe46f52d356c4 20468a3d6df289f4460594d321a7b18281a7e4ba int-set # r101-runtimes ts sets and NinoKeyGuard cost
+# done (run 52966128380): typescript cff5bd50f498118807e2350d0f9fe46f52d356c4 cff5bd50f498118807e2350d0f9fe46f52d356c4 string-set # r101-runtimes ts sets
+# done (run 52966128380): rust 9064fa6eaf66860147350dc9f69a33dfacd2e775 e3e9bee64829521998a2aeb59036f35a973c4991 records-1000 # r101-runtimes rust sealed_read!/PREFETCH_BYTES
+# done (run 52966128380): typescript 179af9674bbe4693213a0dec89d28cafe99d42b1 884a99b988c423b22add9aa0d5d291aecc098592 int-set # r101-runtimes TS set from array (base: NinoKeyGuard commit)
+# done (run 52966128380): typescript 4db6bcc4 30c2074b string-set # r103-rt NinoKeyGuard.string
+# done (run 52966128380): typescript 4db6bcc4 4db6bcc4 string-set # r103-rt floor
+# done (run 52966128380): rust 4d817c95 be2de580 (tracked|records-1000) # r103-rt arena per read
+# done (run 52966128380): rust 4d817c95 4d817c95 (tracked|records-1000) # r103-rt floor
+# done (run 52966128380): rust 75acd217 182d5123 (strings|records-1000) # r103-rt neon wide16
+# done (run 52966128380): rust 75acd217 75acd217 (strings|records-1000) # r103-rt floor
+# done (run 52966128380): typescript 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 int-set # ts-intset gap check 1
+# done (run 52966128380): typescript 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 int-set # ts-intset gap check 2
+# done (run 52966128380): typescript 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 int-set # ts-intset gap check 3
+# done (run 52966128380): typescript 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 string-set # ts-intset gap check
+# done (run 52966128380): rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 62e33f5402c57fa735db262b94a8ec34efc8dfcd (strings|records-1000) # rust-scalar head 1
+# done (run 52966128380): rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 62e33f5402c57fa735db262b94a8ec34efc8dfcd (strings|records-1000) # rust-scalar head 2
+# done (run 52966128380): rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 62e33f5402c57fa735db262b94a8ec34efc8dfcd (strings|records-1000) # rust-scalar head 3
+# done (run 52966128380): rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 (strings|records-1000) # rust-scalar floor 1
+# done (run 52966128380): rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 (strings|records-1000) # rust-scalar floor 2
+# done (run 52966128380): rust 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 (strings|records-1000) # rust-scalar floor 3
+# done (run 52966128380): rust:text 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 62e33f5402c57fa735db262b94a8ec34efc8dfcd write/(latin1|cyrillic|cjk|mixed)/(16|24|64) # rust-scalar text head
+# done (run 52966128380): rust:text 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 85ba7e8f80a95e7b2af5346e5ad907a6756cacd9 write/(latin1|cyrillic|cjk|mixed)/(16|24|64) # rust-scalar text floor
 # r105-bench: round 104/105 (890aa1a8..ca00c13f) in Rust; c37e3aa9 / 95274e6b = 890aa1a8 / ca00c13f + RawNullables cases in the blocks bench (compare and text benches: identical x64 machine code, not run; Go and TypeScript: identical code, not run)
 # done (run 41363948363): rust:blocks c37e3aa9 95274e6b # r105-bench blocks incl. raw-nullables, 890aa1a8 -> ca00c13f
 # done (run 41363948363): rust:blocks c37e3aa9 c37e3aa9 # r105-bench blocks floor
 # r129-rustmacro: nino::raw_read!/raw_write! give generated raw structs the derive's #[inline]; only blocks' point
 # case differs in machine code (compare and text identical). Head 5221917d against main 711bb558, and main's floor.
-rust:blocks 711bb5584539e897da03216260bec56ebd1e73b8 5221917db2cce23c212d0fd4191247e9f8d4cdb3 /point$ # r129-rustmacro raw_read!/raw_write! (#[inline]) vs main
-rust:blocks 711bb5584539e897da03216260bec56ebd1e73b8 711bb5584539e897da03216260bec56ebd1e73b8 /point$ # r129-rustmacro floor
+# done (run 52966128380): rust:blocks 711bb5584539e897da03216260bec56ebd1e73b8 5221917db2cce23c212d0fd4191247e9f8d4cdb3 /point$ # r129-rustmacro raw_read!/raw_write! (#[inline]) vs main
+# done (run 52966128380): rust:blocks 711bb5584539e897da03216260bec56ebd1e73b8 711bb5584539e897da03216260bec56ebd1e73b8 /point$ # r129-rustmacro floor
 # anbench: the analyzer before the layout checker (d2fa565f) against main with it (88e38655 + GeneratorBenchmark
 # --layouts, abe4906b): a project without a baseline (30,8) and one whose baseline holds all 330 types (30,8,--layouts),
 # each with its floor (abe4906b against itself). Per process the median of 14 warm runs; 10 processes a side a job.
@@ -1214,19 +1214,19 @@ rust:blocks 711bb5584539e897da03216260bec56ebd1e73b8 711bb5584539e897da03216260b
 # done (run 42518707231): generator#10 d2fa565f 721a6093 30,8
 # anbench result (run 42518707231): analysis wall time with a baseline 2-6 % longer without the shortcut, on par with
 # it (Neoverse-N2 0.994, n=50); without a baseline on par. No anbench lines left.
-go#12 8f43f731 7e761733 ^BenchmarkDeserialize$/./^Nino$ # 245 go per-read presize budget
-go#12 8f43f731 8f43f731 ^BenchmarkDeserialize$/./^Nino$ # 245 go floor
-typescript fbefd816 dad5bb0a # 245 ts per-read presize budget
-typescript fbefd816 fbefd816 # 245 ts floor
-go fc539fec fc539fec ^BenchmarkDeserialize$/./^Nino$ # 332 layout.py floor: each side from its own tree
-go fa55bcaa fa55bcaa . NINO_BENCH_QUICK=1 NINO_BENCH_QUICK=1 # 337 go: the .NET cases (quick), floor
+# done (run 52966128380): go#12 8f43f731 7e761733 ^BenchmarkDeserialize$/./^Nino$ # 245 go per-read presize budget
+# done (run 52966128380): go#12 8f43f731 8f43f731 ^BenchmarkDeserialize$/./^Nino$ # 245 go floor
+# done (run 52966128380): typescript fbefd816 dad5bb0a # 245 ts per-read presize budget
+# done (run 52966128380): typescript fbefd816 fbefd816 # 245 ts floor
+# done (run 52966128380): go fc539fec fc539fec ^BenchmarkDeserialize$/./^Nino$ # 332 layout.py floor: each side from its own tree
+# done (run 52966128380): go fa55bcaa fa55bcaa . NINO_BENCH_QUICK=1 NINO_BENCH_QUICK=1 # 337 go: the .NET cases (quick), floor
 # 328: the C# union cases on runners (UnionArray: TypeScript's plain union, Go's class case; TaggedUnionArray:
 # TypeScript's tagged union, Go wrappers only), each serializer on one commit (base = head).
 # done (run 44220042959): go d9a715b9 d9a715b9 ./UnionArray # 328 go unions
 # failed (run 44220042959: no data, fixed): rust d9a715b9 d9a715b9 UnionArray # 328 rust unions
-rust d9a715b9 d9a715b9 UnionArray # 328 rust unions, with each side's data
+# done (run 52966128380): rust d9a715b9 d9a715b9 UnionArray # 328 rust unions, with each side's data
 # failed (run 44220042959: Playwright install hung, now Node only): typescript d9a715b9 d9a715b9 *UnionArray # 328 ts unions
-typescript d9a715b9 d9a715b9 *UnionArray # 328 ts unions, Node
+# done (run 52966128380): typescript d9a715b9 d9a715b9 *UnionArray # 328 ts unions, Node
 
 # Fixed-size Rust set writes and TypeScript source modularization, each with its runner noise floor.
 # done (run 44329792122): rust:blocks 43ad7b11 641cd278 blocks/write/(hash-set-i32|tree-set-i32|hash-set-guid)$ # 354
@@ -1308,9 +1308,14 @@ typescript d9a715b9 d9a715b9 *UnionArray # 328 ts unions, Node
 # done (run 52779252387): rust f8834b5267d1039319f1293abef98b8e52f23692 4ac7d09695318963ba3da97c9362f10f6b7e54ad ^(SelfTree|TaggedUnionArray|UnionArray|SimpleClass|SimpleClasses|NullableObject|NullableObjects|NullableManagedStruct|RawNullable|FixedStruct|TolerantClasses|AsciiString32|Players|Zoos)/(serialize|deserialize)/nino$ # 637 Rust, second state
 # done (run 52779252387): rust f8834b5267d1039319f1293abef98b8e52f23692 f8834b5267d1039319f1293abef98b8e52f23692 ^(SelfTree|TaggedUnionArray|UnionArray|SimpleClass|SimpleClasses|NullableObject|NullableObjects|NullableManagedStruct|RawNullable|FixedStruct|TolerantClasses|AsciiString32|Players|Zoos)/(serialize|deserialize)/nino$ # 637 Rust floor, second state
 # claude/runtime-counts: nesting counts, small reads inlined, long text through the kernels (Go), Buffer and digits (TypeScript).
-rust a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d 56a754e6e655f0a147aa781a8eb1ee59db28cadb ^(SelfTree|TaggedUnionArray|UnionArray|SimpleClass|SimpleClasses|NullableObject|NullableObjects|NullableManagedStruct|RawNullable|FixedStruct|TolerantClasses|AsciiString32|Players|Zoos)/(serialize|deserialize)/nino$ # counts, again
-go#6 a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d 56a754e6e655f0a147aa781a8eb1ee59db28cadb ^Benchmark(Serialize|Deserialize)$/^(SelfTree|Tree|SimpleClass|FixedClass|FixedClasses|GenericBoxes|PolymorphicFooArray|StateSnapshot|AoiUpdate|NullableObject|RpcCall|EventStream|UnionArray|AsciiString32|CjkString32|CjkString1000|Utf8AsciiString1000|Utf8AsciiString100000|MixedStrings|IntArray)$/^Nino$ # counts, again
-typescript a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d 56a754e6e655f0a147aa781a8eb1ee59db28cadb SelfTree|SimpleClass|FixedClasses|PolymorphicFooArray|StateSnapshot|RpcCall|EventStream|NullableInts|NullableDecimals|Utf8AsciiString32|Utf8AsciiString1000|Utf8AsciiString100000|Utf8MixedStrings|MixedStrings|AsciiString1000|StringDictionary # counts, again
-rust a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d ^(SelfTree|TaggedUnionArray|UnionArray|SimpleClass|SimpleClasses|NullableObject|NullableObjects|NullableManagedStruct|RawNullable|FixedStruct|TolerantClasses|AsciiString32|Players|Zoos)/(serialize|deserialize)/nino$ # counts floor, again
-go#6 a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d ^Benchmark(Serialize|Deserialize)$/^(SelfTree|Tree|SimpleClass|FixedClass|FixedClasses|GenericBoxes|PolymorphicFooArray|StateSnapshot|AoiUpdate|NullableObject|RpcCall|EventStream|UnionArray|AsciiString32|CjkString32|CjkString1000|Utf8AsciiString1000|Utf8AsciiString100000|MixedStrings|IntArray)$/^Nino$ # counts floor, again
-typescript a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d SelfTree|SimpleClass|FixedClasses|PolymorphicFooArray|StateSnapshot|RpcCall|EventStream|NullableInts|NullableDecimals|Utf8AsciiString32|Utf8AsciiString1000|Utf8AsciiString100000|Utf8MixedStrings|MixedStrings|AsciiString1000|StringDictionary # counts floor, again
+# done (run 52966128380): rust a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d 56a754e6e655f0a147aa781a8eb1ee59db28cadb ^(SelfTree|TaggedUnionArray|UnionArray|SimpleClass|SimpleClasses|NullableObject|NullableObjects|NullableManagedStruct|RawNullable|FixedStruct|TolerantClasses|AsciiString32|Players|Zoos)/(serialize|deserialize)/nino$ # counts, again
+# done (run 52966128380): go#6 a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d 56a754e6e655f0a147aa781a8eb1ee59db28cadb ^Benchmark(Serialize|Deserialize)$/^(SelfTree|Tree|SimpleClass|FixedClass|FixedClasses|GenericBoxes|PolymorphicFooArray|StateSnapshot|AoiUpdate|NullableObject|RpcCall|EventStream|UnionArray|AsciiString32|CjkString32|CjkString1000|Utf8AsciiString1000|Utf8AsciiString100000|MixedStrings|IntArray)$/^Nino$ # counts, again
+# done (run 52966128380): typescript a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d 56a754e6e655f0a147aa781a8eb1ee59db28cadb SelfTree|SimpleClass|FixedClasses|PolymorphicFooArray|StateSnapshot|RpcCall|EventStream|NullableInts|NullableDecimals|Utf8AsciiString32|Utf8AsciiString1000|Utf8AsciiString100000|Utf8MixedStrings|MixedStrings|AsciiString1000|StringDictionary # counts, again
+# done (run 52966128380): rust a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d ^(SelfTree|TaggedUnionArray|UnionArray|SimpleClass|SimpleClasses|NullableObject|NullableObjects|NullableManagedStruct|RawNullable|FixedStruct|TolerantClasses|AsciiString32|Players|Zoos)/(serialize|deserialize)/nino$ # counts floor, again
+# done (run 52966128380): go#6 a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d ^Benchmark(Serialize|Deserialize)$/^(SelfTree|Tree|SimpleClass|FixedClass|FixedClasses|GenericBoxes|PolymorphicFooArray|StateSnapshot|AoiUpdate|NullableObject|RpcCall|EventStream|UnionArray|AsciiString32|CjkString32|CjkString1000|Utf8AsciiString1000|Utf8AsciiString100000|MixedStrings|IntArray)$/^Nino$ # counts floor, again
+# done (run 52966128380): typescript a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d SelfTree|SimpleClass|FixedClasses|PolymorphicFooArray|StateSnapshot|RpcCall|EventStream|NullableInts|NullableDecimals|Utf8AsciiString32|Utf8AsciiString1000|Utf8AsciiString100000|Utf8MixedStrings|MixedStrings|AsciiString1000|StringDictionary # counts floor, again
+# claude/runtime-counts: runs of 3-byte chars in a step of their own on Arm64 (Go), short texts in exact and roomy buffers.
+go#8 a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d 247511720f215cd3663414348a46c7a4bb4e77e9 ^Benchmark(Serialize|Deserialize)$/^(AsciiString32|CjkString32|CjkString1000|CjkString100000|MixedStrings|Utf8MixedStrings|SimpleClass|EventStream)$/^Nino$ # cjk step
+go#8 a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d a8006ac453cc5b115c43ab2e4a6ed9f2c2e0149d ^Benchmark(Serialize|Deserialize)$/^(AsciiString32|CjkString32|CjkString1000|CjkString100000|MixedStrings|Utf8MixedStrings|SimpleClass|EventStream)$/^Nino$ # cjk step floor
+go:. 6ca0f45da06752fd5a937051f18b40323cc024d7 247511720f215cd3663414348a46c7a4bb4e77e9 ^BenchmarkWriteText$ # short texts
+go:. 6ca0f45da06752fd5a937051f18b40323cc024d7 6ca0f45da06752fd5a937051f18b40323cc024d7 ^BenchmarkWriteText$ # short texts floor
