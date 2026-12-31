@@ -62,7 +62,16 @@ where that is so, and its x64 sizes are listings, not throughput.
   and their interceptors) sat at the leaves of the cold growth path `Ensure` -> `Grow` -> `SetBuffer`, its `Span<byte>`
   conversion and `MemoryMarshal.GetReference`; `MemoryMarshal.GetArrayDataReference` with a null test took both levels
   out and left none (13 -> 0), and calling `RuntimeHelpers.IsReferenceOrContainsReferences` directly instead of the
-  `NinoUnsafe` forwarder took one level out of every use (TC=0 `too deep` 104 -> 54). Find the chain from the leaf
+  `NinoUnsafe` forwarder took one level out of every use (TC=0 `too deep` 104 -> 54). In a row of collections the
+  deepest chain was the growth in front of a null one's single byte (`TryWriteNullLength` -> `WriteNullLength` ->
+  `UnsafeWrite` -> `Reserve` -> `Ensure` -> `Grow` -> `SetBuffer`), and one cold call at its end took the writer's
+  address, which kept the writer in memory for the whole loop: with `Ensure` holding the growth itself and the null's
+  write one level less, 32 pairs of an `int` and a list in a class's `List<>` went from 63 to 43 ns and from 111 to 11
+  stack accesses (.NET 11, local M4), and the suite's writes from 200 distinct `too deep` pairs to 39. Five roots that
+  exceed their budget with and without it (two union formatters, the interceptors of a generic polymorphic base, an
+  `ImmutableArray<int>` and an `int?[,]`) only swapped which call is left where the budget ends (`Writer.Ensure` or
+  `Flush` for a part of the growth or `NinoWriteContext.Return`) and took 0.93 to 1.03 of the time: time such a listing
+  before cutting further. Find the chain from the leaf
   that failed: the release runtime's events name the root as the inliner, so look for the helper whose leaves fail. The
   opposite trade measured worse: writing the 64-bit test out in `NinoUnsafe.Read<T>` so the JIT folds it at import
   removed about 4,000 `ReadBytes` candidates (no budget charged for them) but added a byte of IL per `Read`, and five
@@ -523,10 +532,10 @@ where that is so, and its x64 sizes are listings, not throughput.
   `NinoUnsafe.Read<T>` has two returns, so it is not for this use.
 - **Let nothing but one object live across a cold call of a method that every write inlines**, and have the call leave
   the rest in that object. Why: a local that lives across any call takes a register the method then saves and restores on
-  every path, on x64 with a second push to align the stack. Evidence (#587): `Writer.Grow` kept its position over the
-  call that grows the buffer; left in `NinoArrayBufferWriter.Index` instead, the top-level write of a `Version` lost two
-  pushes and two pops, and went from 1.25, 1.33 and 1.09 of the base's time to 1.11, 1.11 and 1.04 (Xeon 8573C, EPYC
-  9V45, 9V74; runs 52490327832 and 52501728093).
+  every path, on x64 with a second push to align the stack. Evidence (#587): the writer's growth (`Writer.Ensure` now)
+  kept its position over the call that grows the buffer; left in `NinoArrayBufferWriter.Index` instead, the top-level
+  write of a `Version` lost two pushes and two pops, and went from 1.25, 1.33 and 1.09 of the base's time to 1.11, 1.11
+  and 1.04 (Xeon 8573C, EPYC 9V45, 9V74; runs 52490327832 and 52501728093).
 - Leave the buffer's length in the array, not in a field beside it as well (dropped, #587): one load less at a writer's
   creation and flush measured 0.88 to 1.05 of the smallest writes without a pattern by CPU (run 52501728093), for a
   second field every change of the buffer has to keep right. Telling the position from the cursor took the same load
@@ -704,8 +713,9 @@ where that is so, and its x64 sizes are listings, not throughput.
   every method in it twice against the locals. In a path that nests, every level pays for its dead arms again: the
   block arm of `NinoRuns.Write` behind `NinoKind.Stride<T, TFormatter>() > 0` alone, which folds only once it is
   inlined, spent 60 to 75 inlinees a level, and the write of a `List<List<string>>` in a class ended in calls. With
-  `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan`, one `WriteNested` a hook and one level
-  less in front of the loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4).
+  `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan` and one level less in front of the
+  loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4); the levels that were left, a hook for each list,
+  went later (jit-collections.md, "Send a row through its elements' own loop").
   An address the dead branch takes counts too: once a branch imported that way calls an instance method of a struct
   out of line, or passes a local by `ref`, that struct or local lives in the stack for every type. Evidence
   (`NinoReads.Next`, claude/lead-hashes, M4, .NET 11): with `NinoKind.Of<T, TFormatter>() == Slot` in front of the

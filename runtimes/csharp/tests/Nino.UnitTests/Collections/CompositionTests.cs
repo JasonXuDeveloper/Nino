@@ -14,7 +14,8 @@ namespace Nino.UnitTests
     /// <summary>
     /// Composites (a <c>KeyValuePair</c>, a value tuple of two) compose what their items do on a run, one rule for all of
     /// them (NinoItems): a run holding strings through the item loops, a polymorphic second item through its
-    /// base's run loop, and a dropped composite's items recycled. The bytes are always each item's own write.
+    /// base's run loop, one holding a collection value by value, and a dropped composite's items recycled. The bytes are
+    /// always each item's own write.
     /// </summary>
     [TestClass]
     [DoNotParallelize]
@@ -123,6 +124,81 @@ namespace Nino.UnitTests
                 CollectionAssert.AreEqual(
                     Expected<string, DispatchRoot, StringFormatter, RootFormatter>(strings),
                     NinoSerializer.Serialize(strings));
+            }
+        }
+
+        /// <summary>
+        /// Composites that hold a collection, beside a key of each kind (raw, a block, a string), write each item's
+        /// own bytes and read back, new and over other items; cut short they are refused.
+        /// </summary>
+        [TestMethod]
+        public void CompositesHoldingCollectionsWriteEachItem()
+        {
+            BesideEachKey(i => Items(i, n => n));
+            BesideEachKey(i => Items(i, n => n)?.ToArray());
+            BesideEachKey(i => Items(i, Text));
+            BesideEachKey(i => Items(i, Text)?.ToArray());
+            BesideEachKey(i => Items(i, n => n % 3 == 0 ? null : (int?)n));
+            BesideEachKey(i => Items(i, n => n % 3 == 0 ? null : (int?)n)?.ToArray());
+            BesideEachKey(i => Items(i, n => Items(n, m => m)));
+            BesideEachKey(i => Items(i, n => n)?.ToDictionary(n => n, Text));
+            BesideEachKey(i => Items(i, n => n)?.ToDictionary(n => n, n => Items(n, m => m)));
+        }
+
+        /// <summary>None, one, a few and many items, or no list at all.</summary>
+        private static List<T> Items<T>(int i, Func<int, T> make)
+        {
+            int count = new[] { 3, 0, 1, -1, 40, 8 }[i % 6];
+            return count < 0 ? null : Enumerable.Range(i, count).Select(make).ToList();
+        }
+
+        private static void BesideEachKey<T>(Func<int, T> value)
+        {
+            Beside(i => i * 3, value);
+            Beside(i => new Guid(i, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), value);
+            Beside(i => new DateTimeOffset(2021, 3, 4, 5, 6, 7, TimeSpan.FromMinutes(i % 300)), value);
+            Beside(Text, value);
+        }
+
+        private static void Beside<TKey, T>(Func<int, TKey> key, Func<int, T> value)
+        {
+            Run(i => new KeyValuePair<TKey, T>(key(i), value(i)), pair => Joined(pair.Key, pair.Value));
+            Run(i => (key(i), value(i)), pair => Joined(pair.Item1, pair.Item2));
+            Run(i => (value(i), key(i)), pair => Joined(pair.Item1, pair.Item2));
+            Run(i => (key(i), value(i), key(i + 1)),
+                items => Joined(items.Item1, items.Item2).Concat(NinoSerializer.Serialize(items.Item3)));
+            Run(i => Tuple.Create(key(i), value(i)),
+                pair => new byte[] { 1 }.Concat(Joined(pair.Item1, pair.Item2)));
+        }
+
+        private static IEnumerable<byte> Joined<T1, T2>(T1 first, T2 second) =>
+            NinoSerializer.Serialize(first).Concat(NinoSerializer.Serialize(second));
+
+        private static void Run<T>(Func<int, T> make, Func<T, IEnumerable<byte>> expected)
+        {
+            foreach (int count in new[] { 0, 1, 7, 40 })
+            {
+                string name = $"{typeof(T)} x{count}";
+                var array = Enumerable.Range(0, count).Select(make).ToArray();
+                byte[] bytes = NinoSerializer.Serialize(array);
+                CollectionAssert.AreEqual(BitConverter.GetBytes(count).Concat(array.SelectMany(expected)).ToArray(),
+                    bytes, name);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(array.ToList()), name);
+                CollectionAssert.AreEqual(bytes,
+                    NinoSerializer.Serialize(NinoDeserializer.Deserialize<T[]>(bytes)), name);
+
+                // Numbers past the data's: a dictionary refilled over keys it has keeps them where they are, in another
+                // order than the data.
+                var existing = Enumerable.Range(121, count).Select(make).ToArray();
+                NinoDeserializer.Deserialize(bytes, ref existing);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(existing), name + ", over other items");
+
+                for (int cut = 4; cut < bytes.Length; cut += Math.Max(1, bytes.Length / 31))
+                {
+                    var prefix = bytes.AsSpan(0, cut).ToArray();
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T[]>(prefix),
+                        $"{name}, cut {cut}");
+                }
             }
         }
 

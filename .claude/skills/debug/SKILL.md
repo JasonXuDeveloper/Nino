@@ -16,6 +16,8 @@ same mistake elsewhere.
 
 - Take the failure from the job's own log and the test's own message, never from the summary line. A crashed test host
   still prints `Passed!` for the tests before it: compare the total and look for "Test Run Aborted" (`audit-security`).
+  `dotnet test -v q` prints the totals and no name: give a long run `--logger "trx;LogFileName=<absolute path>"`, whose
+  file has each failure's name, message and stack, or finding out which test failed takes the whole run again.
 - Note where it ran: CPU and its instruction sets, runtime, tiering, target framework, stack size, build. A failure in
   one job of a matrix is a clue about what that job has that the others lack.
 - Prove the failing side is the build you think: a stale DLL, a referenced package that brings an older Nino.Core

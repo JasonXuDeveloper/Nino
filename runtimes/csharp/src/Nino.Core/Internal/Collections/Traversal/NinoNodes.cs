@@ -388,7 +388,7 @@ namespace Nino.Core.Internal
             }
 
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>())
-                local.CopyTo(ref writer);
+                local.ReturnTo(ref writer);
             End(ref walk, left, patch, ref writer);
         }
 
