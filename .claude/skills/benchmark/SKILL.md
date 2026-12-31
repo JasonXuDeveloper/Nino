@@ -20,7 +20,7 @@ Every number that counts comes from a GitHub runner. Local runs only choose betw
 | Question | Run |
 |---|---|
 | .NET case against competitors, locally | `QUICK=1 FILTER='*SimpleTest*' runtimes/csharp/benchmarks/run.sh` (any BenchmarkDotNet filter; quick mode stops each case at 6 to 10 iterations under 2 % error, about 30-45 min for everything; on macOS run it with Homebrew's bash, `/opt/homebrew/bin/bash runtimes/csharp/benchmarks/run.sh`: macOS's /bin/bash 3.2 has no `mapfile` and the script stops at its line 35) |
-| Every case still reads back right | `Nino.Benchmark --verify` (Verify.cs) |
+| Every case still reads back right | `TZ=UTC` and `Nino.Benchmark --verify` (Verify.cs). In a zone with daylight saving time one check may fail that has nothing to do with Nino: the data holds random local times, and System.Text.Json reads one in the hour that is skipped in spring back an hour later (`JsonDeserializeNullableObjects` on a Mac in Australia, 1 of 3,129; none in UTC, which the runners use) |
 | One member's cost, v3 against v4 | `runtimes/csharp/benchmarks/members/run.sh` (`DISASM=1` for listings) |
 | Did the machine code change | `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main` (`optimize`) |
 | Generator time and generated size | `runtimes/csharp/benchmarks/Nino.GeneratorBenchmark` (`audit-generator`); on runners, `generator` lines of runtime-ab (below) |
