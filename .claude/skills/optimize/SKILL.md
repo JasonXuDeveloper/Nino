@@ -337,9 +337,10 @@ says which CPUs and cases moved.
   `WriteLoop`, `ReadLoop`; #355 step 5) took these, each from `asm.py compare` against the base: pass a run in a row
   as constants (a `row` and `counted` flag, the size of `T`, `NoKey`, `AllInUse`), never read them from the
   `NinoRun`, whose five fields the JIT does not fold (every kind's path compiled into every array's write); the
-  import folds only intrinsics (`IsReferenceOrContainsReferences<T>()`), constant arguments and initialized `static
-  readonly` fields read directly, never the result of an inlined call (`NinoKind.Stride`, `NinoCursor.Own`,
-  `NinoElements.OutlineWriteEach`), so a branch behind such a call is imported and an address of the writer taken there exposes it;
+  import folds only intrinsics (`IsReferenceOrContainsReferences<T>()`, on .NET 8 only once it is inlined:
+  references/jit.md), constant arguments and initialized `static readonly` fields read directly, never the result of an
+  inlined call (`NinoKind.Stride`, `NinoCursor.Own`, `NinoElements.OutlineWriteEach`), so a branch behind such a call is
+  imported and an address of the writer taken there exposes it;
   write the choice between two calls that return the writer, or two arguments of one, as `if`/`else` statements,
   never `?:` (a `KeyValuePair` array's top-level write 5 to 38 stack accesses for a path it never takes); in a
   loop, test each piece against the caller's constants before calling it (`if (key != NoKey) WriteKey(...)`,
@@ -445,16 +446,20 @@ says which CPUs and cases moved.
   write and WorkloadTest's `MediaContent` 1.64, so runs under 16 (`MinRun`, now only a flat struct's reads, rule (6)
   below) went element by element; by reference a `List<Image>` of 1, 3, 16 and 32 wrote in 1.05, 1.02, 0.90 and 0.95
   times the time element by element and read in 1.04, 0.99, 0.94 and 0.95 (local, alternated, #355). Forward a run,
-  never a value, where a formatter wraps another (#440): `CachedFormatter<T>` (another assembly's types, whose generated
-  formatter is internal there) forwarded only Serialize/Deserialize, so their runs went element by element with a
-  virtual call each; it now reports and forwards the registered struct formatter's `HasRunLoop`/`WriteRun`/`WriteRow`
-  and `HasReadRun`/`ReadRun` (`StructFormatterBase`), one virtual call per run. Against the
-  base through it, at 1 to 1,000 elements (local, alternated): a sealed flat class wrote in 0.74-0.94 and read on par
-  (0.92-1.04), a flat class that is not sealed wrote in 0.45-0.92 and read in 0.78-1.01, a flat base wrote in
-  0.49-0.89 and read in 0.79-0.93 from two, a non-flat polymorphic base's run loop wrote in 0.18-0.82 from two. Tell a
-  single value apart: the run's construction, the forward and the kernels' entry cost it 1.06-1.19 times its virtual
-  call (a write of one in `CachedFormatter.WriteRow`, a read of one before the run is built, in
-  `NinoRuns.UseReadRun`). A flat base's
+  never a value, where a formatter wraps another (#440, #638): `CachedFormatter<T>` (another assembly's types, whose
+  generated formatter is internal there) forwarded only Serialize/Deserialize, so their runs went element by element
+  with a virtual call each; it now says what the registered struct formatter has (raw values, `RawFormatter`; a size, a
+  block map and run loops in one object, `NinoFormatterFacts`, read once into `NinoKind`), so the kernels move raw
+  values and blocks over `CachedFormatter<T>` itself, and it hands over the runs that formatter has a loop for and the
+  values of a block run no kernel takes (`StructFormatterBase`), one virtual call each. Against the base through it, at
+  1 to 1,000 elements (local, alternated): a sealed flat class wrote in 0.74-0.94 and read on par (0.92-1.04), a flat
+  class that is not sealed wrote in 0.45-0.92 and read in 0.78-1.01, a flat base wrote in 0.49-0.89 and read in
+  0.79-0.93 from two, a non-flat polymorphic base's run loop wrote in 0.18-0.82 from two, and an array of blocks wrote
+  in 0.06-0.70 and read in 0.40-0.64, the times of an own type's. Values without a loop of their own keep a virtual
+  call each: a shared loop named there is compiled ahead of time for every type
+  ([references/dispatch.md](references/dispatch.md), "Name no shared loop"). Tell a single value apart: the run's
+  construction, the forward and the kernels' entry cost it 1.06-1.19 times its virtual call (a write of one in
+  `CachedFormatter.WriteRow`, a read of one before the run is built, in `NinoRuns.UseReadRun`). A flat base's
   hook hands a run of 16 or more to its own items (`NinoFlat.TakesRun`) unless more than one of its first eight values
   is a subtype, else to its dispatch: against the dispatch, 0.63/0.56/0.80 at 16/32/1,000 for its own objects,
   0.85/0.75/0.77 with one in 13 a subtype, on par below 16 and for runs alternating with subtypes. Three ways it lost
@@ -768,6 +773,13 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   and instructions left MixedPairsStringSealed at 0.82 of main and slowed ScatteredShapesInto; the samples named the
   causes at once: a per-pair add that did not inline into its loop (0.83 to 1.04 once the read and the add were one
   loop), and a class body that kept the reader in memory.
+  Count what runs as well, each benchmark method in a process, with PGO and without (`benchmark`, "On a Mac that other
+  work shares, count instead of timing"): a listing shows a call but not that it is made once per string. In #638
+  `NestedStringLists` stood among 54 methods `asm.py` listed, and counting all 792 showed that it had lost (50,199 to
+  53,402 instructions) and so had two arrays of fixed-size classes that `asm.py` did not list (2,816 to 3,016). A Mac
+  has no `perf`; where a count and a listing disagree, let a second thread suspend the running one (`thread_suspend`,
+  `thread_get_state`, `thread_resume` of `libSystem.dylib`), read its program counter some ten thousand times and
+  disassemble the hot addresses: it shows which method really is the root.
 - **Fewer instructions can be slower: look for a value updated in memory once per element or member.** Two bodies of
   1,320 bytes, 19 calls each, ran 12 % apart because one advanced `[reader+8]` and `[reader+18]` for every nullable
   member, a chain of store-to-load forwards, where main held both in registers.

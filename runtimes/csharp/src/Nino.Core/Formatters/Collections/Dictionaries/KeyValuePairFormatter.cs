@@ -142,8 +142,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(KeyValuePair<TKey, TValue> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the pair.
-            if (Fixed)
+            // A block: one capacity check for the pair. Fixed's own test, written here so that it folds while the JIT
+            // imports this method: behind the property the arm of a pair with a string was imported, and its calls
+            // came out of the caller's inlining budget before the string's did.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>() && Size > 0)
             {
                 WriteFixed(ref writer.Reserve(Size), in value);
                 return;
@@ -156,7 +158,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref KeyValuePair<TKey, TValue> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>() && Size > 0)
             {
                 ReadBlock(ref reader.ReadBlock(Size), ref value);
                 return;

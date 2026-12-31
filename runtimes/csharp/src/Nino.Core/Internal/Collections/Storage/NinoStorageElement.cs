@@ -303,7 +303,8 @@ namespace Nino.Core.Internal
         public NinoBlockMap BlockMap() => new NinoBlockMap().Bytes(0, 0, Unsafe.SizeOf<T>());
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void WriteFixed(in T value, ref byte destination) => NinoUnsafe.Write(ref destination, value);
+        void INinoFormatter<T>.WriteFixed(in T value, ref byte destination) =>
+            NinoUnsafe.Write(ref destination, value);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void ReadBlock(ref T value, ref byte source) => value = NinoUnsafe.Read<T>(ref source);

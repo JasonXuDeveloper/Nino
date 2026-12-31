@@ -36,9 +36,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1>>() && Size > 0)
             {
                 ValueTuple<T1> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -51,7 +52,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -389,9 +390,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2>>() && Size > 0)
             {
                 ValueTuple<T1, T2> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -405,7 +407,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -773,9 +775,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -790,7 +793,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -1224,9 +1227,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -1242,7 +1246,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -1721,9 +1725,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4, T5> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -1740,7 +1745,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -2264,9 +2269,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4, T5, T6> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -2284,7 +2290,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -2853,9 +2859,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4, T5, T6, T7> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -2874,7 +2881,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6, T7> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -3489,9 +3496,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -3511,7 +3519,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;

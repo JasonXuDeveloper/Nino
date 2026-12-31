@@ -11,12 +11,11 @@ namespace Nino.UnitTests
 {
     public partial class FlatTests
     {
-        /// <summary>The run hooks <see cref="CachedFormatter{T}"/> reports for <typeparamref name="T"/>.</summary>
-        private static (bool Flat, bool Runs, bool Keys, bool Reads) CachedHooks<T>()
-        {
-            INinoFormatter formatter = default(CachedFormatter<T>);
-            return (formatter.HasFlat, formatter.HasRunLoop, formatter.HasKeyedRunLoop, formatter.HasReadRun);
-        }
+        /// <summary>The run hooks a collection finds behind <see cref="CachedFormatter{T}"/> for
+        /// <typeparamref name="T"/>.</summary>
+        private static (bool Flat, bool Runs, bool Keys, bool Reads) CachedHooks<T>() =>
+            (NinoKind<CachedFormatter<T>>.Flat, NinoKind<CachedFormatter<T>>.Runs,
+                NinoKind<CachedFormatter<T>>.KeyedRuns, NinoKind<CachedFormatter<T>>.ReadRuns);
 
         private static byte[] WriteWith<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
         {

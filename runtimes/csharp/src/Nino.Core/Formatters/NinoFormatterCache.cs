@@ -239,9 +239,9 @@ namespace Nino.Core
     /// <summary>
     /// What <see cref="NinoTopFormatter{T}.Formatter"/> holds for a type that had no formatter when it was read: every
     /// call asks <see cref="NinoFormatterCache{T}.Instance"/> again, which throws the type's error (or finds a formatter
-    /// registered since), as the calls did when the field was null. <see cref="NinoFormatterBase{T}.IsRaw"/> and
-    /// <see cref="NinoFormatterBase{T}.RawArray"/> keep their defaults: static initializers read them, and they read a
-    /// missing formatter as none.
+    /// registered since), as the calls did when the field was null. <see cref="NinoFormatterBase{T}.IsRaw"/>,
+    /// <see cref="NinoFormatterBase{T}.RawArray"/> and <see cref="NinoFormatterBase{T}.Facts"/> keep their defaults:
+    /// static initializers read them, and they read a missing formatter as none.
     /// </summary>
     internal sealed class NinoMissingFormatter<T> : NinoFormatterBase<T>
     {

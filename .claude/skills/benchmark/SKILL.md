@@ -108,6 +108,14 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   `libSystem.dylib` gives the process's instructions and cycles without privileges (`ulong` 31 and 32 of the buffer).
   Sleep 2 ms before each query, which brings the counters up to date, and take the least of 8 to 10 stretches. Both
   repeated within 1 % at a load average of 10, where `asm/loop.sh` had main's own rounds up to 2.2 times apart (#587).
+  The count is the whole process's: start once tiering is over (`JitInfo.GetCompiledMethodCount()` the same for 250 ms)
+  and leave out a stretch with a collection in it (`DOTNET_GCgen0size=0x8000000`, `DOTNET_gcConcurrent=0`, and compare
+  `GC.CollectionCount(0)`). After a fixed warmup of 0.7 s the suite's methods read up to 64 times too high, in either
+  build; counted that way, 700 of them agreed within 1 % between two builds with the same code for them (#638).
+  Mark the harness's loop `AggressiveOptimization`, as BenchmarkDotNet's is, or the measured method `NoInlining`: PGO
+  sees one target behind the delegate and inlines it into the loop, and what is measured then is another root with
+  another inlining budget. The write of an `int[4,8]` read as a regression that way, 144 to 195 instructions, and is
+  169 to 105 in a loop so marked (#638, .NET 11).
 - Run all four suites for a polymorphic write change. Use `asm/loop.sh` with `PolymorphicTest` (wide,
   ordered, shuffled and mixed), `ScatteredTest` (HotShapes, InOrderShapes, ScatteredShapes,
   ScatteredShapeMap and ScatteredLinkedShapes at their full sizes), `GenericPolymorphicTest`

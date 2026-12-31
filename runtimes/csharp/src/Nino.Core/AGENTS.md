@@ -191,7 +191,10 @@ NinoFormatter.cs             INinoFormatter<T> (Serialize, Deserialize; capabili
                              of pairs holding strings from the data and the bytes left; RecyclesItems);
                              NinoFormatterBase<T> and its struct wrappers (StructFormatter, FixedStructFormatter,
                              TopStructFormatter, NestingFormatter), RawFormatter, NinoSized, INinoRawArrayFormatter,
-                             CachedFormatter<T> (which forwards the wrapped formatter's run hooks, a call per run)
+                             CachedFormatter<T> (which reports the wrapped formatter's facts: the kernels move its raw
+                             values and blocks, and it hands over the runs that formatter has a loop for, a call each)
+NinoFormatterFacts.cs        NinoFormatterFacts: what a registered formatter says of its values (size, block map, run
+                             loops), read once by the collections composed over CachedFormatter<T>
 NinoFormatterCache.cs        NinoFormatterCache<T>: the formatter of T (registered by generated code, else resolved);
                              NinoRaw<T>, NinoTopFormatter<T>, NinoRawArray<T> as static readonly fields;
                              NinoMissingFormatter<T> (the never-null stand-in of a type without one)

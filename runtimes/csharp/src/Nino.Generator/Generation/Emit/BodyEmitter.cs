@@ -563,7 +563,8 @@ internal sealed partial class BodyEmitter
     /// into memory the caller sized, without a writer. A block struct's collections write each value with it too. A
     /// sealed class's flag stands in front of its body, which is <c>WriteRawBody</c>: that of a body of raw members
     /// (<see cref="EmitRawBody"/>), or here that of any other (<see cref="TypeModel.FixedBody"/>), which a type id is
-    /// written in front of the same way.
+    /// written in front of the same way. The interface's method is written out, not left to a public one: for that the
+    /// C# compiler adds a method of its own in between, because of the <c>in</c>, without <c>AggressiveInlining</c>.
     /// </summary>
     public void EmitFixed()
     {
@@ -593,10 +594,11 @@ internal sealed partial class BodyEmitter
         _w.Line($"public int FixedSize => {size};");
         _w.Line();
         _w.Line(_names.Inline);
-        string signature = $"public void WriteFixed(in {T} value, ref byte destination)";
+        string parameters = $"(in {T} value, ref byte destination)";
+        string implementation = $"void {Core}INinoFormatter<{T}>.WriteFixed{parameters}";
         if (sealedClass)
         {
-            _w.Open(signature);
+            _w.Open(implementation);
             // Storing through the destination must not change which instance the body writes.
             _w.Line("var __value = value;");
             _w.Line($"destination = {NinoWire.NotNull};");
@@ -604,6 +606,12 @@ internal sealed partial class BodyEmitter
             _w.Close();
             return;
         }
+
+        // The body of a struct, and of a type that holds it, calls the public one by name.
+        _w.Line(implementation + " => WriteFixed(in value, ref destination);");
+        _w.Line();
+        _w.Line(_names.Inline);
+        string signature = "public void WriteFixed" + parameters;
 
         // A struct with a member generated code reaches through an accessor: those take the struct by `ref`, which an
         // `in` parameter cannot give.

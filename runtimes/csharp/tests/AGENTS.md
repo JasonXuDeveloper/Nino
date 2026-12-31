@@ -37,7 +37,8 @@ Nino.RuntimeTests/           one program (net10.0; net472, Mono's, with the nets
                              such a struct)
 Nino.AotTests/               a program over every kind of type, published trimmed and with NativeAOT (warnings are
                              errors); prints a hash of everything written to compare runs, and checks that the block
-                             shuffle keeps its instruction (pshufb) under NativeAOT
+                             shuffle keeps its instruction (pshufb) under NativeAOT and that collections of another
+                             assembly's types (Subset) keep their kernels
 Nino.AspNetCore.Tests/       Nino.AspNetCore: MVC and Minimal API round trips, errors, allocations, unloading
 Nino.Codegen.Tests/          nino-gen (net11.0, for the C# unions of Shapes.cs): the IR (ModelTests), targets and
                              command line (TargetTests), nino-gen layouts
@@ -116,9 +117,10 @@ Layout/                      raw structs, padding, the portable (canonical) layo
                              composites that compose their kind from raw and block items (CompositeBlockTests: tuples,
                              pairs, generic structs, with Subset's GenericBlock types), fixed-size types and the
                              composites and arrays of classes written at their exact size (FixedSizeTests: tuples,
-                             pairs, generic structs and tuple objects of fixed items, arrays with and without a null),
-                             the unmanaged constraint, top-level fast paths, NinoUnsafe's
-                             block copies at every 4 KB distance (BlockCopyTests)
+                             pairs, generic structs and tuple objects of fixed items, arrays with and without a null,
+                             a buffer with just the room and one byte less, a member that throws), the unmanaged
+                             constraint, top-level fast paths, NinoUnsafe's block copies at every 4 KB distance
+                             (BlockCopyTests)
 Polymorphism/                inheritance, dispatch (DispatchTests; DispatchTests.Runs.cs: runs through a base's type
                              table and bodies a run loop calls, against each value written alone, the buffer growing at
                              every byte), the registry, generic polymorphic bases, cross-assembly subtypes,
@@ -127,7 +129,9 @@ Polymorphism/                inheritance, dispatch (DispatchTests; DispatchTests
                              (InterfaceMemberAttributeTests)
 Versioning/                  version-tolerant and keyed types read across versions
 Reuse/                       reuse deserialization (ref overloads), [NinoFactory], pools, recycling ownership, null targets
-Registration/                [NinoFormatter] registrations and lazy registration by type id
+Registration/                [NinoFormatter] registrations and lazy registration by type id; collections of another
+                             assembly's types, whatever the process used first (ForeignElementTests: every collection
+                             over CachedFormatter against itself over the element's own formatter)
 Security/                    hostile input: StrictReadTests, HashFloodingTests, UntrustedModeTests, UntrustedInputTests,
                              ValueCheckLayoutTests (Untrusted mode's value checks over random struct layouts, scalar and
                              vector, against the types' own constructors), SettingsTests (limits frozen on first use,
@@ -147,7 +151,8 @@ Generator/                   the generator, the analyzer and the code fixes: inc
                              keep the read context (ReadContextParityTests), whole-payload calls, outlined bodies and
                              their interceptors (TopLevelInlineTests),
                              receiver aliases (ReceiverAliasTests), windows that hold raw and variable members, and
-                             a class's header with them, at every buffer capacity (WriteWindowTests)
+                             a class's header with them, at every buffer capacity (WriteWindowTests), and no method
+                             of the compiler's before a marked one with an `in` parameter (InterfaceBridgeTests)
 Corner/                      corner cases grouped into Api/, Layout/, Modeling/, and ObjectGraphs/;
                              CornerCompiler builds in-memory fixtures, and Modeling/ShapeMatrixTests.cs
                              generates, compiles and round-trips type hierarchies
@@ -182,6 +187,10 @@ Nino.UnitTests.csproj        targets, references (Nino.Core, Immutable, UnityTyp
   share out over the cores.
 - A type of the main suite is `[NinoType(format: NinoFormat.VersionTolerant)]` (keyed where a test needs it); a test
   that needs a positional type (raw, fixed size, block) puts it in `Nino.UnitTests.Subset`.
+- A struct a test puts into a set or uses as a key more than 100 times starts with a field of at least 4 bytes or has a
+  `GetHashCode` of its own: .NET 8 hashes a struct with gaps by its first field alone, in whole ints, so 1,000 different
+  `RawPadded` (its first field is a `byte`) have one hash code (.NET 10: 256) and `MaxHashCollisions` rejects the set.
+  It shows only in the net8.0 run (#638).
 - A test of the main suite compiles for netstandard2.1 too: an API that is not there (`BitOperations`) needs an `#if` or
   a helper. A run with `-f net10.0` or `-f net8.0` does not show it; the solution build and
   `dotnet build runtimes/csharp/tests/Nino.UnitTests -f netstandard2.1` do.

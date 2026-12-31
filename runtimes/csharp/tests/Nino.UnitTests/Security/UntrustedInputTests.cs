@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.UnitTests.Subset.Blocks;
 
 namespace Nino.UnitTests;
 
@@ -243,6 +244,21 @@ public class UntrustedInputTests
         var pairMemory = new Memory<(int, bool)>(new (int, bool)[1]);
         Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(pairs, ref pairMemory));
         Assert.IsTrue(Clean(pairMemory.Span));
+
+        // Another assembly's blocks, which its formatter reads: 4 + 12 + 1 bytes.
+        var tuples = Ints(m).Concat(Enumerable.Range(0, m)
+            .SelectMany(i => Ints(i, i, 0, 0).Append((byte)(i == m - 1 ? 2 : 1)))).ToArray();
+        bool CleanTuples(BlockTuple[] values) => values.Select(static (value, i) => (value, i))
+            .All(static x => (x.value.A, x.value.T) is var read && (read == default || read == (x.i, (x.i, 0L))));
+
+        Garbage();
+        var tupleArray = new BlockTuple[1];
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(tuples, ref tupleArray));
+        Assert.IsTrue(CleanTuples(tupleArray));
+        Garbage();
+        List<BlockTuple> tupleList = null;
+        Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(tuples, ref tupleList));
+        Assert.IsTrue(tupleList == null || CleanTuples(tupleList.ToArray()));
     }
 
     [TestMethod]

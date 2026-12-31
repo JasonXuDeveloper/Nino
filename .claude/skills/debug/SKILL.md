@@ -28,7 +28,7 @@ same mistake elsewhere.
 | `DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`, `DOTNET_EnableHWIntrinsic=0` | a kernel or a path only that width takes |
 | `DOTNET_TieredCompilation=0`; many calls against one | code that only Tier0 or only Tier1 compiles that way |
 | `-f net8.0`, `-p:NinoCoreTfm=netstandard2.1`, Mono, NativeAOT | a runtime's layout, a fallback path, a missing `#if` |
-| `-p:NinoRegularCalls=true`, `-p:NinoGeneratorBuild=4.8` | an interceptor, or the older generator build |
+| `-p:NinoRegularCalls=true`, `-p:NinoGeneratorBuild=4.8` (delete the tests' DLL first, or nothing is rebuilt: `verify`) | an interceptor, or the older generator build |
 | `NinoSettings.Untrusted` | a check, or the copy that skips it |
 | one element, then 2, 8, 9, 64, 1,000; new and refilled | the length where another kernel starts, a stride, a stale value |
 | the value alone, in an array, a set, a dictionary, a member | the storage shape (`storage-layer`), a wrong stride |

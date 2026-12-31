@@ -83,8 +83,8 @@ what you learn"), and its one-line rule here.
   block write forwarded to made the block loops load every field before storing any (`NinoBlockCollections.WriteValue`
   then, `WriteEach` of Waypoints changed); by reference, the listings are the old by-reference `WriteBlock`'s.
   Before adding an `in` parameter to an interface's method, or changing `WriteFixed`, read `optimize`,
-  `references/jit.md`, "Implement an interface's method that has an `in` parameter explicitly": the generated public
-  `WriteFixed` is reached through a bridge of the C# compiler's that is not forced inline.
+  `references/jit.md`, "Implement an interface's method that has an `in` parameter explicitly": beside its public
+  `WriteFixed`, which other bodies call by name, a generated struct implements the interface's in one marked line.
 - **nino-gen's Rust: per-type boilerplate is a crate macro**: what the template, the derive, `gen.py` and the benches'
   `Point` write the same for every type of a kind is a `macro_rules!` in `runtimes/rust/src/lib.rs` they all call
   (`sealed_read!`/`sealed_write!`, `raw_read!`/`raw_write!`), and doc comments on per-type items live in the macro

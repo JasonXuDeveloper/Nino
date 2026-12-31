@@ -132,7 +132,9 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
 * **Fixed-size types.** A generated struct, or sealed class, whose members are all unmanaged portable values or
   such structs (not raw itself, not version tolerant, keyed, tracked or a collection, no custom formatters) is
   written in the same number of bytes for every value. Its formatter also implements `INinoFormatter<T>`'s
-  `FixedSize` and `WriteFixed(in value, ref byte destination)` (which stores each member at a constant offset), and
+  `FixedSize` and `WriteFixed(in value, ref byte destination)` (which stores each member at a constant offset;
+  explicitly implemented, since the C# compiler puts a method the JIT is not told to inline in front of a public one
+  with an `in` parameter), and
   `NinoSerializer.Serialize(T)` returning `byte[]` is intercepted to `NinoDirect.SerializeFixed<T, TFormatter>`:
   it allocates the array at its final size and writes into it, with no writer, scratch buffer, growth checks or
   final copy. A null sealed class is its presence byte, `new byte[1]`. The regular call does the same through the

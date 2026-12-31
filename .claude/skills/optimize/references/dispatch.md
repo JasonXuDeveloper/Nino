@@ -133,17 +133,23 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   initializer runs the registry), so the call through it is virtual. The round 104 inventory beyond the JIT's
   (NativeAOT listings of the whole suite, SKILL.md "Reading the listings"; IL2CPP C++ of unity.yml run 40969941689): per value,
   (1) `CachedFormatter<T>` of a `[NinoType]` generated in another assembly: a virtual call on
-  NativeAOT, a `VirtualActionInvoker` on IL2CPP, a virtual call on Mono; locally under NativeAOT 1,000 classes of
-  another assembly as an array member serialized in 1.5 times and read in 1.37 times the time of the same class
-  declared in the calling assembly, on par under the JIT (local numbers, to choose only). The direct form names the
-  other assembly's formatter, which is `internal`. The owner decided to keep it (round 104): `InternalsVisibleTo`
-  needs the referenced assembly to name its referencers, so it helps only one author's assemblies, never a library;
-  public formatters would add generated types to every user's public API; and nothing reaches a type from an
-  assembly loaded at run time (HybridCLR hot updates), which only polymorphism or the registry sees. The docs site's
-  build configuration page advises declaring heavily serialized types in the serializing assembly instead. The benchmark suite has no such member (its DLL
-  names `CachedFormatter` nowhere). A collection that holds itself without a `[NinoType]` body (`SelfTree : List<SelfTree>`,
-  `Map : Dictionary<string, Map>`) was in this row too and is fixed: the generator writes a struct per such type
-  (`NinoGen.Nesting.g.cs`, `FormatterResolver.GeneratedNestingFormatter`: `EnterStruct`, the type's formatter, `ExitStruct`),
+  NativeAOT, a `VirtualActionInvoker` on IL2CPP, a virtual call on Mono, for each value that neither a kernel moves
+  (raw values and blocks, #638) nor a run loop of its formatter takes (#440). Flat and polymorphic values written node
+  by node (`NinoNodes`: a linked list, a sorted dictionary) are among those: `WriteNodes` is generic over the walk, so
+  `CachedFormatter<T>` does not forward it; hand their rows of 16 (`NinoNodes.WriteRows`) to `WriteRow` instead if such
+  a collection ever matters. Before #440 and #638, locally under NativeAOT, 1,000 classes of another assembly as an
+  array member serialized in 1.5 times and read in 1.37 times the time of the same class declared in the calling
+  assembly, on par under the JIT (local numbers, to choose only), and an array of 32 blocks of another assembly wrote in
+  2.7 times the time of an own type's; it writes in the same since. The direct form names the other assembly's
+  formatter, which is `internal`. The owner decided to keep it (round 104):
+  `InternalsVisibleTo` needs the referenced assembly to name its referencers, so it helps only one author's
+  assemblies, never a library; public formatters would add generated types to every user's public API; and nothing
+  reaches a type from an assembly loaded at run time (HybridCLR hot updates), which only polymorphism or the registry
+  sees. The docs site's build configuration page advises declaring heavily serialized types in the serializing assembly
+  instead. `OtherAssemblyTest` times such collections. A collection that holds itself without a `[NinoType]` body
+  (`SelfTree : List<SelfTree>`, `Map : Dictionary<string, Map>`) was in this row too and is fixed: the generator writes
+  a struct per such type (`NinoGen.Nesting.g.cs`, `FormatterResolver.GeneratedNestingFormatter`: `EnterStruct`, the
+  type's formatter, `ExitStruct`),
   and that formatter's elements name the struct, since a named struct can name itself where a type argument cannot.
   `CachedFormatter<T>` was not devirtualized by the JIT there either: `T` is a class, so
   `ListFormatter<__Canon, __Canon, CachedFormatter<__Canon>>` is shared code everywhere, a dictionary call per
@@ -233,10 +239,34 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   `Hash(key, comparer)` took a `HashSet<class>` of 100 from 46,916 to 47,823. Local Arm64 instruction counts; x64
   unmeasured. Where the helper must stay, its lookup runs before its first statement, so test the common case in front
   of the call: a `Tuple`'s read stores into an empty slot itself and calls `NinoRecycler.Replace` for a value it
-  replaces (#348). Every layer between a generic member and its loop is such a call there: the `List<Item>` of an
-  `Ok<List<Item>>` is written through nine (`ListFormatter`, `NinoCollections`, `NinoRuns`, `NinoItemRuns`), one item in
-  356 instructions and 39 cycles against 102 and 11 on .NET 11, each further one in 64 against 55 (local, Arm64). So
-  a short list in a generic class is where .NET 8 stays behind (`RpcCall` write).
+  replaces (#348). A helper counts as one as soon as it asks about its type: `typeof(T)`, `NinoUnsafe.IsNull<T>`, a
+  static field of a class generic over `T`, a call of another generic method over `T`. Ask in the method the runtime
+  compiles (an override, the array's own loop) and hand the answer over (`NinoDirect.Write(…, holdsReferences)`), or
+  compare a class with `== null`, which asks nothing. Evidence (#638, M4, .NET 8, instructions): 32 objects of a sealed
+  class of fixed size to a foreign writer 1,531 with such a test per object in the inlined write and 887 without (856
+  before). The argument also folds where the test inside does not (jit.md, "Put the test that removes a branch"): a
+  pair's write 180 with the test inside, 150 with the argument, 211 behind a kind field whose class nothing had used
+  yet. Where only a rare branch names a generic method, give that branch a `NoInlining` instance member of
+  the class, not generic, whose context is `this`: the lookup is a call too, so every value that lives across it takes a
+  saved register in every call, the common ones as well. A virtual member that handed long rows to a generic method grew
+  from 48 to 236 bytes and saved four registers more per run, 208 bytes through a static member of the class, 92 through
+  an instance one, with the frame and the time it had (#638, .NET 11). Every layer between a generic member and its loop
+  is such a call there: the `List<Item>` of an `Ok<List<Item>>` is written through nine (`ListFormatter`,
+  `NinoCollections`, `NinoRuns`, `NinoItemRuns`), one item in 356 instructions and 39 cycles against 102 and 11 on .NET
+  11, each further one in 64 against 55 (local, Arm64). So a short list in a generic class is where .NET 8 stays behind
+  (`RpcCall` write).
+- Name no shared loop and no kernel in a virtual member of a class that every registered type instantiates
+  (`StructFormatterBase<T, TFormatter>`), not even behind a test the JIT folds; let the collection name them, for the
+  element types it is used with. Why: an override is compiled ahead of time for every such type, used or not, and where
+  `T` is a class it is shared code that reaches what it names through its generic dictionary, which ILC fills from the
+  IL, dead branches included ([jit.md](jit.md), "Tell a shared loop what a formatter's body does"). Evidence (#638, a
+  program of 19 types under NativeAOT, Arm64): 6.87 MB before, 12.18 with the loops and the block kernels named there,
+  10.10 with the kernels alone, two thirds of it block kernels for classes, which can use none; IL2CPP compiles every
+  override as well (over the netstandard2.1 build 5.39 to 6.12 MB). Named by the collection, over `CachedFormatter<T>`,
+  they need only what that reports, and the program has 7.02 MB (5.69). Values without a loop of their own keep a
+  virtual call each and lose little by it: the shared loop gained only reads of a sealed class with an array (0.77-0.87
+  of the time) and wrote five structs with one in 1.2 to 1.4 times the time (local, .NET 11). Compare ILC's maps after
+  changing such a class ([SKILL.md](../SKILL.md), "Reading the listings").
 - Leave the one indirect call a top-level call makes in shared generic code (T a class, the caller not inlined with T
   exact: `NinoDeserializer.Deserialize<__Canon>`'s `INinoRawArrayFormatter.Read`, `NinoTopFormatter<T>.Formatter`'s
   virtual members): which formatter runs is known only from the generic dictionary there, so every form (an interface,

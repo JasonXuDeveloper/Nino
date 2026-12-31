@@ -30,13 +30,22 @@ namespace Nino.Core.CompilerServices
         /// <summary>
         /// Writes an item of a composite (<see cref="ItemSize{TItem, TFormatter}"/> not -1) into its bytes at
         /// <paramref name="destination"/>: a raw one through its layout (converted where this runtime lays it out
-        /// otherwise), a block through <see cref="INinoFormatter{T}.WriteFixed"/>.
+        /// otherwise), a block through <see cref="INinoFormatter{T}.WriteFixed"/>. Which one is a test of the field
+        /// itself, a constant while the JIT imports the caller: behind <see cref="RawFormatter.Is{T, TFormatter}"/>, an
+        /// inlined call, the other arm was imported too and the caller's inlining budget paid for it, per item.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteItem<TItem, TFormatter>(in TItem value, ref byte destination)
             where TFormatter : struct, INinoFormatter<TItem>
         {
-            if (RawFormatter.Is<TItem, TFormatter>())
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<TItem>() &&
+#if NET8_0_OR_GREATER
+                // Ahead of time the field is no constant, so every item kept both arms; this test of types is one, and
+                // written here only: behind a call it removed nothing. IL2CPP and Mono do not fold it.
+                (typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter)) ||
+                 typeof(TFormatter) == typeof(CachedFormatter<TItem>)) &&
+#endif
+                RawFormatter<TItem, TFormatter>.Is)
                 NinoLayout<TItem>.Write(ref destination, in value);
             else
                 default(TFormatter).WriteFixed(in value, ref destination);
@@ -51,7 +60,13 @@ namespace Nino.Core.CompilerServices
         public static void ReadItem<TItem, TFormatter>(ref TItem value, ref byte source)
             where TFormatter : struct, INinoFormatter<TItem>
         {
-            if (RawFormatter.Is<TItem, TFormatter>())
+            // As in WriteItem.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<TItem>() &&
+#if NET8_0_OR_GREATER
+                (typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter)) ||
+                 typeof(TFormatter) == typeof(CachedFormatter<TItem>)) &&
+#endif
+                RawFormatter<TItem, TFormatter>.Is)
                 value = NinoLayout<TItem>.Read(ref source);
             else
                 default(TFormatter).ReadBlock(ref value, ref source);

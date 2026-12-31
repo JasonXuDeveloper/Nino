@@ -94,12 +94,15 @@ namespace Nino.Core
         private static Type ElementFormatter(Type type)
         {
             NinoRegistry.RegisterType(type);
-            // A registered struct formatter (generated for a [NinoType]) directly: calls inlined per element, raw
-            // elements copied as one block, where CachedFormatter<T> makes a virtual call per element.
+            // A registered struct formatter (generated for a [NinoType]) directly: a value no kernel moves is inlined
+            // in the loop, where CachedFormatter<T> makes a virtual call, one for a run its formatter has a loop for.
             var registered = NinoFormatterCache.Get(type);
             if (registered?.StructType != null)
                 return registered.StructType;
-            if (registered != null || NinoReflection.IsNinoType(type))
+            // One without a struct type counts the depth of each value (NestingFormatter). A closed generic [NinoType]
+            // nothing has resolved yet has none registered: below, it gets the struct formatter its own first use
+            // would, so that what ran first does not decide how a collection of it is written (#638).
+            if (registered != null)
                 return typeof(CachedFormatter<>).MakeGenericType(type);
             // A collection of itself (class Tree : List<Tree>) reaches its own type again while its formatter is
             // built: resolved at run time there, as the generator does.

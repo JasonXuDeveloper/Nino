@@ -141,9 +141,6 @@ public class ForeignWriterTests
     private static DateTimeOffset Date(int i) =>
         new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.FromHours(i % 14)).AddMinutes(i);
 
-    // Block, Waypoint, Sealed and Generic: no test may write a collection of them with its type known. The code
-    // generated for such a call registers the collection over CachedFormatter (another assembly's type), which tells
-    // no size.
     private static BlockNested Block(int i) => new()
     {
         Inner = new BlockTuple { A = i * 3 - 7, T = (i, (long)i << 40), B = i % 3 == 0 }, Tag = (byte)i,
@@ -201,9 +198,6 @@ public class ForeignWriterTests
         CheckCollections(count, Date);
         CheckCollections(count, Block);
         CheckCollections(count, Waypoint);
-        // One alone first: until a closed generic type has been resolved itself, NinoFormatterResolver composes its
-        // collections over CachedFormatter too, so the order of the tests would decide.
-        Check(Generic(count), true);
         CheckCollections(count, Generic);
     }
 
@@ -316,6 +310,22 @@ public class ForeignWriterTests
         CheckWrite(NinoSerializer.Serialize(pair), true, w => NinoSerializer.Serialize(pair, w), "KeyValuePair");
         FixedTupleSealed one = Sealed(1);
         CheckWrite(NinoSerializer.Serialize(one), true, w => NinoSerializer.Serialize(one, w), "FixedTupleSealed");
+        // Another assembly's types: composed over CachedFormatter, whose formatter tells the size (#638).
+        BlockWaypoint[] waypoints = Items(20, Waypoint);
+        CheckWrite(NinoSerializer.Serialize(waypoints), true, w => NinoSerializer.Serialize(waypoints, w),
+            "BlockWaypoint[]");
+        List<BlockNested> blocks = Items(20, Block).ToList();
+        CheckWrite(NinoSerializer.Serialize(blocks), true, w => NinoSerializer.Serialize(blocks, w),
+            "List<BlockNested>");
+        List<GenericBlock<double>> generics = Items(20, Generic).ToList();
+        CheckWrite(NinoSerializer.Serialize(generics), true, w => NinoSerializer.Serialize(generics, w),
+            "List<GenericBlock<double>>");
+        FixedTupleSealed[] objects = Items(20, Sealed);
+        CheckWrite(NinoSerializer.Serialize(objects), true, w => NinoSerializer.Serialize(objects, w),
+            "FixedTupleSealed[]");
+        var entry = new KeyValuePair<int, BlockWaypoint>(1, Waypoint(2));
+        CheckWrite(NinoSerializer.Serialize(entry), true, w => NinoSerializer.Serialize(entry, w),
+            "KeyValuePair<int, BlockWaypoint>");
         string[,] names = { { "a", null }, { "text", "" } };
         CheckWrite(NinoSerializer.Serialize(names), false, w => NinoSerializer.Serialize(names, w), "string[,]");
     }

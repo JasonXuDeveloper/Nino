@@ -78,6 +78,10 @@ namespace Nino.Core.Internal
     /// </summary>
     internal static class NinoKind<TFormatter> where TFormatter : struct, INinoFormatter
     {
+        // Of the formatter behind a CachedFormatter<T>, null for every other one: its answers stand in for the queries
+        // of a run's loops below, which CachedFormatter<T> does not have itself (#638).
+        private static readonly NinoFormatterFacts Facts = default(TFormatter).Facts;
+
         /// <summary><see cref="INinoFormatter.BodyTraits"/> (<see cref="NinoBodyTraits"/> flags).</summary>
         public static readonly int Traits = default(TFormatter).BodyTraits;
 
@@ -129,39 +133,42 @@ namespace Nino.Core.Internal
 
         /// <summary><see cref="INinoFormatter.HasRunLoop"/>: the values of a run (<see cref="NinoRun"/>) in one
         /// generated loop.</summary>
-        public static readonly bool Runs = default(TFormatter).HasRunLoop;
+        public static readonly bool Runs = Facts?.Runs ?? default(TFormatter).HasRunLoop;
 
         /// <summary><see cref="INinoFormatter.HasKeyedRunLoop"/>: that loop writes a key in front of each
         /// value.</summary>
-        public static readonly bool KeyedRuns = default(TFormatter).HasKeyedRunLoop;
+        public static readonly bool KeyedRuns = Facts?.KeyedRuns ?? default(TFormatter).HasKeyedRunLoop;
 
         /// <summary><see cref="INinoKeyedRuns"/>, where it has such a loop: a key costs its run one more item, not a
         /// write of its own.</summary>
-        public static readonly bool KeyItemRuns =
-            KeyedRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter));
+        public static readonly bool KeyItemRuns = Facts?.KeyItemRuns ??
+            (KeyedRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter)));
 
         /// <summary>Whether that loop is a polymorphic base's, where a key of four or eight bytes costs one more item and
         /// any other a call (<see cref="NinoDispatch.WriteEntries{TCases}"/>).</summary>
-        public static readonly bool WordKeyRuns = Runs && (Traits & NinoBodyTraits.Dispatches) != 0;
+        public static readonly bool WordKeyRuns = Facts?.WordKeyRuns ??
+            (Runs && (Traits & NinoBodyTraits.Dispatches) != 0);
+
         public static readonly bool NodeWrite = default(TFormatter).HasNodeWrite;
 
         /// <summary><see cref="INinoFormatter.HasReadRun"/>: the values of a run in a row read in one generated
         /// loop.</summary>
-        public static readonly bool ReadRuns = default(TFormatter).HasReadRun;
+        public static readonly bool ReadRuns = Facts?.ReadRuns ?? default(TFormatter).HasReadRun;
 
         /// <summary><see cref="INinoKeyedRuns"/>: that loop takes in front of each value any key its write loop writes
         /// there.</summary>
-        public static readonly bool KeyedReadRuns =
-            ReadRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter));
+        public static readonly bool KeyedReadRuns = Facts?.KeyedReadRuns ??
+            (ReadRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter)));
 
         /// <summary>Whether that loop is a generated polymorphic formatter's, which takes keys of one <c>int</c>,
         /// decoded together with the type id.</summary>
-        public static readonly bool IntKeyedReadRuns = ReadRuns && (Traits & NinoBodyTraits.Dispatches) != 0 &&
-            typeof(TFormatter).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
-                { Tool: "Nino.Generator.KeyedReadRun", Version: "1" };
+        public static readonly bool IntKeyedReadRuns = Facts?.IntKeyedReadRuns ??
+            (ReadRuns && (Traits & NinoBodyTraits.Dispatches) != 0 &&
+             typeof(TFormatter).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
+                 { Tool: "Nino.Generator.KeyedReadRun", Version: "1" });
 
         /// <summary><see cref="INinoFormatter.HasFlat"/>: a class whose runs the item loops move.</summary>
-        public static readonly bool Flat = default(TFormatter).HasFlat;
+        public static readonly bool Flat = Facts?.Flat ?? default(TFormatter).HasFlat;
 
         /// <summary><see cref="INinoFormatter.RecyclesItems"/>: a dropped value's items recycled
         /// (<see cref="NinoRecycler"/>).</summary>

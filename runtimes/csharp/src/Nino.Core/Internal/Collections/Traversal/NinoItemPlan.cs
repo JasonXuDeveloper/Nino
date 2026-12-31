@@ -5,7 +5,9 @@ namespace Nino.Core.Internal
 {
     /// <summary>
     /// The rest of a composite's plan (<see cref="NinoItems"/>): the items before <c>tail</c> in wire order, each wrapping
-    /// the chain after it, the composite's chain handed to the item loops at the plan's end.
+    /// the chain after it, the composite's chain handed to the item loops at the plan's end. Implemented explicitly:
+    /// for a public method with an <c>in</c> parameter the compiler puts a method of its own, which the JIT is not told
+    /// to inline, between each node and the next.
     /// </summary>
     internal interface INinoItemPlan
     {
@@ -25,12 +27,11 @@ namespace Nino.Core.Internal
     internal readonly struct NinoItemPlanEnd : INinoItemPlan
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem =>
+        void INinoItemPlan.Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) =>
             NinoItemRuns.Write(run, tail, ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
-            where TTail : struct, INinoItem =>
+        int INinoItemPlan.Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end) =>
             NinoItemRuns.Read(run, tail, ref data, end, default(NinoItemRuns.InPlace));
     }
 
@@ -41,7 +42,16 @@ namespace Nino.Core.Internal
     internal readonly struct NinoKeyedPlanEnd : INinoItemPlan
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem
+        void INinoItemPlan.Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) =>
+            Write(run, tail, ref writer);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        int INinoItemPlan.Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end) =>
+            Read(run, tail, ref data, end);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer)
+            where TTail : struct, INinoItem
         {
             // The key's kind is asked once per run: as data in the loop it took 16 instructions and 4 stack accesses an
             // entry, and its string encoder beside the items' own used up the JIT's inlining.
@@ -65,7 +75,7 @@ namespace Nino.Core.Internal
             NinoItemRuns.Write(run, new NinoKeyedItem<TItem>(run.Key, item), ref writer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
+        public static int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
             where TTail : struct, INinoItem
         {
             int key = NinoRun.KeySize(run.Key);
@@ -89,13 +99,13 @@ namespace Nino.Core.Internal
     internal readonly struct NinoObjectPlanEnd : INinoItemPlan
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem =>
-            default(NinoKeyedPlanEnd).Write(run, new NinoObjectItem<TTail>(tail), ref writer);
+        void INinoItemPlan.Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) =>
+            NinoKeyedPlanEnd.Write(run, new NinoObjectItem<TTail>(tail), ref writer);
 
-        public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
-            where TTail : struct, INinoItem
+        int INinoItemPlan.Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
         {
-            NinoThrow.MissingCapability(null, nameof(Read)); // the objects have no setters: their formatter makes them
+            // The objects have no setters: their formatter makes them.
+            NinoThrow.MissingCapability(null, nameof(INinoItemPlan.Read));
             return 0;
         }
 
@@ -249,7 +259,7 @@ namespace Nino.Core.Internal
         // call per node and run (asm.py: List<(string, int, string)>'s first node 225 to 371 bytes, an instantiating
         // stub).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer) where TTail : struct, INinoItem
+        void INinoItemPlan.Write<TTail>(scoped in NinoRun run, TTail tail, ref Writer writer)
         {
             var at = new NinoOffset(_at);
             if (NinoCursor.FormatterItem<TFormatter>())
@@ -281,8 +291,7 @@ namespace Nino.Core.Internal
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
-            where TTail : struct, INinoItem
+        int INinoItemPlan.Read<TTail>(scoped in NinoRun run, TTail tail, ref byte data, int end)
         {
             var at = new NinoOffset(_at);
             return NinoCursor.FormatterItem<TFormatter>()

@@ -1343,13 +1343,13 @@ namespace Nino.UnitTests
         public void ClosedGenericDispatchWritesAndReadsRunsOfKnownSubtypes()
         {
 #if ENABLE_IL2CPP
-            Assert.IsFalse(NinoTopFormatter<PureBox<int>>.Formatter.HasRunLoop); // each value through the dispatch
+            Assert.IsFalse(NinoTopFormatter<PureBox<int>>.Formatter.Facts.Runs); // each value through the dispatch
 #else
-            Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.HasRunLoop);
+            Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.Facts.Runs);
 #endif
-            Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.HasReadRun);
-            Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.HasRunLoop);
-            Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.HasReadRun);
+            Assert.IsTrue(NinoTopFormatter<PureBox<int>>.Formatter.Facts.ReadRuns);
+            Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.Facts.Runs);
+            Assert.IsFalse(NinoTopFormatter<PureBox<string>>.Formatter.Facts.ReadRuns);
             PureBox<int>[] values = { new PureIntBox { Value = 1, X = 2 }, null!, new PureIntBox { Value = 3 } };
             byte[] arrayBytes = NinoSerializer.Serialize(values);
             CollectionAssert.AreEqual(arrayBytes,

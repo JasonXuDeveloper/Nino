@@ -165,7 +165,7 @@ namespace Nino.Core.Internal
             // With a phase, the first value is read whole too: a group's vectors start past its first bytes, and each
             // group's last vector writes those of the next.
             if (phase > 0)
-                ReadOne<T, TFormatter>(ref source, ref first);
+                ReadOne<T, TFormatter>(ref source, ref first, NinoBlockPlan<T, TFormatter>.ClearsFirst);
 
             // The indices from an array, not constants, so they stay in registers: the JIT reloads a vector
             // constant at every use (1,000 (int, long) into an array: 135 to 150 ns, against 115 to 130 with them in
