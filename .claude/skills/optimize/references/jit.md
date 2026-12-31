@@ -651,6 +651,10 @@ where that is so, and its x64 sizes are listings, not throughput.
   `ImmutableQueue` in 14,505 instead of 16,004, and x64's chain read of `long` went from 112 instructions and 32 stack
   accesses to 87 and 15. A copy of the reader in a local of the loop changed nothing, and handing it to the call by
   value and back slowed the types that take the branch (1,000 `Guid?` 1.06 to 1.16 of the base).
+  The caller's `ref Writer` is such an address: `NinoFlat.WriteSealedRow` chose between two writes of a row by
+  `FixedBytes == WriteSpace`, two inlined getters of one struct, and the arm that never ran kept the whole writer in
+  memory: `BclArray32`'s caller had 887 bytes, 64 stack accesses and 8 calls on x64. With the marker in the `if`
+  (`typeof(INinoFixedBody).IsAssignableFrom(typeof(TLayout))`, which folds while it is imported) it had 525, 9 and 6.
 - Decide "copy memory" against "convert" by a `static readonly` computed before Tier1 (`NinoLayout<T>.IsCanonical`,
   `CopiesAsIs`, `HasPadding`, `Size`), so the common platform (64-bit CoreCLR) pays nothing and every other one adapts
   to it (the owner's rule: 32-bit adapts to 64-bit, never the reverse). Prove it with JitDisasm of a scratch program

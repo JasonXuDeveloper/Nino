@@ -80,39 +80,85 @@ namespace Nino.Core.Internal
         public static Span<byte> Rest(ref byte destination, int available, nuint written) =>
             MemoryMarshal.CreateSpan(ref Unsafe.Add(ref destination, written), available - (int)written);
 
-        /// <summary>As <see cref="WriteUtf16"/>, a text of up to <see cref="ShortLength"/> chars. Returns the bytes
-        /// written.</summary>
-        // Its own method, which saves no register but the size: text of another script is often this short.
+        /// <summary>
+        /// Writes a text of up to <see cref="ShortLength"/> chars, one of them above U+00FF, at
+        /// <paramref name="destination"/> and returns the bytes written. What <see cref="NarrowShort"/> says of the
+        /// memory before the text and of the room holds here too: six bytes are stored for any length
+        /// (<see cref="MaxSize(int)"/> has them).
+        /// </summary>
+        // Its own method, which saves no register but the size: text of another script is often this short. The two
+        // ends of it, which overlap, and two tests of the length: Copy, whose size may be any, takes four to six.
         [MethodImpl(MethodImplOptions.NoInlining)]
         public static nuint WriteShortUtf16(ref byte destination, scoped ref char chars, nuint length)
         {
-            uint size = (uint)length * sizeof(char);
+            nuint size = length * sizeof(char);
             destination = (byte)size;
-            NinoUnsafe.Copy(ref Unsafe.Add(ref destination, 1), ref Unsafe.As<char, byte>(ref chars), size);
+            ref byte body = ref Unsafe.Add(ref destination, 1);
+            ref byte source = ref Unsafe.As<char, byte>(ref chars);
+#if NET8_0_OR_GREATER
+            if (Vector128.IsHardwareAccelerated && length >= 8)
+            {
+                nuint tail = size - 16;
+                var first = Vector128.LoadUnsafe(ref source);
+                var last = Vector128.LoadUnsafe(ref source, tail);
+                first.StoreUnsafe(ref body);
+                last.StoreUnsafe(ref body, tail);
+                return size + 1;
+            }
+#endif
+            // Up to seven chars, the most a short text has where there are no vectors.
+            ref byte end = ref Unsafe.Subtract(ref Unsafe.Add(ref source, size), sizeof(ulong));
+            ulong four = NinoUnsafe.Read<ulong>(ref end);
+            if (length >= 4)
+            {
+                NinoUnsafe.Write(ref body, NinoUnsafe.Read<ulong>(ref source));
+                NinoUnsafe.Write(ref Unsafe.Subtract(ref Unsafe.Add(ref body, size), sizeof(ulong)), four);
+                return size + 1;
+            }
+
+            four = four >> 16 >> (((int)length ^ 3) << 4);
+            NinoUnsafe.Write(ref body, (uint)four);
+            NinoUnsafe.Write(ref Unsafe.Add(ref body, sizeof(uint)), (ushort)(four >> 32));
             return size + 1;
         }
 
-        /// <summary>
-        /// Writes a text with a char above U+00FF at <paramref name="destination"/>, the first of
-        /// <paramref name="available"/> free bytes, which hold it. Returns those after it.
-        /// </summary>
-        // A narrowed prefix is overwritten. Out of line: Copy of a size not known in advance takes all its branches,
-        // which inlined grew every method writing a string by 300 to 600 bytes of code.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        public static Span<byte> WriteUtf16(ref byte destination, int available, scoped ref char chars,
-            int length)
+        /// <summary>As <see cref="WriteShortUtf16"/>, a longer text of up to <see cref="MediumLength"/> chars;
+        /// <paramref name="wide"/>: of more than 32.</summary>
+        // Inline, behind the text's one call. Up to 32 chars by 16-byte vectors: Writer.WriteMediumText says why.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static nuint WriteMediumUtf16(ref byte destination, scoped ref char chars, nuint length, bool wide)
         {
-            int start = WriteHeader(ref destination, (uint)length * 2);
-            ref byte body = ref Unsafe.Add(ref destination, start);
+            nuint size = length * sizeof(char);
+            destination = (byte)size;
+            ref byte body = ref Unsafe.Add(ref destination, 1);
             ref byte source = ref Unsafe.As<char, byte>(ref chars);
-            uint size = (uint)length * sizeof(char);
 #if NET8_0_OR_GREATER
-            if (NinoUnsafe.IsArm64Short(size))
-                NinoUnsafe.CopyArm64Short(ref body, ref source, size);
-            else
+            if (Vector128.IsHardwareAccelerated)
+            {
+                if (wide || length > 32)
+                {
+                    nuint tail = size - 64;
+                    Unsafe.CopyBlockUnaligned(ref body, ref source, 64);
+                    Unsafe.CopyBlockUnaligned(ref Unsafe.Add(ref body, tail), ref Unsafe.Add(ref source, tail), 64);
+                }
+                else
+                {
+                    nuint tail = size - 32;
+                    var a = Vector128.LoadUnsafe(ref source);
+                    var b = Vector128.LoadUnsafe(ref source, 16);
+                    var c = Vector128.LoadUnsafe(ref source, tail);
+                    var d = Vector128.LoadUnsafe(ref source, tail + 16);
+                    a.StoreUnsafe(ref body);
+                    b.StoreUnsafe(ref body, 16);
+                    c.StoreUnsafe(ref body, tail);
+                    d.StoreUnsafe(ref body, tail + 16);
+                }
+
+                return size + 1;
+            }
 #endif
-                NinoUnsafe.Copy(ref body, ref source, size);
-            return Rest(ref destination, available, (uint)start + size);
+            NinoUnsafe.Copy(ref body, ref source, (uint)size);
+            return size + 1;
         }
 
         /// <summary>Marker of a header of three bytes: a <c>ushort</c> from 0x80 to 0xFFFF follows.</summary>

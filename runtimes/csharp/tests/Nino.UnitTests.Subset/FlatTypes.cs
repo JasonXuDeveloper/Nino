@@ -316,6 +316,33 @@ namespace Nino.UnitTests.Subset.Flat
         public long A, B, C, D, E, F, G, H, I;
     }
 
+    /// <summary>
+    /// More raw members than one run loop has locals for (<c>FlatRules.MaxLocals</c>), no two of them neighbors in
+    /// memory: bodies of one size with parts of the chain in calls (<c>NinoPartCall</c>).
+    /// </summary>
+    [NinoType]
+    public sealed class FlatWideRaw
+    {
+        public bool A0; public long B0; public int C0;
+        public bool A1; public long B1; public int C1;
+        public bool A2; public long B2; public int C2;
+        public bool A3; public long B3; public int C3;
+        public bool A4; public long B4; public int C4;
+        public bool A5; public long B5; public int C5;
+        public bool A6; public long B6; public int C6;
+        public bool A7; public long B7; public int C7;
+        public bool A8; public long B8; public int C8;
+        public bool A9; public long B9; public int C9;
+        public bool A10; public long B10; public int C10;
+        public bool A11; public long B11; public int C11;
+        public bool A12; public long B12; public int C12;
+        public bool A13; public long B13; public int C13;
+        public bool A14; public long B14; public int C14;
+        public bool A15; public long B15; public int C15;
+        public bool A16; public long B16; public int C16;
+        public bool A17; public long B17; public int C17;
+    }
+
     [NinoType]
     public sealed class FlatIntBox
     {

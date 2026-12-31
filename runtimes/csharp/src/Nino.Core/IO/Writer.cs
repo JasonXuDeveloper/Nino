@@ -21,7 +21,7 @@ namespace Nino.Core
 
         // The buffer and the position, per target (see Reader): .NET 8+ keeps a cursor (the next byte, a ref field,
         // and the free bytes from it on), netstandard the buffer and a position. Only the "Cursor" section below reads
-        // them.
+        // them, and what hands them to a loop and takes them back (FreeSpace to UnsafeSetCursor).
 #if NET8_0_OR_GREATER
         private ref byte _cur;
         private int _avail;
@@ -68,7 +68,7 @@ namespace Nino.Core
             SetBuffer(buffer.Buffer, position);
         }
 
-        // ---- Cursor: the buffer and the position, per target. Nothing else reads the fields above.
+        // ---- Cursor: the buffer and the position, per target.
 
         /// <summary>Writes into <paramref name="buffer"/> from <paramref name="pos"/>.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -264,8 +264,15 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ref byte FreeSpace(out int available)
         {
+#if NET8_0_OR_GREATER
+            // The fields, here and in UnsafeSetFree: a list of lists writes its inner rows as deep as the JIT inlines,
+            // where each property left was a call for every row.
+            available = _avail;
+            return ref _cur;
+#else
             available = Avail;
             return ref Cur;
+#endif
         }
 
         /// <summary>Advances past <paramref name="count"/> bytes written into <see cref="FreeSpace"/>.</summary>
@@ -300,8 +307,15 @@ namespace Nino.Core
         /// <summary>Moves to the start of <paramref name="free"/>, all that is free in the buffer, which may have
         /// become another.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void UnsafeSetFree(ReadOnlySpan<byte> free) =>
+        internal void UnsafeSetFree(ReadOnlySpan<byte> free)
+        {
+#if NET8_0_OR_GREATER
+            _cur = ref MemoryMarshal.GetReference(free);
+            _avail = free.Length;
+#else
             UnsafeSetCursor(ref MemoryMarshal.GetReference(free), free.Length);
+#endif
+        }
 
         /// <summary>A writer at the start of <paramref name="free"/>, all that is free in the buffer of
         /// <paramref name="owner"/>, for bodies that open no class body.</summary>
