@@ -434,8 +434,9 @@ func TestReadStrings(t *testing.T) {
 	}
 }
 
-// BenchmarkWriteText writes one text of 23 to 60 bytes into a buffer with exactly its room, as one reused for the same
-// value may have, and into a roomy one: the lengths about the least part of a text a vector path takes (wireMinPart).
+// BenchmarkWriteText writes one text of 23 to 60 bytes, about the least part of a text a vector path takes
+// (wireMinPart), into a roomy buffer and into a tight one: it has the room for the text, so it is not grown, but not
+// for a kernel's stores past it (wireSlack), as at the end of a buffer reused for the same value.
 // The texts differ from one write to the next, or a branch predictor learns their lengths.
 func BenchmarkWriteText(b *testing.B) {
 	for _, c := range []struct{ name, letters string }{
@@ -456,9 +457,7 @@ func BenchmarkWriteText(b *testing.B) {
 				}
 				texts[k] = string(text)
 			}
-			w := NewWriter(0)
-			w.String(texts[0])
-			for name, room := range map[string]int{"exact": len(w.Bytes()), "roomy": 1024} {
+			for name, room := range map[string]int{"tight": 4 + 2*bytes + wireSlack - 16, "roomy": 1024} {
 				b.Run(c.name+"/"+strconv.Itoa(bytes)+"/"+name, func(b *testing.B) {
 					w := NewWriter(room)
 					for i := 0; i < b.N; i++ {
