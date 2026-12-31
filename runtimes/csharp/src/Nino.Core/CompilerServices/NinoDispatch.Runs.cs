@@ -319,8 +319,7 @@ namespace Nino.Core.CompilerServices
             var cursor = new NinoWriteCursor(ref writer);
             for (; left != 0; left--)
             {
-                ref byte slot = ref walk.TakeValue();
-                if (Unsafe.IsNullRef(ref slot))
+                if (!walk.TryTake(out object node))
                     break;
 
                 cursor.Room(space, ref writer);
@@ -329,7 +328,7 @@ namespace Nino.Core.CompilerServices
                 {
                     if (key != NinoRun.NoKey)
                     {
-                        WriteKey(ref walk.Key(ref slot, keyOffset), NinoRun.KeySize(key), ref cursor.At(0),
+                        WriteKey(ref walk.Key(node, keyOffset), NinoRun.KeySize(key), ref cursor.At(0),
                             cursor.Available, space, ref writer);
                         cursor.Take(ref writer);
                     }
@@ -337,16 +336,16 @@ namespace Nino.Core.CompilerServices
                 else if (typeof(TKey) != typeof(NoKeys))
                 {
                     Unsafe.WriteUnaligned(ref cursor.At(0),
-                        Unsafe.ReadUnaligned<TKey>(ref walk.Key(ref slot, keyOffset)));
+                        Unsafe.ReadUnaligned<TKey>(ref walk.Key(node, keyOffset)));
                     at = Unsafe.SizeOf<TKey>();
                 }
 
-                cursor.Advance(new Values<TCases>(cases).UnsafeWrite(ref slot, ref cursor, at, 0, 0, ref writer));
+                cursor.Advance(new Values<TCases>(cases).UnsafeWrite(ref walk.Value(node), ref cursor, at, 0, 0,
+                    ref writer));
             }
 
             cursor.Back(ref writer);
-            if (count >= 0 ? left != 0 || !Unsafe.IsNullRef(ref walk.TakeValue())
-                : left == 0 && !Unsafe.IsNullRef(ref walk.TakeValue()))
+            if (left != 0 ? count >= 0 : walk.TryTake(out _))
                 NinoThrow.ModifiedDuringWrite();
             return limit - left;
         }

@@ -28,21 +28,24 @@ namespace Nino.Core
             new(head, head == null ? 0 : ObjectFields.OffsetOf(head, ref Unsafe.As<CollectionFields.LinkedNode<T>>(head).item));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte TakeValue()
+        public bool TryTake(out object node)
         {
-            object node = _node;
+            node = _node;
             if (node == null)
-                return ref Unsafe.NullRef<byte>();
+                return false;
             // The references lie in front of the item, whatever its type.
             object next = Unsafe.As<CollectionFields.LinkedNode<object>>(node).next;
             if (next == _head)
                 next = null;
             _node = next;
-            return ref ObjectFields.At<byte>(node, _item);
+            return true;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref byte Key(ref byte value, nint offset) => ref Unsafe.AddByteOffset(ref value, offset);
+        public ref byte Value(object node) => ref ObjectFields.At<byte>(node, _item);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ref byte Key(object node, nint offset) => ref ObjectFields.At<byte>(node, _item + offset);
     }
 
     /// <summary>
@@ -281,25 +284,61 @@ namespace Nino.Core
             if (length == 0)
                 return;
 
-            LinkedListNode<T> first = null, last = null;
             var items = new NinoReads<T, TFormatter>(length, ref reader);
-            for (int i = 0; i < length; i++)
-            {
-#if NET8_0_OR_GREATER
-                // Into its node: a value of several parts is not copied (100 (int, string): 5,795 cycles, 5,313 so).
-                var node = new LinkedListNode<T>(default(T));
-                items.Next(i, ref node.ValueRef);
-#else
-                var node = new LinkedListNode<T>(items.Next(i));
-#endif
-                CollectionFields.Append(linked, node, last, ref first);
-                last = node;
-            }
+            T item = default;
+            var first = ReadNode(linked, 0, ref items, ref item);
+            CollectionFields.Link(length == 1 ? first : ReadRest(linked, first, ref items), first);
             items.Close(ref reader);
-            CollectionFields.Close(first, last);
             CollectionFields.Head(linked) = first;
             CollectionFields.Count(linked) = length;
             CollectionFields.Version(linked)++;
+        }
+
+        // The nodes behind the first; gives the last. Out of line, as x64 has registers for what this loop keeps over
+        // an allocation (the list, the last node, the new one, the source and the index) and for nothing more.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static LinkedListNode<T> ReadRest(LinkedList<T> linked, LinkedListNode<T> last,
+            ref NinoReads<T, TFormatter> items)
+        {
+            T item = default;
+            for (int i = 1; i < items.Length; i++)
+            {
+                var node = ReadNode(linked, i, ref items, ref item);
+                CollectionFields.Link(last, node);
+                last = node;
+            }
+            return last;
+        }
+
+        // An object goes through item, a local of the loop's own method: one in here would be copied out and cleared
+        // for each element.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static LinkedListNode<T> ReadNode(LinkedList<T> linked, int i, ref NinoReads<T, TFormatter> items,
+            ref T item)
+        {
+            LinkedListNode<T> node;
+            // Loaded once the node is allocated: nothing but what the loop keeps anyway lives over that.
+            if (NinoReads<T, TFormatter>.Loads)
+                node = new LinkedListNode<T>(items.Load(i));
+            else
+            {
+                node = new LinkedListNode<T>(default(T));
+#if NET8_0_OR_GREATER
+                // Straight into its place, not copied there (100 (int, string): 5,313 cycles, 5,795 copied).
+                if (typeof(T).IsValueType)
+                    items.Next(i, ref node.ValueRef);
+                else
+#endif
+                {
+                    // By way of the local: a reference to the place would be one more value to keep over an object's
+                    // allocations, and a store through it takes the checked write barrier.
+                    item = default;
+                    items.Next(i, ref item);
+                    node.Value = item;
+                }
+            }
+            CollectionFields.List(node) = linked;
+            return node;
         }
 
         /// <summary>

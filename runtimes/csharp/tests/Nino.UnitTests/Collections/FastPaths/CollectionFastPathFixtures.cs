@@ -39,6 +39,13 @@ public struct WideItem
 }
 
 [NinoType(format: NinoFormat.VersionTolerant)]
+public struct WidestItem
+{
+    public Guid A, B, C, D, E, F, G, H;
+    public string Name;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
 public class InlineNote
 {
     public int Id;
