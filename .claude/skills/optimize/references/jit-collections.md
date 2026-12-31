@@ -177,6 +177,44 @@ Rules in short:
   loops before it sized an element, tested the room and wrote it, or wrote until the buffer was full and wrote the
   element again: two copies of each body in the method, and a string read twice, which another thread may change
   between the two. One copy halves the locals a body brings (the JIT stops inlining at 512).
+- Find the room for a whole row once where every body has one size (`NinoItemRuns.WriteFixedRow`, whose item `Fitting`
+  asks for nothing), and send a row that may not fit to the loop that asks per element: growth stays in one place. Why:
+  an element then costs no compare, and no count of the free bytes either: what is left is found behind the loop, from
+  where it ended, while the cursor holds the element's own room, which a called part of a wide class hands on. Only
+  where a body's longest form is its only one: a body that asks for more would use up the room of those behind it. Ask a
+  type (the marker `INinoFixedBody`), never two sums over the parts: they took a class of 64 members past the JIT's 512
+  locals (rows of 32, .NET 11, local M4: 235 -> 750 ns for raw members, 974 -> 1,215 for ints and strings). Keep the
+  first use of another loop's address out of the hot method: it initializes the type that holds it, a call every row
+  saved five registers for. Evidence: `BclArray32` (32 classes of 52 raw bytes) took 1.02 to 1.13 of the time before
+  #631 on runners with a check an element. What is left are the stores: the presence byte and a first block of 4 bytes
+  in one 8-byte store took 0.87 (M4) and 0.89 (x64 under Rosetta) of it in a trial, but that is an item of its own,
+  which the generator would have to choose. Not done. Where the stores of a body are the limit already, taking the check
+  away gains little, and one CPU took longer: `Box<long>[]`, five stores an element on x64, took 900 ns on EPYC 9V45
+  (Zen 5) against 800 with the check, and 898 in the loop before #631, which had none either (runs 52902051269,
+  52456111229), while four other CPUs took 0.88 to 0.99. All three loops hold the same five stores, in the same order
+  at the same places, and one `add` for the cursor, and the new one takes no more cache lines than the one with the
+  check. The cure is fewer stores (vectors-copies.md, "one block copy"), not the check put back.
+- Keep such a loop a method of its own, however short it is: inlined into the write that calls it, it starts as deep as
+  its caller stands, and the JIT inlines 20 levels. A `byte[]` result or a list in a list puts it 5 to 9 levels further
+  in, and the copies in its elements became calls. Evidence (.NET 11, local M4, of its own -> in its caller): a
+  `List<FixedClass>` to a `byte[]` 56 -> 356 ns, `List<List<FixedClass>>` 48 -> 214, `FixedClass[][]` 52 -> 150, where
+  the top-level write of a short row won 1 to 3 ns. Time a case's `byte[]` form and one in a nested list, never the
+  top-level write alone.
+- Leave the caller of such a loop nothing but the call: hand over the bare cursor (`Writer.FreeSpace`, `UnsafeSetFree`)
+  and let the loop's method write the count. Why: in a list of lists the caller stands where the JIT stops inlining (20
+  levels, or the budget), and each small helper left there (`CreateSpan`, `WriteLength`, `UnsafeFree`, a property of the
+  writer) is a call for every inner list; a span that a constructor's call builds goes through memory, two stores and
+  then one load over both, which waits for them. Evidence (8 lists of 4 `FixedClass`, .NET 11, local M4; count and span
+  in the caller -> as now; before #631): `List<List<>>` 58 -> 29 ns (70), `Stack` 57 -> 29 (70), `ObservableCollection`
+  50 -> 32 (45), `Queue` 49 -> 31 (42), the last two 43 and 40 while the two seams went through the writer's properties
+  instead of its fields. Count the levels below a helper too: with one forwarder less above the wrapper that every item
+  shares, `WriteLength` and `UnsafeFree` were inlined and left their own leaves as calls, `List<List<>>` of a class with
+  a string 70 -> 77. Read the failures (`too deep`, `inline exceeds budget`: jit.md) in the benchmark method's own
+  compile, one level deeper than the interceptor it inlines.
+- Put what a loop does otherwise for some items into an item that wraps theirs, never into the text every item shares: a
+  local, a second `return` and 60 bytes of IL in `WriteItemsInline` for rows of one size cost the methods that inline it
+  for other items their last inlines (x64: a generic base's body with a `(int, string)` 2,168 -> 2,524 bytes, 91 -> 138
+  stack accesses).
 - Write a row of bodies that are no items (a record: its constructor makes it, so it has no chain) in one outlined loop
   on a writer of its own (`NinoRuns.WriteEach`, `INinoCursorBody`), put back once behind the loop. Why: through the
   caller's writer each element loads and stores the position and the free bytes three times, every load waiting for the
@@ -219,11 +257,12 @@ Rules in short:
   version check across reservation, and use the same slot bound for a bucket's first value and additional
   immutable-list nodes. The final alternating Arm64 probes had base/candidate ratios of 1.09–1.10 for the linked
   list, 1.11–1.19 for the immutable hash set and 1.11–1.14 for the immutable dictionary. Count a chain's nodes first
-  only where it is short: up to 32 values of a stack are counted and filled in from the last place (4 `int`s 18 cycles,
-  50 through a chunk), longer ones gathered from the end of their chunk in one walk, since counting first walks every
-  node twice (it roughly doubled ImmutableQueue's and ImmutableStack's write times and slowed a concurrent stack of
-  padded pairs by 15–19%). A chain written forwards needs no count: its values go into the writer's free space and the
-  count is patched after (`NinoNodes.WriteFixed`).
+  only where it is short or its values are wide: up to 32 values of a stack, and all of them where they are wider than
+  16 bytes, are counted and filled in from the last place (4 `int`s 18 cycles, 50 through a chunk), other chains
+  followed once ([nodes.md](nodes.md), "Count a chain first only"), since counting first walks every node twice (it
+  roughly doubled ImmutableQueue's and ImmutableStack's write times and slowed a concurrent stack of padded pairs by
+  15–19%). A chain written forwards needs no count: its values go into the writer's free space and the count is patched
+  after (`NinoNodes.WriteFixed`).
 - Give the immutable hash bucket walk a static stride and write a verified left leaf without a recursive frame.
   The Haswell Tier1 listing of `WriteBuckets` at 0c096217 already inlined the node's value store. It used
   six saved registers, a 40-byte stack reservation and an inlined recursive step. Bypassing the leaf frame

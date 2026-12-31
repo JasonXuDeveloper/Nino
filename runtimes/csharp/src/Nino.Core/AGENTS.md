@@ -142,9 +142,9 @@ NinoBlocks.cs                NinoBlocks: the items of composites (ItemSize, Writ
 NinoEffectiveSettings.cs     the frozen settings, for Nino's own packages (Nino.Immutable)
 NinoGathered.cs              the seam for Nino's own packages (Nino.Immutable) to the shared writes and reads of
                              collections that are not one run: INinoGatherSource<T> (walked a chunk at a time),
-                             INinoNodeWalk (the next element's place, NinoNodes), NinoGathered (Write, WriteReversed,
-                             Enumerated over a struct enumerator; WriteChain, WriteChainReversed, ReadChain,
-                             ReadChainReversed over nodes laid out as NinoChainNode<T>)
+                             INinoNodeWalk (the next node and its element's place, NinoNodes), NinoGathered (Write,
+                             WriteReversed, Enumerated over a struct enumerator; WriteChain, WriteChainReversed,
+                             ReadChain, ReadChainReversed over nodes laid out as NinoChainNode<T>)
 NinoChainNode.cs             NinoChainNode<T>: an element and the next node, laid out as the nodes of the BCL's stacks
 NinoTreeWalk.cs              NinoTreeWalk: the one write of every binary tree (SortedSet's, the immutable collections'),
                              from a description of its nodes (INinoTreeNodes with NinoTreeOffsets: the children, the
@@ -383,10 +383,11 @@ NinoRuns.Read.cs             its reads, with NinoPayload: an already bounded raw
 NinoItemRuns.cs              the item loops (#355), one per direction (WriteItems, ReadItems), over any INinoItem: strings,
                              pairs and tuples holding them, flat classes and structs. Type arguments say what differs:
                              the item, where the elements lie (INinoRunShape: Packed, Spaced, Entries with free ones), and
-                             what becomes of one read (INinoRunStore: InPlace, FreshEntries, a table's adds). A read leaves
-                             its loop for an element the item leaves (a subtype, another id) and takes the rest of the run
-                             element by element where they leave often (MixedRun); a run deeper than NinoDepth.Inline goes
-                             through the formatter
+                             what becomes of one read (INinoRunStore: InPlace, FreshEntries, a table's adds). A row of
+                             classes whose bodies all have one size checks its room once, in front of the loop
+                             (WriteFixedRow, its item Fitting). A read leaves its loop for an element the item leaves (a
+                             subtype, another id) and takes the rest of the run element by element where they leave
+                             often (MixedRun); a run deeper than NinoDepth.Inline goes through the formatter
 NinoItems.cs                 what a composite of any number of items (a KeyValuePair, a value tuple of two to seven, a
                              dictionary's entry) does on a run, composed once from its items at their offsets: the
                              cursor form (Part, Pair, Cursor; each item's bottom item picked outside the loop into the
@@ -399,12 +400,15 @@ NinoItems.Loops.cs           the run loops of a pair whose second item has one o
 NinoItemPlan.cs              the plan of three items or more (INinoItemPlan, NinoItemPlan, declared last item first) and
                              its ends: the run as it is, one with a key in front of each element, one of objects
 NinoNodes.cs                 the one write of a collection that keeps each element in a node or a slot of its own: a
-                             walk (INinoNodeWalk) says where the next lies, and it is written from there: at its place
-                             in one reservation (INinoFixedItem), through its formatter, or, a tuple that holds
-                             references, by rows of 16 moved as a run (Row, WriteRows)
+                             walk (INinoNodeWalk) gives the next node, and the element is written from there: at its
+                             place in one reservation (INinoFixedItem), at the writer's cursor (a string: WriteItems),
+                             through its formatter, or, a tuple that holds references, by rows of 16 moved as a run
+                             (Row, WriteRows)
 NinoNodes.Chains.cs          chains of nodes (ConcurrentStack, ImmutableStack, ImmutableQueue): the walk along their
-                             links, the write from their end (the nodes saved on the stack), and the one read into new
-                             nodes (ReadChain)
+                             links, the write from their end (fixed-size elements that are few or wide counted and
+                             filled in, others through a row on the stack, FillRow: one long one of values, ValueRow, or
+                             a few that hold references, Rows; the rest gathered), and the one read into new nodes
+                             (ReadChain)
 NinoNodes.Trees.cs           the walks of trees that keep their ancestors on the stack (NinoNodeTree, NinoHashNodeTree)
 NinoFixedItem.cs             INinoFixedItem: an element, or a key and its value apart in their node, whose wire bytes
                              are always as many (NinoFixedItem, NinoFixedPair)
@@ -417,7 +421,7 @@ NinoEntries.cs               the one read of a set's and a dictionary's entries 
 NinoCursor.cs                which values the item loops move (Own: strings by their formatter's type, pairs by
                              INinoFormatter.HasCursorRun; Item: a value read as one or a slot's value) and the cursor
                              read and write of one item (ReadAt, WriteSpace,
-                             Write: a dictionary's merge, a Tuple's items, an element in its node)
+                             Write: a dictionary's merge, a Tuple's items)
 NinoElements.cs              the read policies of array-like formatters (capacity budgets, ReadGrowing, EnsureLength,
                              NewOrSame/Publish; MinWireSize, CopiedWhole, ReadOverwrites from NinoKind), the one-block
                              write and the one-value write and read of a sequence not held in a run

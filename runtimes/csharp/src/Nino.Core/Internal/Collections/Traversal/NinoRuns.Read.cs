@@ -393,7 +393,7 @@ namespace Nino.Core.Internal
 
 #if !NET8_0_OR_GREATER
         // Asked once: Mono and IL2CPP do not fold the type test, so every run of one value would ask reflection.
-        private static class FixedBody<TFormatter>
+        internal static class FixedBody<TFormatter>
         {
             internal static readonly bool Is = typeof(INinoFixedBody).IsAssignableFrom(typeof(TFormatter));
         }

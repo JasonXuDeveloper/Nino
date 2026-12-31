@@ -65,10 +65,11 @@ namespace Nino.Core.Internal
         /// one or two values and whose cases are a few instructions (<see cref="INinoWriteCases.IsSmall"/>): that one is
         /// inlined into the collection's write. Never behind a method that only calls it: the JIT inlines items until ten
         /// times (.NET 8; twenty from .NET 10) the time it estimates for the method it compiles, which follows that
-        /// method's size, and past that only what this method calls itself. Behind a call of its own a base's chain of 32 types (16 on
-        /// .NET 8) stayed a call for each element, with the cursor in memory. And each shape and item has a profile of
-        /// its own: in one method for all kinds of keys, a set's loop was cold code after a dictionary with int keys
-        /// (850 values of 8 subtypes: 5,500 to 12,100 cycles, Apple M4).
+        /// method's size, and past that only what this method calls itself. Behind a call of its own a base's chain of
+        /// 32 types (16 on .NET 8) stayed a call for each element, with the cursor in memory; raw members, a few
+        /// instructions each, fit even so (<see cref="WriteFixedRow{TItem}"/>; 64 of them, on .NET 8 too). And each
+        /// shape and item has a profile of its own: in one method for all kinds of keys, a set's loop was cold code
+        /// after a dictionary with int keys (850 values of 8 subtypes: 5,500 to 12,100 cycles, Apple M4).
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Span<byte> WriteItemsInline<TShape, TItem>(scoped ref byte element, int count, Span<byte> free,
@@ -254,6 +255,80 @@ namespace Nino.Core.Internal
                 Write(default(Packed<T>), default(TItem), ref first, count, counted, ref writer);
             else
                 Write(default(Packed<nint>), default(TItem), ref first, count, counted, ref writer);
+        }
+
+        /// <summary>
+        /// As <see cref="WriteRow{T,TItem}"/>, a class whose bodies all have one size: the room of the row is checked
+        /// once, with the bytes of a count whether it writes one or not. Writes to <paramref name="destination"/>, the
+        /// first of <paramref name="available"/> free bytes in the buffer of <paramref name="owner"/>; returns what is
+        /// left of them, or of the buffer that took its place.
+        /// </summary>
+        // The count is written here, and the cursor comes as the writer has it: in a list of lists the caller stands
+        // as deep as the JIT inlines, where each helper more is a call for every inner list and a span goes through
+        // memory.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static ReadOnlySpan<byte> WriteFixedRow<TItem>(scoped ref byte first, int count, bool counted,
+            ref byte destination, int available, NinoArrayBufferWriter owner) where TItem : struct, INinoWriteItem
+        {
+            int space = default(TItem).WriteSpace;
+            // 64 bits: the product of a count and a size cannot overflow.
+            if ((ulong)(uint)count * (uint)space + NinoWire.LengthSize > (uint)available)
+                return WriteGrowingRow<TItem>(ref first, count, counted, ref destination, available, owner);
+            if (counted)
+            {
+                NinoUnsafe.Write(ref destination, count);
+                destination = ref Unsafe.Add(ref destination, NinoWire.LengthSize);
+                available -= NinoWire.LengthSize;
+            }
+
+            ref byte end = ref MemoryMarshal.GetReference(WriteItemsInline(ref first, count,
+                MemoryMarshal.CreateSpan(ref destination, available), owner, ref Writer.None, new Fitting<TItem>(space),
+                default(Packed<nint>)));
+            return MemoryMarshal.CreateReadOnlySpan(ref end,
+                available - (int)Unsafe.ByteOffset(ref destination, ref end));
+        }
+
+        // A row that may not fit, whose elements then ask for their room one by one: where many are null, room for
+        // the longest form of each would grow the buffer for nothing. Out of line: the first use of the other loop's
+        // address initializes the type that holds it, a call every row saved five registers for.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ReadOnlySpan<byte> WriteGrowingRow<TItem>(scoped ref byte first, int count, bool counted,
+            ref byte destination, int available, NinoArrayBufferWriter owner) where TItem : struct, INinoWriteItem
+        {
+            var free = MemoryMarshal.CreateSpan(ref destination, available);
+            if (counted)
+                free = WriteLength(count, free, owner);
+            return Write(default(Packed<nint>), default(TItem), ref first, count, free, owner);
+        }
+
+        // An element of a row that fits as a whole: it asks for no room, and the cursor knows that of this element
+        // alone. What is left is found behind the loop, one instruction less for each element than counting it.
+        private readonly struct Fitting<TItem> : INinoWriteItem where TItem : struct, INinoWriteItem
+        {
+            private readonly int _space;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public Fitting(int space) => _space = space;
+
+            public NinoLeaves Leaves
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => default(TItem).Leaves;
+            }
+
+            public int WriteSpace
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => 0;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
+                ref Writer writer)
+            {
+                cursor.Avail = _space;
+                return default(TItem).UnsafeWrite(ref item, ref cursor, at, _space, open, ref writer);
+            }
         }
 
         /// <summary>

@@ -173,6 +173,28 @@ where that is so, and its x64 sizes are listings, not throughput.
   call (`MixedPairsNullableRaw` 1.49 on .NET 11), the size or 0 returned and tested (`NullableFieldsArray` 1.55 on
   .NET 8, which follows a returned `bool` through its branch and not a number), the branch inside the shared member
   write (`NullableFieldsArray` back at 1.00).
+- **Write an element's items at their places behind one check of its room, and step the cursor once, by hand**
+  (`NinoNodes.WriteItems`, as `NinoItemRuns` writes a run), and store a raw value through the place itself
+  (`NinoStructItem`, not `NinoScalarCursor`). Why: `cursor.Advance(Write(ref cursor, ...))` puts the cursor's address on
+  the evaluation stack before the call, and the dispatch of a raw value has arms that take it and are dead for the type.
+  The JIT drops both only after it chose the locals it keeps in memory, so the place and the bytes left were loaded and
+  stored three times an element, each load waiting for the store before it. Evidence
+  (claude/node-walks), 1,000 `<int, string>` pairs of a `ConcurrentDictionary` over the time before #634: 1.08 with a
+  check and a step for each item, .82 with one of each, .57 with the `int` stored directly too (x64 .97, .79, .58); of
+  a `SortedDictionary` .76, .55 and .48 (.44, .36, .29). Building the cursor from values as well changed nothing.
+- **Pick what a loop calls for each element outside it, so that no class is among the loop's type arguments**
+  (`NinoNodes.WriteAtCursor` hands `WriteItems` the two items, as `NinoItems.Write` does a pair's). Why: a loop over
+  `<TKey, TValue, ...>` is one code for every class, and a generic method it calls over the class needs a lookup there.
+  .NET 8 inlines no such call: two lookups and two calls through a pointer an element, the cursor in memory. .NET 11
+  does inline it, so nothing but .NET 8 shows the loss. Evidence (claude/node-walks, .NET 8, over the time before #634):
+  1,000 strings of a `LinkedList` 1.41 with the items picked in the loop, .78 so, `<int, string>` pairs of a
+  `ConcurrentDictionary` 1.25 and .53; on .NET 11 one string .41 and .36, 1,000 .76 and .74.
+- **Call a generic method of an interface from the out-of-line loop itself, never from a helper that is to be inlined
+  into it** (`INinoFixedItem.Write<TWalk>` in `NinoNodes.WriteFixed`). Why: .NET 8 inlines no method whose code makes
+  such a call, on an exact struct and marked `AggressiveInlining` too (its inlining events say "generic virtual"), while
+  the generic method itself is inlined into the loop. What the helper takes by reference then lies in memory. Evidence
+  (as above): 1,000 `int` pairs of a `ConcurrentDictionary` 1.59 with the loop in a helper, .67 without; level on
+  .NET 11.
 - **Count the levels a wrapper adds to a path that nests**: the JIT inlines at most 20, and a class in a class in a
   class takes the path from a member to its parts three times. Why: two wrappers per class (an entry that only builds
   the cursor, a helper that puts the position back) left the innermost block's copies and checks as calls, about 85
@@ -538,6 +560,14 @@ where that is so, and its x64 sizes are listings, not throughput.
   string property read into a run went to the stack through a checked write barrier, was loaded back and stored with
   the real one: 15,827 -> 13,832 cycles for 100 new objects of six string properties, 11 checked barriers -> 1 (main
   14,017; local M4).
+- **Write a helper whose result is an argument as one `return` of an expression with no call in it** (the BCL's
+  intrinsics are none). Why: the JIT puts such an inlinee's expression where its result is used, so it runs after
+  whatever the caller evaluates before it, the allocation of a `new` included. A second `return`, a call that is
+  inlined in turn (its `this` is the address of a field) or a call that stays makes statements that run before the
+  whole expression, and what they form lives over the allocation, on x64 on the stack. Evidence (claude/node-walks),
+  `new LinkedListNode<int>(items.Load(i))` an element on x64: 20 instructions and no stack access where `Load` is one
+  `Unsafe.ReadUnaligned` from a reference it keeps, 22 and 2 where it asked its reader for the place.
+  `NinoUnsafe.Read<T>` has two returns, so it is not for this use.
 - **Let nothing but one object live across a cold call of a method that every write inlines**, and have the call leave
   the rest in that object. Why: a local that lives across any call takes a register the method then saves and restores
   on every path, on x64 with a second push to align the stack. Evidence (#587): `Writer.Grow` kept its position over
@@ -749,6 +779,10 @@ where that is so, and its x64 sizes are listings, not throughput.
   `ImmutableQueue` in 14,505 instead of 16,004, and x64's chain read of `long` went from 112 instructions and 32 stack
   accesses to 87 and 15. A copy of the reader in a local of the loop changed nothing, and handing it to the call by
   value and back slowed the types that take the branch (1,000 `Guid?` 1.06 to 1.16 of the base).
+  The caller's `ref Writer` is such an address: `NinoFlat.WriteSealedRow` chose between two writes of a row by
+  `FixedBytes == WriteSpace`, two inlined getters of one struct, and the arm that never ran kept the whole writer in
+  memory: `BclArray32`'s caller had 887 bytes, 64 stack accesses and 8 calls on x64. With the marker in the `if`
+  (`typeof(INinoFixedBody).IsAssignableFrom(typeof(TLayout))`, which folds while it is imported) it had 525, 9 and 6.
 - Decide "copy memory" against "convert" by a `static readonly` computed before Tier1 (`NinoLayout<T>.IsCanonical`,
   `CopiesAsIs`, `HasPadding`, `Size`), so the common platform (64-bit CoreCLR) pays nothing and every other one adapts
   to it (the owner's rule: 32-bit adapts to 64-bit, never the reverse). Prove it with JitDisasm of a scratch program

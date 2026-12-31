@@ -224,16 +224,28 @@ namespace Nino.Core.CompilerServices
                 object left = ObjectFields.At<object>(node, At<TNodes>.Left);
                 if (left != end)
                 {
-                    if (depth == 1 || (end != null && left == null))
+                    if (end != null && left == null)
                         NinoThrow.ModifiedDuringWrite();
 
-                    // A left leaf needs no frame. Both child loads are safe after the null check, and their
-                    // comparisons can share a branch.
-                    if ((ObjectFields.At<object>(left, At<TNodes>.Left) == end) &
-                        (ObjectFields.At<object>(left, At<TNodes>.Right) == end))
+                    // Leaves need no frame. Three quarters of a full tree's nodes are two of them and their parent.
+                    if (IsLeaf<TNodes>(left))
                     {
-                        cursor = ref WritePair<TItem, TNodes, TMore>(left, node, ref cursor, ref limit);
-                        node = ObjectFields.At<object>(node, At<TNodes>.Right);
+                        object right = ObjectFields.At<object>(node, At<TNodes>.Right);
+                        if (right != end && (end == null || right != null) && IsLeaf<TNodes>(right) &&
+                            HoldOne<TNodes, TMore>(left, node, right))
+                            return ref WriteLeaves<TItem, TNodes>(left, node, right, ref cursor, ref limit);
+
+                        if (HoldOne<TNodes, TMore>(left, node, null))
+                        {
+                            cursor = ref WriteLeaves<TItem, TNodes>(left, node, null, ref cursor, ref limit);
+                            node = right;
+                        }
+                        else
+                        {
+                            cursor = ref WriteBuckets<TItem, TNodes, TMore>(node, ref cursor, ref limit);
+                            node = ObjectFields.At<object>(node, At<TNodes>.Right);
+                        }
+
                         continue;
                     }
 
@@ -255,7 +267,7 @@ namespace Nino.Core.CompilerServices
         {
             if (Unsafe.AreSame(ref cursor, ref limit))
                 NinoThrow.ModifiedDuringWrite();
-            Put<TItem, TNodes>(node, ref Unsafe.Add(ref cursor, 1));
+            Put<TItem, TNodes>(node, ref cursor, 0);
             cursor = ref Unsafe.Add(ref cursor, default(TItem).Size);
             if (typeof(TMore) != typeof(NoMore))
             {
@@ -275,31 +287,61 @@ namespace Nino.Core.CompilerServices
             where TMore : struct, INinoTreeNodes =>
             ref WriteSubtree<TItem, TMore, NoMore>(more, ref cursor, ref limit, MaxDepth);
 
-        // A leaf and its parent, with one check for both where a node holds one element.
+        // Whether a node, neither null nor the empty one, has no children: only then are both the same object. One
+        // comparison for the two, and none with the empty node, which would be one more value to keep. Were both
+        // missing from a tree that has an empty node, the walk would give too few elements, which its end finds.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static ref byte WritePair<TItem, TNodes, TMore>(object leaf, object parent, ref byte cursor, ref byte limit)
+        private static bool IsLeaf<TNodes>(object node) where TNodes : struct, INinoTreeNodes =>
+            ObjectFields.At<object>(node, At<TNodes>.Left) == ObjectFields.At<object>(node, At<TNodes>.Right);
+
+        // Whether these nodes, the last null where there are two, hold one element each.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static bool HoldOne<TNodes, TMore>(object left, object parent, object right)
+            where TNodes : struct, INinoTreeNodes
+            where TMore : struct, INinoTreeNodes
+        {
+            if (typeof(TMore) == typeof(NoMore))
+                return true;
+            object none = default(TMore).EmptyNode;
+            return ObjectFields.At<object>(left, At<TNodes>.More) == none &&
+                   ObjectFields.At<object>(parent, At<TNodes>.More) == none &&
+                   (right == null || ObjectFields.At<object>(right, At<TNodes>.More) == none);
+        }
+
+        // A node and the leaf on its left, one of which holds more than one element. Out of line as WriteMore is.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ref byte WriteBuckets<TItem, TNodes, TMore>(object node, ref byte cursor, ref byte limit)
             where TItem : struct, INinoFixedItem
             where TNodes : struct, INinoTreeNodes
             where TMore : struct, INinoTreeNodes
         {
-            if (typeof(TMore) != typeof(NoMore))
-            {
-                cursor = ref WriteNode<TItem, TNodes, TMore>(leaf, ref cursor, ref limit);
-                return ref WriteNode<TItem, TNodes, TMore>(parent, ref cursor, ref limit);
-            }
-
-            int size = default(TItem).Size;
-            if ((long)Unsafe.ByteOffset(ref cursor, ref limit) < (long)size * 2)
-                NinoThrow.ModifiedDuringWrite();
-            Put<TItem, TNodes>(leaf, ref Unsafe.Add(ref cursor, 1));
-            Put<TItem, TNodes>(parent, ref Unsafe.Add(ref cursor, size + 1));
-            return ref Unsafe.Add(ref cursor, (nint)size * 2);
+            cursor = ref WriteNode<TItem, TNodes, TMore>(ObjectFields.At<object>(node, At<TNodes>.Left), ref cursor,
+                ref limit);
+            return ref WriteNode<TItem, TNodes, TMore>(node, ref cursor, ref limit);
         }
 
+        // A left leaf, its parent and the right leaf, null where there is none, an element each: one check for all.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Put<TItem, TNodes>(object node, ref byte destination)
+        private static ref byte WriteLeaves<TItem, TNodes>(object left, object parent, object right, ref byte cursor,
+            ref byte limit)
+            where TItem : struct, INinoFixedItem
+            where TNodes : struct, INinoTreeNodes
+        {
+            int size = default(TItem).Size, nodes = right == null ? 2 : 3;
+            if ((long)Unsafe.ByteOffset(ref cursor, ref limit) < (long)size * nodes)
+                NinoThrow.ModifiedDuringWrite();
+            Put<TItem, TNodes>(left, ref cursor, 0);
+            Put<TItem, TNodes>(parent, ref cursor, size);
+            if (right != null)
+                Put<TItem, TNodes>(right, ref cursor, size * 2);
+            return ref Unsafe.Add(ref cursor, (nint)size * nodes);
+        }
+
+        // Behind the last byte written, an offset that is part of the store: an address formed first is an instruction.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void Put<TItem, TNodes>(object node, ref byte cursor, int offset)
             where TItem : struct, INinoFixedItem
             where TNodes : struct, INinoTreeNodes =>
-            default(TItem).Write(node, At<TNodes>.Key, At<TNodes>.Value, ref destination);
+            default(TItem).Write(node, At<TNodes>.Key, At<TNodes>.Value, ref cursor, offset + 1);
     }
 }
