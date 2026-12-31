@@ -175,7 +175,11 @@ namespace Nino.Core
                 CheckSlots(ref src, count);
 #if !NET8_0_OR_GREATER
             if (NativeBoolSlots && count >= NinoKernelHook.MinBoolSlots)
+            {
                 read = CopyKernelBools(ref Unsafe.As<bool?, byte>(ref item), ref src, count);
+                if (read == count)
+                    return;
+            }
 #endif
             item = ref Unsafe.Add(ref item, read);
             ref byte rest = ref Unsafe.Add(ref src, read * Stride);

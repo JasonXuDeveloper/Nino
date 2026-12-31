@@ -16,6 +16,9 @@ namespace Nino.UnitTests
     [DoNotParallelize] // GuardedMemory is one for all tests.
     public class MaskPassTests
     {
+        /// <summary>The step of a <see cref="NinoLinesPass{TStep}"/> with its results joined to whole lines.</summary>
+        private const string Lines = nameof(NinoLinesPass<FlagsWithin<Vector512<byte>, NinoVectors512>>);
+
         private sealed record Layout(string Name, byte[] Mask, int[] Absent);
 
         /// <summary>A <c>T?</c>: its flag, then the value from <paramref name="offset"/> on, without the bytes of
@@ -83,8 +86,22 @@ namespace Nino.UnitTests
                 {
                     nameof(FlagLines), nameof(FlagsAcross<Vector128<byte>, NinoVectors128, OneTableCarried>),
                     nameof(FlagsBefore<Vector128<byte>, NinoVectors128>),
-                    nameof(FlagsWithin<Vector128<byte>, NinoVectors128>),
+                    nameof(FlagsWithin<Vector128<byte>, NinoVectors128>), nameof(FlagsJoined), Lines,
                 }, steps.ToArray());
+        }
+
+        [TestMethod]
+        public void ALineStartsAtEveryLaneOfAVector()
+        {
+            var random = new Random(12);
+            var steps = new SortedSet<string>();
+            int least = 4 * 64 + NinoVectorPass.Aligned; // a shorter run takes the rounds of its step
+            foreach (var layout in new[] { Slot(4, 4), Slot(8, 8) })
+                if (NinoMaskPass.ForAbsent(layout.Mask, layout.Absent, 64) is { } pass)
+                    for (int at = 0; at < 64; at += 4)
+                        for (int total = least; total < least + 5 * 64; total += layout.Mask.Length)
+                            Check(layout, pass, 64, steps, total / layout.Mask.Length, at, at, random);
+            Assert.AreEqual(NinoSimd.Shuffles, steps.Contains(Lines));
         }
 
         [TestMethod]
@@ -107,34 +124,40 @@ namespace Nino.UnitTests
             int counts = Math.Min(2 * 7 * 64 / length + 3, 100), longest = Math.Max(least, 1600 / length);
             for (int c = 0; c < 2 * counts; c++)
             {
-                int count = c < counts ? least + c : longest + c - counts;
-                int total = count * length, to = random.Next(64), from = random.Next(64);
+                int count = c < counts ? least + c : longest + c - counts, to = random.Next(64), from = random.Next(64);
                 if (c % 2 != 0)
-                    to = to / 4 * 4; // FlagLines starts at whole 32-bit lanes
-                byte[] source = Source(layout, from, total, random), expected = Expected(layout, source, from, total);
-                var data = source.AsSpan(from);
-                // Every width on every host: a vector that reads or writes past the run crashes the test host.
-                Copy(GuardedMemory.AtEnd(data), "the end of a page");
-                Copy(GuardedMemory.AtStart(data), "the start of a page");
-                Copy(data, $"{from} bytes into an array");
+                    to = to / 4 * 4; // whole lines start at 32-bit lanes
+                Check(layout, pass, widest, steps, count, to, from, random);
+            }
+        }
 
-                void Copy(Span<byte> run, string where)
-                {
-                    if (run.IsEmpty)
-                        return;
-                    var destination = new byte[to + total + 70];
-                    destination.AsSpan().Fill(0xAB);
-                    pass.Copy(ref destination[to], ref run[0], (nuint)total);
-                    string step = Step(pass, new NinoRound(length, widest), ref destination[to], (nuint)total);
-                    steps.Add(step);
-                    string name = $"{step} {layout.Name}, {widest}-byte vectors, {count} elements from {where} to {to}";
-                    Assert.IsTrue(destination.AsSpan(to, total).SequenceEqual(expected), name);
-                    Assert.AreEqual(-1, destination.AsSpan(0, to).IndexOfAnyExcept((byte)0xAB), name + ": before the run");
-                    Assert.AreEqual(-1, destination.AsSpan(to + total).IndexOfAnyExcept((byte)0xAB), name + ": behind it");
-                    // Over itself, as a set's slots are cleared where they were copied to.
-                    pass.Copy(ref run[0], ref run[0], (nuint)total);
-                    Assert.IsTrue(run.SequenceEqual(expected), name + ": over itself");
-                }
+        private static void Check(Layout layout, NinoVectorPass pass, int widest, ISet<string> steps, int count, int to,
+            int from, Random random)
+        {
+            int length = layout.Mask.Length, total = count * length;
+            byte[] source = Source(layout, from, total, random), expected = Expected(layout, source, from, total);
+            var data = source.AsSpan(from);
+            // Every width on every host: a vector that reads or writes past the run crashes the test host.
+            Copy(GuardedMemory.AtEnd(data), "the end of a page");
+            Copy(GuardedMemory.AtStart(data), "the start of a page");
+            Copy(data, $"{from} bytes into an array");
+
+            void Copy(Span<byte> run, string where)
+            {
+                if (run.IsEmpty)
+                    return;
+                var destination = new byte[to + total + 70];
+                destination.AsSpan().Fill(0xAB);
+                pass.Copy(ref destination[to], ref run[0], (nuint)total);
+                string step = Step(pass, new NinoRound(length, widest), ref destination[to], (nuint)total);
+                steps.Add(step);
+                string name = $"{step} {layout.Name}, {widest}-byte vectors, {count} elements from {where} to {to}";
+                Assert.IsTrue(destination.AsSpan(to, total).SequenceEqual(expected), name);
+                Assert.AreEqual(-1, destination.AsSpan(0, to).IndexOfAnyExcept((byte)0xAB), name + ": before the run");
+                Assert.AreEqual(-1, destination.AsSpan(to + total).IndexOfAnyExcept((byte)0xAB), name + ": behind it");
+                // Over itself, as a set's slots are cleared where they were copied to.
+                pass.Copy(ref run[0], ref run[0], (nuint)total);
+                Assert.IsTrue(run.SequenceEqual(expected), name + ": over itself");
             }
         }
 
@@ -163,12 +186,16 @@ namespace Nino.UnitTests
             return expected;
         }
 
-        /// <summary>The step a run takes: a pass with rounds has one for these and one for the runs without.</summary>
+        /// <summary>
+        /// The step a run takes: a pass with rounds has one for these and one for the runs without. <see cref="Lines"/>
+        /// where it joins the results of its step to whole lines.
+        /// </summary>
         private static string Step(NinoVectorPass pass, NinoRound round, ref byte destination, nuint total)
         {
-            bool rounds = total > (nuint)(4 * round.Width) && total >= (nuint)round.Bytes &&
-                !(pass is NinoLinesPass<FlagsWithin<Vector512<byte>, NinoVectors512>, OneTable> lines &&
-                  lines.TakesRounds(ref destination, total));
+            bool many = total > (nuint)(4 * round.Width), rounds = many && total >= (nuint)round.Bytes;
+            if (many && pass is NinoLinesPass<FlagsWithin<Vector512<byte>, NinoVectors512>> lines &&
+                !lines.TakesRounds(ref destination, total))
+                return Lines;
             var taken = pass.GetType();
             while (taken.GetGenericTypeDefinition() is var type && type != typeof(NinoPairPass<,,,,>) &&
                    !(rounds && type == typeof(NinoRoundPass<,,,,,,,>)))

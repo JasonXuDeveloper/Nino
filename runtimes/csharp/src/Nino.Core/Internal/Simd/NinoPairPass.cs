@@ -44,8 +44,8 @@ namespace Nino.Core.Internal
 #endif
 
         /// <summary>
-        /// Where a pass that checks leaves its outcome: the address it gets in place of the run's size, which is there until
-        /// then (<see cref="NinoVectorPass.TryCopy"/>).
+        /// Where a pass that checks writes 0 for a run that is not valid: the address it gets in place of the run's size,
+        /// which stays there otherwise (<see cref="NinoVectorPass.TryCopy"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private protected static unsafe nuint* Outcome(ref nuint total)
@@ -153,8 +153,9 @@ namespace Nino.Core.Internal
             if ((Unsafe.SizeOf<TTraits>() & StepTraits.Second) != 0)
                 b0 = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref tables, end + row));
             One(ref destination, ref source, last, ref beforeLast, a0, b0, ref step, ref badToo, ref tests, end, true);
-            if ((Unsafe.SizeOf<TMode>() & PassMode.Gathers) != 0)
-                *outcome = ops.IsZero(ops.Or(bad, badToo), (nuint)Unsafe.SizeOf<TVector>()) ? (nuint)1 : 0;
+            if ((Unsafe.SizeOf<TMode>() & PassMode.Gathers) != 0 &&
+                !ops.IsZero(ops.Or(bad, badToo), (nuint)Unsafe.SizeOf<TVector>()))
+                *outcome = 0;
         }
 
         /// <summary>
@@ -176,10 +177,14 @@ namespace Nino.Core.Internal
             nuint width = (nuint)Unsafe.SizeOf<TVector>(),
                 start = (Unsafe.SizeOf<TTraits>() & StepTraits.StartsLate) != 0 ? width : 0,
                 least = round + (nuint)Aligned;
-            // Carried lines whose elements do not tile one take every run (NinoMaskPass), not only those that need them for
-            // their boundary: in less than 24 the one more costs what the stores across two lines do.
-            if (Unsafe.SizeOf<TVector>() == Line && (Unsafe.SizeOf<TTraits>() & StepTraits.Carries) != 0 && round != 4 * Line)
+            // Carried lines take every long run (NinoMaskPass), not only those that need them for their boundary: in less
+            // than 24 the one more costs what the stores across two lines do.
+            if (Unsafe.SizeOf<TVector>() == Line && (Unsafe.SizeOf<TTraits>() & StepTraits.Carries) != 0)
                 least = 24 * Line;
+            // Joined rounds that start with a run of whole rounds end with it. Behind a first vector they need one more,
+            // which in less than ten costs what the stores across two lines do.
+            if ((Unsafe.SizeOf<TTraits>() & StepTraits.Joins) != 0)
+                least = 10 * round;
             if (total >= least)
             {
                 ref byte first = ref destination, other = ref source;
@@ -210,7 +215,9 @@ namespace Nino.Core.Internal
                 second = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref tables, round + 2 * width));
 #if NET8_0_OR_GREATER
             var ops = default(TOps);
-            if ((Unsafe.SizeOf<TTraits>() & StepTraits.StartsLate) != 0)
+            if ((Unsafe.SizeOf<TTraits>() & StepTraits.Joins) != 0)
+                back = ops.Join(Unsafe.As<byte, TVector>(ref source), default, default, default, default, 1);
+            else if ((Unsafe.SizeOf<TTraits>() & StepTraits.StartsLate) != 0)
                 back = ops.LoadBefore(ref source, 0, step.Reach, (nuint)Unsafe.SizeOf<TVector>());
             else if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0)
                 back = Behind(ref source, 0, 0, step.Reach, ref step);
@@ -305,7 +312,8 @@ namespace Nino.Core.Internal
                 Gather(ref badToo, r2, ref tests, end - size, true);
             }
 
-            *outcome = ops.IsZero(ops.Or(bad, badToo), size) ? (nuint)1 : 0;
+            if (!ops.IsZero(ops.Or(bad, badToo), size))
+                *outcome = 0;
         }
 
         /// <summary>The step with the tables <paramref name="place"/> bytes into a round.</summary>
@@ -334,8 +342,10 @@ namespace Nino.Core.Internal
             TVector b, ref TStep step, ref TVector bad, ref byte test, nuint place, bool tested, int end = 0,
             bool loaded = false, TVector value = default)
         {
-            // Right before its use: x64 folds the load into it if there is no other.
-            if (!loaded)
+            // Right before its use: x64 folds the load into it if there is no other. Only a step that joins or carries is
+            // ever loaded before, and its traits say so while the JIT imports this: behind a test it folds away later the
+            // load stayed an instruction of its own, four more a round of a check.
+            if ((Unsafe.SizeOf<TTraits>() & (StepTraits.Joins | StepTraits.Carries)) == 0 || !loaded)
                 value = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref source, at));
             TVector result = value;
             if ((Unsafe.SizeOf<TMode>() & PassMode.Keeps) != 0)
@@ -352,7 +362,7 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// Two vectors, <paramref name="place"/> bytes into a round: both loaded before either is stored on Arm64, which
-        /// pairs them (ldp, stp), or already in <paramref name="left"/> and <paramref name="right"/> there
+        /// pairs them (ldp, stp), or already in <paramref name="left"/> and <paramref name="right"/>
         /// (<paramref name="loaded"/>). <paramref name="end"/>: <see cref="StepTraits.First"/> if the first starts the
         /// round, <see cref="StepTraits.Last"/> if the second ends it, that shifted right by one if the vector behind it
         /// does, where the step has that trait.
@@ -373,7 +383,7 @@ namespace Nino.Core.Internal
                     right = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref source, next));
                 }
 
-                TVector beforeRight = left;
+                TVector beforeRight = (Unsafe.SizeOf<TTraits>() & StepTraits.Joins) != 0 ? before : left;
                 if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0)
                 {
                     beforeRight = Behind(ref source, next, place + width, reach, ref step);
@@ -420,11 +430,11 @@ namespace Nino.Core.Internal
                 if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0)
                     before = Behind(ref source, at, place, reach, ref step);
                 One(ref destination, ref source, at, ref before, a0, b0, ref step, ref bad0, ref test, place, tested,
-                    end & StepTraits.First);
+                    end & StepTraits.First, loaded, left);
                 if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0)
                     before = Behind(ref source, next, place + width, reach, ref step);
                 One(ref destination, ref source, next, ref before, a1, b1, ref step, ref bad1, ref test, place + width, tested,
-                    end & StepTraits.Last);
+                    end & StepTraits.Last, loaded, right);
             }
         }
 

@@ -91,6 +91,12 @@ namespace Nino.Core.Internal
 
         /// <summary>That lane, 2 or 3, times this.</summary>
         public const int Lane = 512;
+
+        /// <summary>
+        /// The flags of a whole round, which the step looks up in one vector (<see cref="INinoVectors{TVector}.Join"/>): the
+        /// round is loaded first, and what is left of a run takes a whole one once more.
+        /// </summary>
+        public const int Joins = 2048;
     }
 
     /// <summary>Traits of <see cref="StepTraits"/>.</summary>
@@ -105,6 +111,11 @@ namespace Nino.Core.Internal
 
     [StructLayout(LayoutKind.Sequential, Size = StepTraits.Table)]
     internal readonly struct OneTable : IStepTraits
+    {
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = StepTraits.Table | StepTraits.Joins)]
+    internal readonly struct OneTableJoined : IStepTraits
     {
     }
 

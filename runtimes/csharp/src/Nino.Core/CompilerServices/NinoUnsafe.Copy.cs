@@ -25,10 +25,14 @@ namespace Nino.Core.CompilerServices
             return distance < sourceSize || 0 - distance < destinationSize;
         }
 
-        /// <summary><see cref="Overlap(ref byte, nuint, ref byte, nuint)"/> of two runs of one size.</summary>
+        /// <summary>
+        /// <see cref="Overlap(ref byte, nuint, ref byte, nuint)"/> of two runs of one size, at least a byte, in one
+        /// comparison.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static bool Overlap(ref byte source, ref byte destination, nuint size) =>
-            Overlap(ref source, size, ref destination, size);
+            // The destination starts at most size - 1 bytes before the source and at most as many behind it.
+            (nuint)(nint)Unsafe.ByteOffset(ref source, ref destination) + size - 1 < 2 * size - 1;
 
         /// <summary>
         /// Copies <paramref name="size"/> bytes. Up to 64 (most strings) inline (<see cref="CopyUpTo64"/>), more out of
@@ -256,7 +260,7 @@ namespace Nino.Core.CompilerServices
         /// <summary>
         /// The loop of every width (<typeparamref name="TVector"/>) for more than two vectors, on Arm64 four, of runs that
         /// share no byte: the first one as it lies, then four at a time from the next vector boundary, then what is left
-        /// and the last two (Arm64: the last four), which may overlap.
+        /// and the last one (Arm64: the last four), which may overlap.
         /// </summary>
         /// <remarks>
         /// x64 aligns the stores: one across two cache lines costs it more. Measured on an AVX-512 Xeon against Memmove
@@ -275,32 +279,53 @@ namespace Nino.Core.CompilerServices
         {
             nint width = Unsafe.SizeOf<TVector>(), step = 4 * width;
             Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<TVector>(ref source));
-            nint back = BackFromAligned(ref AdvSimd.Arm64.IsSupported ? ref source : ref destination, width);
-            ref byte from = ref Unsafe.Subtract(ref source, back), to = ref Unsafe.Subtract(ref destination, back);
-            // The bytes behind the next round, less the last one, which the last vector moves. Counted, never compared
-            // with an address: the one behind the run can lie in the next object, which moves.
-            nint left = (nint)size + back - step - 1;
-            for (; left >= 0; left -= step)
-            {
-                // Four loads, then four stores: two and two took x64 code on an Apple M4 7 to 36 % more cycles.
-                CopyFour<TVector>(ref to, ref from, (nuint)step);
-                from = ref Unsafe.Add(ref from, step);
-                to = ref Unsafe.Add(ref to, step);
-            }
-
-            nint last = (nint)size - (AdvSimd.Arm64.IsSupported ? step : 2 * width);
-            source = ref Unsafe.Add(ref source, last);
-            destination = ref Unsafe.Add(ref destination, last);
             if (AdvSimd.Arm64.IsSupported)
             {
+                nint back = BackFromAligned(ref source, width);
+                ref byte from = ref Unsafe.Subtract(ref source, back), to = ref Unsafe.Subtract(ref destination, back);
+                // The bytes behind the next round, less the last one, which the last vector moves. Counted, never compared
+                // with an address: the one behind the run can lie in the next object, which moves.
+                for (nint left = (nint)size + back - step - 1; left >= 0; left -= step)
+                {
+                    CopyFour<TVector>(ref to, ref from, (nuint)step);
+                    from = ref Unsafe.Add(ref from, step);
+                    to = ref Unsafe.Add(ref to, step);
+                }
+
                 // Four, whatever is left: no test to guess wrong.
-                CopyFour<TVector>(ref destination, ref source, (nuint)step);
+                nint last = (nint)size - step;
+                CopyFour<TVector>(ref Unsafe.Add(ref destination, last), ref Unsafe.Add(ref source, last), (nuint)step);
                 return;
             }
 
-            if (left >= -2 * width)
-                CopyTwo<TVector>(ref to, ref from, (uint)(2 * width));
-            CopyTwo<TVector>(ref destination, ref source, (uint)(2 * width));
+            // One index for both runs: with a cursor for each and a count, 1,000 bytes took an EPYC 7763 1.13 times as long
+            // (A/B 52863386257), which no model shows.
+            nint at = -BackFromAligned(ref destination, width), end = (nint)size - width;
+            for (; at + 3 * width <= end; at += step)
+            {
+                // Four loads, then four stores: two and two took x64 code on an Apple M4 7 to 36 % more cycles.
+                var a = Unsafe.ReadUnaligned<TVector>(ref Unsafe.Add(ref source, at));
+                var b = Unsafe.ReadUnaligned<TVector>(ref Unsafe.Add(ref source, at + width));
+                var c = Unsafe.ReadUnaligned<TVector>(ref Unsafe.Add(ref source, at + 2 * width));
+                var d = Unsafe.ReadUnaligned<TVector>(ref Unsafe.Add(ref source, at + 3 * width));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, at), a);
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, at + width), b);
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, at + 2 * width), c);
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, at + 3 * width), d);
+            }
+
+            // Up to three vectors, no more than the bytes left take, without a loop whose end is guessed.
+            if (at + width < end)
+            {
+                CopyTwo<TVector>(ref Unsafe.Add(ref destination, at), ref Unsafe.Add(ref source, at), (uint)(2 * width));
+                at += 2 * width;
+            }
+
+            if (at < end)
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, at),
+                    Unsafe.ReadUnaligned<TVector>(ref Unsafe.Add(ref source, at)));
+            Unsafe.WriteUnaligned(ref Unsafe.Add(ref destination, end),
+                Unsafe.ReadUnaligned<TVector>(ref Unsafe.Add(ref source, end)));
         }
 
         /// <summary>

@@ -178,12 +178,15 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   around the loop: 512 bytes are three rounds. Why: #587 made copies of more than 128 bytes safe for runs that overlap,
   and the first form of that ran 7 to 13 instructions more a call on x64: `Guid[32]` and `decimal[32]` wrote in 1.02 to
   1.13 of the time there (0.2 to 1.3 ns), on N2 in 0.97, 16,000 bytes level everywhere (run 52664430690). Instructions
-  for 512 bytes before #587 / first form / now: AVX-512 59 / 72 / 54, AVX2 87 / 94 / 80 (crossgen2); with AVX2 under
-  Rosetta 1.01 of the cycles then and 0.97 now, M4 level; owed a runner A/B. What lost: two loads and two stores twice a
-  round, six instructions fewer and 1.07 to 1.36 of the cycles (Rosetta); the first and last two vectors kept in
-  registers and stored last (no better, seven registers); a local that only the aliasing path behind a call reads (four
-  instructions in every AVX-512 copy); on Arm64 eight orders of the loads and stores around the loop, 1.01 to 1.08 of
-  the cycles of a `Guid[32]` write, and a round of two pairs, 0.985 at 16,000 bytes and nothing at 512 (M4).
+  for 512 bytes before #587 / first form / second / now: AVX-512 59 / 72 / 54 / 57, AVX2 87 / 94 / 80 / 89 (crossgen2).
+  The second wrote `Guid[32]` in 0.94 to 1.02 and `decimal[32]` in 0.88 to 0.98, but `bool[1000]` in 15.8 → 17.9 ns on
+  the EPYC 7763 (run 52863386257): it ended in pairs of vectors, one more than 1,000 bytes need, and stepped two
+  addresses a round. Now both runs share one index, and at most three single vectors and the last one follow the rounds
+  (owed a runner A/B). What lost: two loads and two stores twice a round, six instructions fewer and 1.07 to 1.36 of the
+  cycles (Rosetta); the first and last two vectors kept in registers and stored last (no better, seven registers); a
+  local that only the aliasing path behind a call reads (four instructions in every AVX-512 copy); on Arm64 eight orders
+  of the loads and stores around the loop, 1.01 to 1.08 of the cycles of a `Guid[32]` write, and a round of two pairs,
+  0.985 at 16,000 bytes and nothing at 512 (M4).
 - Leave the destination of raw wire copies on Arm64 where the length header put it. Aligning it from 512 bytes to 64
   KiB (first vector as it lies, then both cursors moved to the next 16-byte destination boundary) won on Apple M4 at
   payload phase 4 with tiering off: 1,000 ints 62 to 49 ns, longs 114 to 98, Guids 247 to 207. Under default tiering
@@ -350,7 +353,8 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   (`NinoRoundPass`; `NinoMask.CopyRounds` when it was timed), the last vector ending where the run does. A round is the
   elements' period in vectors, repeated to at least four of them, so its vectors have the same masks each time: up to
   seven stay in registers (`Round3` to `Round7`), a longer round loads each where it is used (`NinoPairPass`), and what
-  the rounds leave is one more round or its last two vectors. Count the bytes left, never compare with the address
+  the rounds leave is one more round or its last two vectors (a straight end for more than two lost:
+  [vectors-checks.md](vectors-checks.md)). Count the bytes left, never compare with the address
   behind the run (`audit-core`): the subtraction costs one x64 instruction a round (`PaddingCleared`, `Round4`: 13
   instead of 12) and no time that could be measured (`PaddedRaws100000` 1.00 of the cycles). Why rounds: the loop
   before loaded a mask, wrapped its offset and tested its index for every vector, ten x64 instructions each; five

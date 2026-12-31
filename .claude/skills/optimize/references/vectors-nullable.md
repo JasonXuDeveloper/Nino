@@ -63,7 +63,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   | 1,000 | 8,200 → 7,586 | 3,773 → 3,137 | | 13,953 → 14,261 |
 
   New arrays of 48: `long?` 1,306 → 971, `decimal?` 1,743 → 1,404; the benchmark cases of 32 new slots 0.81 to 0.93 of
-  the time, of 1,000 0.72 to 1.07 (`int?` and `decimal?` level). x64 under 128 slots is owed a runner A/B.
+  the time, of 1,000 0.72 to 1.07 (`int?` and `decimal?` level). Runners (run 52863386257), new arrays of `Guid?` and
+  `decimal?`: 1,000 in 0.85 to 0.92 of the time on the EPYCs 7763 and 9V74 and Neoverse-N2, 0.95 to 1.00 on the Xeons;
+  32 in 0.91 and 0.92 on the 7763, 0.97 to 1.01 elsewhere.
   - Let a round hold up to seven vectors with their masks in registers: the flags of 20-byte slots return to their
     places after five (1,000 `Guid?`: 33,460 instructions, 90,095 with a mask loaded per vector, 41,708 for the scan and
     the copy).
@@ -193,9 +195,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   the clearing makes zero. Instructions a round, before #587 / its first form / now: `decimal?` (2 slots) 15 / 17 / 13,
   `Guid?` (4 slots) 27 / 26 / 19; cycles in llvm-mca's N2 model 4.5 / 6.0 / 4.1 and 8.0 / 10.5 / 7.4, most of the first
   form's register moves ([vectors.md](vectors.md#vector-loops), Arm64 `tbl`), which took 1.24 and 1.31 of the time on N2
-  (run 52664430690). M4, cycles against before #587: 1,000 `decimal?` 0.96, 1,000 `Guid?` 0.85, 32 of each 0.99 and
-  1.00. Owed a runner A/B on N2. Left out, as no operation less: the flag by `ld1r` or a scalar load, masks by `neg` and
-  `and`.
+  (run 52664430690). Now N2 writes 1,000 `decimal?` in 0.75 and 1,000 `Guid?` in 0.81 of the time before #587, 32 in
+  0.99 and 1.03 (run 52863386257, equal code up to 1.06); M4 0.96, 0.85, 0.99 and 1.00 of the cycles. Left out, as no
+  operation less: the flag by `ld1r` or a scalar load, masks by `neg` and `and`.
 
 - Keep the unaligned AVX2 nullable-slot stores on Haswell when the count puts them off the slot grid. With
   output pinned at phase 4 versus phase 0 of a cache line, 1,000 int slots took 182–183 versus 134–137 ns and
@@ -216,11 +218,13 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   period. Faster in the emulated x64 `decimal?[1000]` benchmark with AVX-512 and GFNI disabled. Array and list
   wire bytes matched the scalar slot reference across all adjacent-period flag patterns. Runner A/B 47032325512 on
   EPYC 7763: SerializeNullableDecimals 1.20x faster (now ahead of MemoryPack there, 1.43x LuminPack's time), the
-  reads and the `NinoNullable<decimal>` write on par. Since #587 every vector is loaded for itself and has a `vpermq` of
-  its own (five loads and three `vpermq` a period, where a `vperm2i128` joined two of four loads): 1,000 `decimal?` in
-  1.07 of the time on the EPYC 7763, 32 in 0.98 (run 52664430690, where equal code ranged up to 1.05). Do not build the
-  joined load into the pass: a period of the three forms is within 0.5 cycles in llvm-mca on Zen 2, Haswell, Skylake,
-  Ice Lake and Alder Lake, and on Zen 3, that EPYC, the joined ones are the slower (5.4 against 5.0).
+  reads and the `NinoNullable<decimal>` write on par. Since #587 only a run of up to four vectors looks its flags up
+  so; a longer one joins a round's flags in one register (`FlagsJoined`,
+  [Four-slot writes and short reads](#four-slot-writes-and-short-reads)). Count a 32-byte `vpermq` as two operations on
+  Zen 2 and 3, 1.27 cycles each, where `vperm2i128` is one and 1.0 (uops.info; llvm-mca has one for both). By the model
+  a period with a `vpermq` a vector was the faster on Zen 3; with nine shuffle operations where the one before #587 had
+  eight it wrote 1,000 `decimal?` in 619 → 657 ns and 32 in 17.1 → 19.2 on the EPYC 7763 (run 52863386257; 1.07 and
+  0.98 in run 52664430690).
 
 - Read a `NinoNullable<T>` collection's gap to MemoryPack's `T?` against the bytes and the L1 cache before tuning its
   copy: it is a plain copy of 2 x sizeof(T) an element, and once source and buffer pass the core's L1 the copy runs at
@@ -263,7 +267,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   (`vmovdqu8 {k}`) cannot skip absent lanes, the destination holds garbage that must become zeros. The JIT does
   not fold `Equals(x & m, 0)` into a two-operand `vptestmq x, m`. Arm64 timing: runners only (listings under qemu).
   Measured again and not kept (#270 stream, kernel harness, Xeon Emerald Rapids, 1,000 `long?` at a destination 4
-  bytes past an 8-byte boundary, minimum of five): the realigning copy (now `FlagLines`) 174-195 ns against a plain
+  bytes past an 8-byte boundary, minimum of five): the realigning copy (now `NinoLinesPass`) 174-195 ns against a plain
   copy's 118-119; the GFNI multiply with unaligned 64-byte stores 244-257, 32-byte vectors 302-336, the vector loaded 8
   bytes earlier with `vpternlogq` 323-345, destination-aligned stores with the flags permuted from two source loads
   (`vpermt2b`, the next step's load reused) 314-320, general registers a word at a time 658-692. `int?` 86 against
@@ -390,6 +394,8 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
 - Read `bool?` into new storage in one pass that checks flags and values while it copies; check storage in use first and
   then copy, so that a rejected run leaves it with the slots read up to its first invalid value (#587). One to three
   slots go as words read before anything is stored, so the storage may lie over them; four to seven as 8-byte words.
+  Return once a netstandard kernel has taken the whole run: those words read and write two bytes even for no slot,
+  behind the run and its storage (`KernelHookTests.NullableBoolReadsLeaveWhatLiesBehindTheirRun`).
   Evidence (M4, .NET 11, cycles of 8 reads, before → after):
 
   | slots | 2 | 4 | 8 | 100 | 1,000 |
@@ -491,7 +497,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   Where whole slots never lead to a line (a top-level run: 4 bytes of length into an 8-byte aligned array), clear
   each vector where it lies in the source and join the bytes of two consecutive results that fall on one line of
   the destination with one `vpermt2d` (index `j + head / 4`, built once a call; one uop on Ice Lake, Sapphire
-  Rapids and Zen 4, where `vpermt2b` is three): `FlagLines`, for slots of 8, 16 and 24 bytes since #587, every store
+  Rapids and Zen 4, where `vpermt2b` is three): `NinoLinesPass`, for slots of 8 and 16 bytes, every store
   but the first and the last two aligned. 1,000 elements, three interleaved processes a build, ns, 68291cde
   (the buffer lead) / c1ccaebf / this, misaligned phases: `long?[]` 250 / 250 / 191, `Vec3?[]` 270 / 270 / 207,
   `List<long?>` 234-250 / 250 / 193, a class with that list second 234-256 / 250 / 195, `int?[,]` 122 / 122 / 114,
@@ -584,21 +590,28 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   gain for a second mechanism). Runner A/B 43739748813 (56346978): RawNullables serialize 3,293 to 1,299 ns on EPYC
   7763 and 3,091 to 2,396 on Neoverse-N2, unchanged on the VBMI CPUs; still 1.6x and 4.1x MemoryPack's there.
   Since then three operations a vector with the period's tables in registers (the multiplication bullet above).
-- Keep the realigning step (`FlagLines`) for `int?` runs behind a 4-byte length; never replace its dword permutation
-  with two unaligned loads a vector (the vector at the destination's line and the one 4 bytes before it, whose value
-  dwords give each value its flag: a subtraction from zero and one ternary logic, no shuffle). Why: both loads straddle
-  cache lines, which costs more than the permutation saves. Evidence (#270, local AVX-512 Xeon, 1,000 `int?`): the
-  kernel alone took 131 to 174 ns against 122 to 126 for the whole `Serialize` through it (a plain copy of the
-  8,000 bytes about 96). The gap left on the VBMI runners (6975P 86 against MemoryPack's 59 ns, run 43739748813) is
-  the clearing itself.
-  - Clear a line with `vpermt2d`, `vpshufb` and `vgf2p8mulb`, not with the flag's bit shifted over its lane. The pass's
-    first form (two shifts and a `vpternlogd` behind the `vpermt2d`) was one operation more a line: `int?[1000]` took
-    1.20 of the time on Zen 4 and 1.24 to 1.29 on the Xeons 6975P and 6973P, `long?[1000]` 1.25 and 1.19 to 1.21 (run
-    52664430690), though llvm-mca, which spreads operations over the ports ideally, gives both forms the same cycles.
-  - Take lines for every slot of 8 to 24 bytes made of 4-byte lanes. A step whose slots do not tile a lane loads each
-    vector twice and joins two shuffles, a line loads it once: 16 `Guid?` 30 instructions instead of 39 and 7.5 cycles
-    instead of 10 (llvm-mca, Zen 4 and 5; level on Sapphire Rapids). Below 24 lines such a run starts at its own phase,
-    as the vector in front of the first line costs more than aligned stores save (break-even estimated at 12 to 18).
+- With AVX-512 store a run of `int?` or `long?` in whole lines wherever it lies (`NinoLinesPass`): each vector through
+  the slots' own step as it lies (`FlagsWithin`: `vpshufb`, `vgf2p8mulb`), then two results joined to a line by one
+  `vpermt2d`, four results and then four line stores a round. Never replace that permutation with two unaligned loads a
+  vector (the vector at the destination's line and the one 4 bytes before it, whose value dwords give each value its
+  flag: a subtraction from zero and one ternary logic, no shuffle). Why: both loads straddle cache lines, which costs
+  more than the permutation saves. Evidence (#270, local AVX-512 Xeon, 1,000 `int?`): the kernel alone took 131 to 174
+  ns against 122 to 126 for the whole `Serialize` through it (a plain copy of the 8,000 bytes about 96). The gap left on
+  the VBMI runners (6975P 86 against MemoryPack's 59 ns, run 43739748813) is the clearing itself.
+  - Join results; do not look the flags up across two vectors (`FlagLines`) where slots tile a line. The same
+    operations in the other order (`vpermt2d` of two raw vectors first, each result stored as it is made) wrote
+    `int?[1000]` in 97 → 107 ns and `long?[1000]` in 189 → 213 on the EPYC 9V74, `int?[1000]` in 76.5 → 81 on the Xeon
+    6973P and 113 → 120 on the 8370C (run 52863386257). One operation more, the flag's bit shifted over its lane (two
+    shifts and a `vpternlogd` behind the `vpermt2d`), took 1.20 and 1.25 of the time on Zen 4, 1.24 to 1.29 and 1.19 to
+    1.21 on the Xeons 6975P and 6973P (run 52664430690). llvm-mca, which spreads operations over the ports ideally,
+    gives all three the same cycles: a line's 512-bit operations leave a Zen 4's pipes no spare cycle, so count them and
+    keep the order that a runner proved. The joined results are back since that run (owed a runner A/B).
+  - Take `FlagLines` for slots of 12, 20 and 24 bytes, which tile no line. A step whose slots do not tile a lane loads
+    each vector twice and joins two shuffles, a line loads it once: 16 `Guid?` 30 instructions instead of 39 and 7.5
+    cycles instead of 10 (llvm-mca, Zen 4 and 5; level on Sapphire Rapids). Below 24 lines such a run starts at its own
+    phase, as the vector in front of the first line costs more than aligned stores save (break-even estimated at 12 to
+    18). Against the loops before #587 (run 52863386257): `decimal?` 0.83 of the time on the 9V74, 0.90 on the 6973P and
+    1.07 on the 8370C for 32 (equal code there up to 1.07), 0.89 to 0.98 for 1,000; `Guid?` 1.00 to 1.05.
   - Keep the way to the first line short: it is the same for 64 slots as for 1,000. Zen 5's whole loss was about 30
     cycles a run (run 52664430690: 8.5 ns on the 125 lines of `int?[1000]`, 9.4 on the 250 of `long?[1000]`). Look a
     phase up in a packed `ulong` and scale it by a constant (the loop's first tables wait for it, and a 32-bit division
@@ -607,8 +620,8 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
     choose, hold the step of the short runs and that of the lines in one object (`NinoRoundPass`' `TFew`): a second pass
     in front took 7 of the 49 cycles of 32 `decimal?` (Zen 4), as the first tables waited for one more pointer. llvm-mca
     over the whole traced run, cycles over the code before #587 on Zen 5, Sapphire Rapids and Ice Lake, first form →
-    now: 1,000 `int?` 40 → 17, 46 → 13, 92 → 10; 64 `int?` 28 → 11, 32 → 13, 94 → 12; 32 `decimal?` 38 → 2, 25 → -9,
-    105 → 4. These three are owed a runner A/B.
+    `FlagLines` for all: 1,000 `int?` 40 → 17, 46 → 13, 92 → 10; 64 `int?` 28 → 11, 32 → 13, 94 → 12; 32 `decimal?` 38 →
+    2, 25 → -9, 105 → 4.
 - Write a `T?` run that no pass takes (without AVX-512 VBMI and GFNI, since #587 slots of 19, 21 to 23, 25 to 31 and
   from 33 bytes on, whose flags lie further back than the 16 bytes before a vector's lane) an element at a time
   (`NinoNullables.CopyPieces`): its whole vectors of 64, 32 or 16 bytes, then one more vector that runs at most 12 bytes
@@ -660,12 +673,12 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   and runner 49271269663 measured 1.14 on N2 for decimals. Since #587 the driver lines up the array's side of a run (a
   write's loads, a read's stores) from a round and 1,024 bytes on, with its paired loads and stores: on N2 that neither
   won nor lost much, 1,000 `int?` and `long?` in 1.04 and 1.03 of the time for writes and 1.01 and 0.99 for reads (run
-  52664430690). The writes' share is 0.17 cycles a 64-byte round at both sizes, for the same operations with the first
-  two stores in front of the second two loads; no cause proven: llvm-mca's N2 model gives either order 6.0 cycles with
-  both vector pipes full, so only an N2 run of the other order can tell (`NinoRoundPass.Ahead` loads a round first only
-  for steps that carry, and its `Load` takes one place for all where a round shares its table: right for the table,
-  wrong for the values). On Apple, the decimal write went from 381 to 339 ns, while the `ld3`/`st3` trial took
-  957–975 ns.
+  52664430690). Write a round with its four loads first and its four stores last (`NinoRoundPass.Four`, for steps that
+  neither look back nor carry): with the first two stores in front of the second two loads the same 16 instructions
+  wrote 1,000 `int?` in 191 → 198 ns and 1,000 `long?` in 382 → 394, about 0.17 cycles a 64-byte round at both sizes
+  (N2, 1.03 to 1.04 in both runs, 52664430690 and 52863386257). llvm-mca's N2 model gives either order 6.0 cycles with
+  both vector pipes full, so this one is owed a runner A/B. Leave what is checked in pairs: N2 reads both level that
+  way. On Apple, the decimal write went from 381 to 339 ns, while the `ld3`/`st3` trial took 957–975 ns.
 - Fuse flag, padding and absent-value handling into the word copy when SIMD is disabled and the little-endian
   8-, 16- or 24-byte slot matches memory. Otherwise the fallback copies or masks the whole span before clearing
   absent values in a second pass. On Apple Arm64 with intrinsics off, the 1,000-item int and decimal writes fell
@@ -681,7 +694,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   On Haswell the compare loop for int, long and Vec3 was 26–49% slower at the tested nonzero destination phases.
   Splitting each store into two 128-bit stores was 33–62% slower at those phases.
 - Count the realignment separately from the AVX-512 GFNI conversion. Int, long and Vec3 need one load,
-  `vpshufb`, `vgf2p8mulb` and one store per 64 bytes. `FlagLines` adds `vpermt2d` per line and a register
+  `vpshufb`, `vgf2p8mulb` and one store per 64 bytes. `NinoLinesPass` adds `vpermt2d` per line and a register
   move per four lines. The int compare prototype cross-compiled to a load, `vpandq`, `vptestmq`,
   a zero-masked `vpandq` and a store, before any realignment. It substitutes three operations for the two GFNI
   operations. With realignment in both modeled loops, Granite Rapids stayed at 2.0 cycles per 64 bytes, including
@@ -728,9 +741,19 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   runs no pass takes has the shorter ones). M4, .NET 11, cycles of 8 `Guid?` writes: 8 slots 135 → 156, 16 184 → 204,
   32 310 → 315, 100 863 → 861 (26 instructions for 80 bytes against 27; now 19, "Writes" has the round's first and last
   vector). Runners on that first form, 32 and 1,000 slots (run 52664430690): 1.32 and 1.31 on Neoverse-N2 (the register
-  moves, [vectors.md](vectors.md#vector-loops)), 0.98 to 1.04 with AVX-512, 1.12 and 1.06 on the EPYC 7763, whose ranges
-  overlap those of equal code. AVX2 takes a second `pshufb` where the group took a `vpblendd`, and still 39
-  instructions for eight slots against 46: no better step found.
+  moves, [vectors.md](vectors.md#vector-loops)), 0.98 to 1.04 with AVX-512, 1.12 and 1.06 on the EPYC 7763.
+  - With 32-byte vectors join a round's flags in one register and look every vector up in that one (`FlagsJoined`,
+    `INinoVectors.Join`: raw slots of 12, 20 and 24 bytes, whose only flag is their first byte). The first bytes of a
+    round's slots lie at different dwords modulo 32, so blends by constants (`vpblendd`) put them all in one register;
+    `vperm2i128`, a shift and `vpblendw` put those of the other lane 2 bytes behind each; one `vpshufb` a vector then
+    finds each byte's flag. No vector is loaded twice, and five tables do where two lookups a vector took ten.
+    Instructions a round, before #587 / its first form / now: eight `Guid?` 52 / 39 / 31, four `decimal?` 18 / 19 / 21,
+    of which on Zen 3 8 / 9 / 5 take one of the two shuffle pipes (a blend takes any of the four). Cycles a round in
+    llvm-mca, Zen 3 and Skylake: `Guid?` 10.1 / 7.6 / 6.6 and 11.1 / 10.1 / 8.1, `decimal?` 5.4 / 5.1 / 3.8 and 6.1 /
+    6.1 / 5.3. Owed a runner A/B.
+  - Start a run of fewer than ten such rounds with a round, not with a vector up to the first boundary: 32 `Guid?` (640
+    bytes, rounds of 160) were that vector, three rounds and a fourth that ended with the run and loaded its ten tables
+    again, 18.3 → 21.4 ns on the EPYC 7763 (run 52863386257). Ten is an estimate, owed the same A/B.
 - (Before #587.) Group four raw 20-byte slots into five 16-byte loads and stores. Arm64 uses a two-register table
   lookup where flags come from different vectors. Use one `vpblendd` on AVX2 or `shufps` on SSSE3
   to put both flags where one `pshufb` can reach them. A 16-byte `palignr` window cannot contain two

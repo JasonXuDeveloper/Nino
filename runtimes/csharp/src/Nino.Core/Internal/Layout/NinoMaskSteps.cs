@@ -92,6 +92,48 @@ namespace Nino.Core.Internal
     }
 
     /// <summary>
+    /// Elements of 12, 20 or 24 bytes under one flag, their first byte, in rounds of 32-byte vectors: no two flags of a
+    /// round lie as far into their vectors, so one vector has them all where they were, and a shuffle of it gives any of
+    /// the round's its own. A flag may be in the vector before: looked up in each vector alone it takes a second load, or a
+    /// second table and lookup.
+    /// </summary>
+    internal readonly struct FlagsJoined : IVectorStep<Vector256<byte>, OneTableJoined>
+    {
+        // A bit for each place up to a vector where rounds can start: with an element, or a whole vector into the run, which
+        // is what a side that lies on a boundary already asks for.
+        private readonly ulong _starts;
+
+        public FlagsJoined(int length)
+        {
+            ulong starts = 1UL << Vector256<byte>.Count;
+            for (int at = 0; at < Vector256<byte>.Count; at += length)
+                starts |= 1UL << at;
+            _starts = starts;
+        }
+
+        public nuint Reach => 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public nuint ReachAt(nuint at, nuint reach) => 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool StartsAt(nuint at) => (_starts >> (int)at & 1) != 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public nuint Phase(nuint at) => 0;
+
+        /// <param name="before">The round's flags.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> Apply(Vector256<byte> value, Vector256<byte> before, Vector256<byte> table,
+            Vector256<byte> second, bool taken, int end)
+        {
+            var ops = default(NinoVectors256);
+            var flags = ops.Shuffle(before, table);
+            return taken ? ops.LessTimes(value, flags) : ops.Times(value, flags);
+        }
+    }
+
+    /// <summary>
     /// A value lies its own size behind its flag, so the vector loaded that much earlier has the flag of each byte in the
     /// byte's own lane, wherever in an element the lane starts.
     /// </summary>

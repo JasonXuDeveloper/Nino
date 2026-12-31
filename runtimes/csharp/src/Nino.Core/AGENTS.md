@@ -489,7 +489,7 @@ NinoMaskPass.cs              NinoMaskPass: one layout's way through NinoVectorPa
                              values of absent nullables (ForAbsent) and for checking both in what was read (ForSlots,
                              ForBoolSlots): its step, round and tables, and the width it runs in
 NinoMaskSteps.cs             its steps: padding cleared, and where a vector finds the flags of its bytes (FlagsWithin,
-                             FlagsPermuted, FlagsBefore, FlagsAcross, FlagLines)
+                             FlagsPermuted, FlagsJoined, FlagsBefore, FlagsAcross, FlagLines)
 NinoMask.cs                  NinoMask: padding, and Nullable values without one, cleared while copying values to the wire
                              (vector masks, 8-byte words; CopyCleared: both in one pass with AVX-512 VBMI and GFNI)
 ObjectFields.cs              an object's fields at byte offsets
@@ -519,9 +519,9 @@ NinoVectorPass.cs            the one way over whole vectors that changes or chec
 NinoPairPass.cs              its short runs: up to four vectors from both ends without a loop; longer ones in pairs that
                              load their tables, the first vector on a boundary and the last pair overlapping
 NinoRoundPass.cs             its long runs: rounds with their tables in registers, the last round or its last two vectors
-                             ending with the run; the step of its short runs may be another (FlagLines)
-NinoLinesPass.cs             the rounds that store whole cache lines (FlagLines) for elements that tile one, and which
-                             long runs take them or those of the elements' own step
+                             ending with the run; the step of its short runs may be another (FlagLines, FlagsJoined)
+NinoLinesPass.cs             the long runs of elements that tile a cache line, stored a whole line at a time wherever they
+                             lie (two results of their step joined), and which of them take the step's rounds instead
 NinoVectorPolicies.cs        what a pass is made of: the step (IVectorStep: what becomes of a vector), what the loops load
                              and keep for it (StepTraits), the mode (PassMode: stored, kept, checked) and the round
 NinoKernelHook.cs            registered native function pointers and call thresholds for Burst and WebGL

@@ -51,7 +51,8 @@ namespace Nino.Core.Internal
         /// The same for a pass that checks: whether the run is valid, which is known when all of it has been copied.
         /// </summary>
         // The outcome comes back in the run's size, whose address the pass gets in its place: one more argument would go
-        // over the stack on Windows, and the writes' last call would be no jump there.
+        // over the stack on Windows, and the writes' last call would be no jump there. The pass writes it only for a run
+        // that is not valid: the test below reads what is stored here, not a store that waits for the run's last vector.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public unsafe bool TryCopy(ref byte destination, ref byte source, nuint total)
         {

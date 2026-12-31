@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 #if NET8_0_OR_GREATER
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.Arm;
@@ -87,6 +88,13 @@ namespace Nino.Core.Internal
         /// 3), each 16 bytes by their own. Arm64's, which looks no flag up for it.
         /// </summary>
         TVector TimesLane(TVector value, TVector flags, int lane);
+
+        /// <summary>
+        /// The flags of a round of 12-, 20- or 24-byte elements, their first bytes, in one vector: where they lie in their
+        /// own, at byte 0, 4, 8 or 12 of a 16-byte lane, and in the other lane 2 bytes behind that. A round has three
+        /// <paramref name="vectors"/>, or five for 20 bytes; of 1 the flags in <paramref name="v0"/>. For 32-byte vectors.
+        /// </summary>
+        TVector Join(TVector v0, TVector v1, TVector v2, TVector v3, TVector last, int vectors);
 
         /// <summary>The first byte of <paramref name="value"/> in every byte.</summary>
         TVector First(Vector128<byte> value);
@@ -236,6 +244,11 @@ namespace Nino.Core.Internal
                 return AdvSimd.MultiplyBySelectedScalar(value.AsUInt32(), flags.AsUInt32(), 2).AsByte();
             return AdvSimd.MultiplyBySelectedScalar(value.AsUInt32(), flags.AsUInt32(), 3).AsByte();
         }
+
+        // No step of this width joins.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> Join(Vector128<byte> v0, Vector128<byte> v1, Vector128<byte> v2, Vector128<byte> v3,
+            Vector128<byte> last, int vectors) => v0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector128<byte> First(Vector128<byte> value) =>
@@ -419,6 +432,37 @@ namespace Nino.Core.Internal
                 default(NinoVectors128).TimesLane(value.GetUpper(), flags.GetUpper(), lane));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> Join(Vector256<byte> v0, Vector256<byte> v1, Vector256<byte> v2, Vector256<byte> v3,
+            Vector256<byte> last, int vectors)
+        {
+            // The 32-bit lanes that elements start with in each vector but the first.
+            var flags = v0;
+            if (vectors == 3)
+                flags = Blend(Blend(flags, v1, 0b1001_0010), last, 0b0010_0100);
+            else if (vectors == 5)
+                flags = Blend(Blend(Blend(Blend(flags, v1, 0b1000_0100), v2, 0b0001_0000), v3, 0b0100_0010), last,
+                    0b0000_1000);
+            // Every other 16 bits from the other lane.
+            if (Avx2.IsSupported)
+                return Avx2.Blend(flags.AsInt16(), Avx2.ShiftLeftLogical(Avx2.Permute2x128(flags, flags, 1).AsInt32(), 16)
+                    .AsInt16(), 0b1010_1010).AsByte();
+            return (flags.AsUInt32() & Vector256.Create(0xFFFFu) |
+                Vector256.Create(flags.GetUpper(), flags.GetLower()).AsUInt32() << 16).AsByte();
+        }
+
+        /// <summary>The 32-bit <paramref name="lanes"/> of <paramref name="right"/>, a bit for each, the others of
+        /// <paramref name="left"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector256<byte> Blend(Vector256<byte> left, Vector256<byte> right, [ConstantExpected] byte lanes)
+        {
+            if (Avx2.IsSupported)
+                return Avx2.Blend(left.AsInt32(), right.AsInt32(), lanes).AsByte();
+            var bits = Vector256.Create(1, 2, 4, 8, 16, 32, 64, 128);
+            return Vector256.ConditionalSelect(Vector256.Equals(Vector256.Create((int)lanes) & bits, bits).AsByte(), right,
+                left);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<byte> First(Vector128<byte> value) =>
             Avx2.IsSupported ? Avx2.BroadcastScalarToVector256(value) : Vector256.Create(value.ToScalar());
 
@@ -579,6 +623,11 @@ namespace Nino.Core.Internal
         public Vector512<byte> TimesLane(Vector512<byte> value, Vector512<byte> flags, int lane) =>
             Vector512.Create(default(NinoVectors256).TimesLane(value.GetLower(), flags.GetLower(), lane),
                 default(NinoVectors256).TimesLane(value.GetUpper(), flags.GetUpper(), lane));
+
+        // No step of this width joins: a permutation of two registers finds a line's flags (FlagLines).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<byte> Join(Vector512<byte> v0, Vector512<byte> v1, Vector512<byte> v2, Vector512<byte> v3,
+            Vector512<byte> last, int vectors) => v0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<byte> First(Vector128<byte> value) =>

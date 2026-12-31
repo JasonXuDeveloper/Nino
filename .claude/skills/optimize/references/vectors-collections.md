@@ -170,8 +170,9 @@ queues](#priority-queues).
   three-register table holds a group (one side twice the other; 1, 2, 4 or 8 bytes the smaller) or, from 4 bytes the
   smaller, AVX-512's permutes do (`PairLines`): 16 pairs of 4 and 8 bytes are 3 loads, 4 `vpermt2d` and 3 stores there,
   one by one 32 loads and 32 stores, 16 cycles at two stores a cycle. #587's loop of four wrote `SortedList<long, int>`
-  in 1.12 of the time on the Xeon 6975P for the same loads and stores (run 52664430690); the groups are owed a runner
-  A/B (crossgen2 listings and tests in software only). A shuffle for any two
+  in 1.12 of the time on the Xeon 6975P for the same loads and stores (run 52664430690); the groups write it in 0.40 on
+  the 6973P, 0.41 on the EPYC 9V74 and 0.67 on the 8370C, and read it in 0.73, 0.67 and 0.81 (run 52863386257; level on
+  the 7763, which has no AVX-512). A shuffle for any two
   sizes loses nearly everywhere. A/B 48868841939: mixed 4+8 and 8+4 writes with it were 0.39–0.48x on x64 and 2.47–2.49x
   with the table on Neoverse-N2, and a 2+8 write 0.72x there, whose group needs five output vectors. A/B 48924007546:
   the two mixed-width reads lost on AMD, where the plan loads source windows and masks per output lane, runs `pshufb`

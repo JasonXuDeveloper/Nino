@@ -423,6 +423,22 @@ public unsafe class KernelHookTests
     }
 
     [TestMethod]
+    public void NullableBoolReadsLeaveWhatLiesBehindTheirRun()
+    {
+        // The hook takes every slot: the one behind them, on the wire and in the storage, belongs to something else.
+        const int count = 40;
+        var bytes = new byte[2 * (count + 1)];
+        Array.Fill(bytes, (byte)1);
+        var storage = new bool?[count + 1];
+        var reader = new Reader(bytes);
+        NinoKernels.Register(ScalarKernels.Create());
+        NinoNullables<bool>.ReadPrechecked(storage.AsSpan(0, count), ref reader);
+        Assert.AreEqual(count, ScalarKernels.BoolPrefix);
+        Assert.AreEqual(2, reader.Remaining);
+        CollectionAssert.AreEqual(Enumerable.Repeat<bool?>(true, count).Append(null).ToArray(), storage);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void NullableBoolOverlappingReadsKeepScalarOrder(bool destinationAfterSource)

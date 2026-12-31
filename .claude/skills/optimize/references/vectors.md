@@ -48,6 +48,16 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
   [jit.md](jit.md), "Startup"), and read the listing of each instance: a mode that costs the plain copy an instruction
   a round is not free. The driver's rounds are 12 to 13 instructions for four masked vectors on x64 AVX2 where the loop
   written out had 12.
+  - Compare the listings of every case, method by method, after a change to the driver for one step: the tests see the
+    same bytes, and a count of calls and stack accesses the same method. Loading a round first for one step (`Ahead`, a
+    property) took the memory operand from the `vpor` and `vpand` of all others: x64 folds a load into its use only
+    where the test around it is gone when the JIT reads the IL, so the check of bools and of values had four
+    instructions more a round and the write of padded structs two to four. The size of the traits beside the property in
+    the `if` brought them back (`NinoPairPass.One`; #587, listings of the 5,100 methods of the benchmark's cases).
+    On Arm64 not every difference that repeats is the source's: the JIT makes the address of one class's state from
+    another's within 4 KB of it (`add x0, x24, #0xC50`, then `ldapr`), so a build with more types moves the code of
+    others. Of 47 methods that differed in each of three dumps a side 27 were equal once that base and its register
+    were taken out.
 - Index through a ref to the first element and `Unsafe.Add` behind the one length check that makes it safe; validate a
   pooled array's exact element type through a span before storing through a byref.
 - Reuse a length proof already made (fixed-stride arrays, lists opened at the exact count, the nullable reader,
@@ -178,7 +188,9 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
     moves in 26 instructions, one of `decimal?` 3 in 17; on N2 they took 1.31 and 1.24 times the time of the loops
     before (run 52664430690), on the M4 0.89 and 0.99 of the cycles. Loaded first, with one lookup less, 20 and 14
     instructions and no move: 7.5 and 4.5 cycles a round in llvm-mca's N2 model against 10.5 and 6.0, the loops before
-    #587 8.0 and 4.5 (owed a runner A/B).
+    #587 8.0 and 4.5; N2 took 0.81 and 0.75 of the time of those for 1,000 slots (run 52863386257). A write whose
+    vectors share one table loads all four first and stores all four last as well, a read does not
+    (`NinoRoundPass.Four`, [vectors-nullable.md](vectors-nullable.md), "On Arm64 multiply by the flag").
 - Give an operation whose two results share their work both results at once (`out low, out high`): as two methods that
   each did both AVX2 unpacks, a pair zip relied on the JIT to join them and kept two register copies a round (14
   instructions against 12, `INinoVectors.Zip`, #587).

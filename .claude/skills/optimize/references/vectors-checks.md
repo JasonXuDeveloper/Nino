@@ -69,7 +69,23 @@ ranges](#value-ranges).
   costs as much (M4, 100 bools: 1.09 → 1.72 ms into a new array, 1.04 → 2.14 ms into storage in use); it is taken now
   because the pass is the one flag kernel and most of its first use could be cut (`jit.md`, "Startup"). Evidence (M4,
   .NET 11, cycles of eight reads against the kernel of its own before): 100 bools into a new array 240 → 276 to 295,
-  1,000 1,104 → 1,196; into storage in use 100 318 → 291, 1,000 1,201 → 807 (#587).
+  1,000 1,104 → 1,196; into storage in use 100 318 → 291, 1,000 1,201 → 807 (#587). 1,000 into a new array read in 1.04
+  of the time on the EPYCs 7763 and 9V74 (7 cycles a read, with vectors of 32 bytes and of 64) and 1.045 on Neoverse-N2
+  (15), level on the Xeons (run 52863386257). It is not the loop, which has the same operations, but what surrounds it,
+  about 197 instructions a run against 175 with AVX2 and 148 operations on the vector pipes against 130 on Arm64: what
+  the rounds leave takes a whole one more, cleared and gathered again, where single vectors took it before.
+- Let a checking pass write its outcome only for a run that is not valid (`NinoRoundPass.CopyMany`). Written behind the
+  last vector for every run, the caller loads it and branches on it, and that load waits for the store. Owed a runner
+  A/B: an M4 read 1,000 bools in the same cycles with and without it, 1.02 of those before #587.
+- Send more than two vectors that the rounds leave through the loop once more, where one mask serves them all too, and
+  time a change to a pass's end on reads that allocate, not only on the copy. Ended straight with the round's first two
+  and last two vectors, one vector and one join fewer, an M4 read 1,000 `int?` into a new list in 1.12 of the cycles
+  and 1,000 `long?` in 1.04 to 1.05, bools level (.NET 11, three processes a side; taken back). Into a list that exists
+  the same code was level. The loads and stores are the same in the same order, and moving the code (six places) or the
+  data (eight) changed nothing, so the cause is not known. Gathering once for the rounds and the one that closes them,
+  where both start with an element, was not worth its condition in the shared loop: 5 instructions fewer with AVX2 in
+  one run of four and 9 vector operations on Arm64 (4 of 112 cycles by the model of Neoverse-N2), and an M4 read 1,000
+  bools in the same cycles.
 - Use the checked raw-array entry for fresh bool arrays. Read the length and bound the payload before allocating,
   and publish the new storage only after the checked copy returns. The plain list similarly fills private storage
   before publication. For a reused list, check first so a rejected byte cannot change its contents or count.
