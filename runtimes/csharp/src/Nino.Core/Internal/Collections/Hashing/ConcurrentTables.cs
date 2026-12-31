@@ -431,40 +431,63 @@ namespace Nino.Core.Internal
 
         /// <summary>
         /// The nodes of one table's buckets in enumerator order. Nothing more than this is alive over the loop of a
-        /// write: with one value more (the key's offset, an address and an end for the buckets) x64 kept the walk's
-        /// place in the stack, 2 to 5 loads and stores a pair. The index has the native size, since Apple's CPUs take
-        /// a cycle to copy a 32-bit register (1,000 pairs of <c>int</c>: 3,150 cycles, now 2,650).
+        /// write: with one value more (the key's offset, an address or an end for the buckets kept here) x64 kept the
+        /// walk's place in the stack, 2 to 5 loads and stores a pair. The place is a byte offset of the native size:
+        /// one addition a bucket, and Apple's CPUs take a cycle to copy a 32-bit register.
         /// </summary>
         private struct BucketNodeWalk<TLink> : INinoNodeWalk where TLink : struct, NinoNodes.IPairLink
         {
             private readonly object _buckets;
             private readonly TLink _link;
             private object _node;
-            private nint _next;
+            private nint _at;
 
-            public BucketNodeWalk(object buckets, TLink link) =>
-                (_buckets, _link, _node, _next) = (buckets, link, null, 0);
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ref byte TakeValue()
+            public BucketNodeWalk(object buckets, TLink link)
             {
-                object node = _node;
-                nint next = _next;
-                for (; node == null; next++)
-                {
-                    if ((int)next == Unsafe.As<object[]>(_buckets).Length)
-                        return ref Unsafe.NullRef<byte>();
-                    // Published with a release: what is read through it needs no acquire.
-                    node = Unsafe.Add(ref ObjectFields.At<object>(_buckets, ElementsAt), next);
-                }
-
-                _next = next;
-                _node = _link.Next(node);
-                return ref _link.Value(node);
+                _buckets = buckets;
+                _link = link;
+                _node = null;
+                _at = ElementsAt;
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ref byte Key(ref byte value, nint offset) => ref _link.Key(ref value, offset);
+            public bool TryTake(out object node)
+            {
+                // Asked for on every way through a loop, so that the JIT takes it out of it.
+                nint end = ElementsAt + (nint)Unsafe.As<object[]>(_buckets).Length * IntPtr.Size;
+                if (_node != null)
+                {
+                    node = _node;
+                }
+                else
+                {
+                    // A local of the scan's own: where the loop has no register for the walk's place, x64 stored and
+                    // loaded it for each empty bucket, 30 of them in a small dictionary (one pair of an int and a
+                    // string: 248 cycles, 99 so). A for, not a do: once most tables had been full, the JIT moved a do's
+                    // test of the end out of the loop, a second taken jump for each empty bucket (one polymorphic value
+                    // on Arm64: 1.4 times the cycles).
+                    nint at = _at;
+                    node = null;
+                    for (; node == null; at += IntPtr.Size)
+                    {
+                        if (at == end)
+                            return false;
+                        // Published with a release: what is read through it needs no acquire.
+                        node = ObjectFields.At<object>(_buckets, at);
+                    }
+
+                    _at = at;
+                }
+
+                _node = _link.Next(node);
+                return true;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte Value(object node) => ref _link.Value(node);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public ref byte Key(object node, nint offset) => ref _link.Key(node, offset);
         }
 
         /// <summary>A node of values without references, over which no code is shared: the JIT folds its offsets.</summary>
@@ -478,10 +501,8 @@ namespace Nino.Core.Internal
                 ref Unsafe.As<TValue, byte>(ref Unsafe.As<Node<TKey, TValue>>(node)._value);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public ref byte Key(ref byte value, nint offset) =>
-                // Negative: an nint, since Mono drops the sign of an int here.
-                ref Unsafe.AddByteOffset(ref value,
-                    (nint)WordOffsets<TKey, TValue>.Key - WordOffsets<TKey, TValue>.Value);
+            public ref byte Key(object node, nint offset) =>
+                ref Unsafe.As<TKey, byte>(ref Unsafe.As<Node<TKey, TValue>>(node)._key);
         }
 
         /// <summary>Writes the pairs of a dictionary whose chains can be read (<see cref="Plan{TKey,TValue}.Chained"/>).

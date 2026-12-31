@@ -422,11 +422,29 @@ namespace Nino.Core.Internal
 
         private Reader _reader;
         private NinoGather<T>.Chunk _chunk;
-        // Elements in all, those read when the chunk is used up, and what an index is past its place in the chunk's array.
+#if NET8_0_OR_GREATER
+        // The first element: of the chunk, or in the data where all have a fixed size.
+        private ref T _first;
+#endif
         private readonly int _length;
-        private int _end, _shift;
         // Whether these are so many pairs or tuples: a field, as shared code looks the formatter's own up each time.
         private readonly bool _manyStrings;
+
+        // The elements read into the chunk at a time, a power of two, less one: so the index alone says an element's
+        // place and where the next part begins. A constant; what this struct keeps is loaded from the stack.
+        private static int PartMask
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                int part = NinoGather<T>.Length;
+                part |= part >> 1;
+                part |= part >> 2;
+                part |= part >> 4;
+                part |= part >> 8;
+                return part >> 1;
+            }
+        }
 
         // The wire bytes of an element read on its own, or 0: a JIT-time constant.
         private static int Size
@@ -437,6 +455,22 @@ namespace Nino.Core.Internal
                 : Math.Max(NinoBlocks.ItemSize<T, TFormatter>(), 0);
         }
 
+        /// <summary>Whether <see cref="Next(int, ref T)"/> gives any element at any time, not only the one that
+        /// follows: a JIT-time constant.</summary>
+        public static bool AnyOrder
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => Size != 0;
+        }
+
+        /// <summary>Whether an element is its bytes as they lie, which any CPU loads from any address: a JIT-time
+        /// constant.</summary>
+        public static bool Loads
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => NinoTreeInput<T>.ReadsRaw<TFormatter>() && (NinoUnsafe.Is64Bit || Unsafe.SizeOf<T>() <= 4);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public NinoReads(int length, scoped ref Reader reader)
         {
@@ -444,14 +478,28 @@ namespace Nino.Core.Internal
             reader.CopyTo(ref _reader);
             _chunk = null;
             _length = length;
-            _end = _shift = 0;
             _manyStrings = typeof(T).IsValueType && RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
                 length >= ManyStrings && NinoKind<TFormatter>.Cursor;
+            ref byte first = ref Unsafe.NullRef<byte>();
             if (Size != 0)
-                reader.ReadElements(length, Size);
+                first = ref reader.ReadElements(length, Size);
+#if NET8_0_OR_GREATER
+            _first = ref Unsafe.As<byte, T>(ref first);
+#endif
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot ||
+                RuntimeHelpers.IsReferenceOrContainsReferences<T>() && typeof(T).IsValueType && _manyStrings &&
+                NinoKind<TFormatter>.Cursor)
+                ReadChunk(0);
         }
 
-        /// <summary>Element <paramref name="i"/>: called once for each, in order.</summary>
+        /// <summary>The number of elements.</summary>
+        public readonly int Length
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => _length;
+        }
+
+        /// <summary>Element <paramref name="i"/>: called once for each, in order (<see cref="AnyOrder"/>).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public T Next(int i)
         {
@@ -460,7 +508,19 @@ namespace Nino.Core.Internal
             return item;
         }
 
-        /// <summary>Element <paramref name="i"/>, into its place.</summary>
+        // One expression with no call in it: the JIT evaluates it where the caller uses it, a call's part before the
+        // caller's statement (as an argument of new: the value or its address then lives over the allocation).
+        /// <summary>Element <paramref name="i"/> where <see cref="Loads"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public T Load(int i) =>
+#if NET8_0_OR_GREATER
+            Unsafe.ReadUnaligned<T>(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref _first, (nint)(uint)i)));
+#else
+            Unsafe.ReadUnaligned<T>(ref Unsafe.Add(ref _reader.Peek(), (nint)(uint)i * Unsafe.SizeOf<T>()));
+#endif
+
+        /// <summary>Element <paramref name="i"/>, into its place. Where the elements come from a chunk, the last one of
+        /// a part reads the next part as well, so it throws where one of those is rejected.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Next(int i, ref T item)
         {
@@ -469,28 +529,41 @@ namespace Nino.Core.Internal
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot ||
                 RuntimeHelpers.IsReferenceOrContainsReferences<T>() && typeof(T).IsValueType && _manyStrings)
             {
-                if (i == _end && (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() || NinoKind<TFormatter>.Cursor))
-                    ReadChunk();
-                item = Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_chunk.Array), i - _shift);
+#if NET8_0_OR_GREATER
+                item = Unsafe.Add(ref _first, i & PartMask);
+#else
+                item = Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_chunk.Array), _chunk.Start + (i & PartMask));
+#endif
+                // The next part ahead of its first element: the element's place is done with by now, and the loop
+                // keeps nothing over the call that it does not keep anyway.
+                if (((i + 1) & PartMask) == 0 &&
+                    (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() || NinoKind<TFormatter>.Cursor))
+                    ReadChunk(i + 1);
             }
+            else if (Loads)
+                item = Load(i);
             else if (Size != 0)
-                NinoBlocks.ReadItem<T, TFormatter>(ref item, ref Unsafe.Add(ref _reader.Peek(), i * Size));
+                // Unsigned: x64 widens an index in place then, a signed one in an instruction for each element.
+                NinoBlocks.ReadItem<T, TFormatter>(ref item, ref Unsafe.Add(ref _reader.Peek(), (nint)(uint)i * Size));
             else
                 default(TFormatter).Deserialize(ref _reader, ref item);
         }
 
         // A read rejected half way leaves its chunk to the collector.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void ReadChunk()
+        private void ReadChunk(int from)
         {
+            if (from == _length)
+                return;
             _chunk ??= NinoGather<T>.Take();
-            var part = _chunk.Span.Slice(0, Math.Min(_length - _end, NinoGather<T>.Length));
-            // The previous chunk's strings belong to the collection.
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && _end != 0)
+            var part = _chunk.Span.Slice(0, Math.Min(_length - from, PartMask + 1));
+            // The previous part's strings belong to the collection.
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && from != 0)
                 part.Clear();
             NinoRuns.ReadFresh<T, TFormatter>(part, ref _reader);
-            _shift = _end - _chunk.Start;
-            _end += part.Length;
+#if NET8_0_OR_GREATER
+            _first = ref MemoryMarshal.GetReference(part);
+#endif
         }
 
         /// <summary>Moves <paramref name="reader"/> past the elements.</summary>
@@ -542,7 +615,7 @@ namespace Nino.Core.Internal
             if (Size != 0)
             {
                 NinoFixedPair<TKey, TValue, TKeyFormatter, TValueFormatter>.Read(
-                    ref Unsafe.Add(ref _reader.Peek(), i * Size), ref key, ref value);
+                    ref Unsafe.Add(ref _reader.Peek(), (nint)(uint)i * Size), ref key, ref value);
                 return;
             }
 

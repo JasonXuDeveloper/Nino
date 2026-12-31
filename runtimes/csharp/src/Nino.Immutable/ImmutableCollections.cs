@@ -34,12 +34,27 @@ namespace Nino.Immutable
             if (size == 0)
                 return ReadItems<T, TFormatter, TCollection, TBuilder>(ref reader);
 
+            // Only looked at: a repeated payload is passed in one step with its count.
+            int count = (uint)reader.Remaining < sizeof(int) ? 0 : NinoUnsafe.Read<int>(ref reader.TakeCursor());
+            if (count > 0)
+                return ImmutableReadCache<TCollection>.TryRead(count, ref reader, out var value)
+                    ? value
+                    : ReadNew<T, TFormatter, TCollection, TBuilder>(ref reader, size);
+            return reader.ReadLength(size) == 0 ? default(TBuilder).Empty : null;
+        }
+
+        // A payload that is not the one before. Out of line: its spans and its second reader would be cleared in the
+        // frame of every repeated one.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static TCollection ReadNew<T, TFormatter, TCollection, TBuilder>(ref Reader reader, int size)
+            where TFormatter : struct, INinoFormatter<T>
+            where TCollection : class
+            where TBuilder : struct, IImmutableBuilder<T, TCollection>
+        {
             var start = reader;
             int count = reader.ReadLength(size);
-            if (count <= 0)
-                return count == 0 ? default(TBuilder).Empty : null;
             var payload = reader.ReadRaw(count * size);
-            return ImmutableReadCache<TCollection>.Find(payload) ?? ImmutableReadCache<TCollection>.Remember(payload,
+            return ImmutableReadCache<TCollection>.Remember(count, payload,
                 NinoTreeInput<T>.ReadsRaw<TFormatter>()
                     ? default(TBuilder).Build(NinoTreeInput<T>.FromWire<TFormatter>(payload))
                     : ReadItems<T, TFormatter, TCollection, TBuilder>(ref start));
@@ -157,21 +172,36 @@ namespace Nino.Immutable
         {
             public byte[] Bytes = Array.Empty<byte>();
             public int Length;
+
+            // The items of Value, whose Length bytes Bytes then holds; 0 without one.
+            public int Count;
             public ulong Probe;
             public TCollection Value;
         }
 
+        /// <summary>
+        /// The value read before, where the same bytes follow: <paramref name="count"/>, more than 0, lies at the
+        /// reader's position, and the reader moves past it and the items. A length accepted once needs no check but
+        /// that its bytes are there: the settings are frozen, and only items read raw come here.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static TCollection Find(ReadOnlySpan<byte> payload)
+        public static bool TryRead(int count, ref Reader reader, out TCollection value)
         {
             var entry = _last;
-            return entry?.Value != null && entry.Length == payload.Length &&
-                   payload.SequenceEqual(entry.Bytes.AsSpan(0, entry.Length))
-                ? entry.Value
-                : null;
+            if (entry != null && entry.Count == count && reader.Remaining - sizeof(int) >= entry.Length &&
+                MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref reader.TakeCursor(), sizeof(int)), entry.Length)
+                    .SequenceEqual(MemoryMarshal.CreateReadOnlySpan(
+                        ref NinoUnsafe.GetArrayDataReference(entry.Bytes), entry.Length)))
+            {
+                reader.Advance(sizeof(int) + entry.Length);
+                value = entry.Value;
+                return true;
+            }
+            value = null;
+            return false;
         }
 
-        public static TCollection Remember(ReadOnlySpan<byte> payload, TCollection value)
+        public static TCollection Remember(int count, ReadOnlySpan<byte> payload, TCollection value)
         {
             if (payload.Length > MaxBytes)
             {
@@ -189,6 +219,7 @@ namespace Nino.Immutable
                 if (!repeated)
                 {
                     entry.Length = payload.Length;
+                    entry.Count = 0;
                     entry.Value = null;
                     return value;
                 }
@@ -197,6 +228,7 @@ namespace Nino.Immutable
                 entry.Bytes = new byte[Math.Min(MaxBytes, Math.Max(payload.Length, entry.Bytes.Length * 2))];
             payload.CopyTo(entry.Bytes);
             entry.Length = payload.Length;
+            entry.Count = count;
             entry.Value = value;
             return value;
         }
