@@ -38,10 +38,12 @@ topic you touch before changing code there: several of these looked like wins lo
 - **Strings** ([references/strings.md](references/strings.md)): size the Rust AVX2 writer's units by the whole window;
   hand a stopped Latin-1 window to the UTF-16 pass; keep Arm64's scalar `short_wide_inline` for short text and model a
   vector attempt with llvm-mca over the executed stream first; give each arm of a per-char decoder its own end check;
-  in Go hand the kernel the part of a text that surely fits, test 64 bytes for ASCII with one branch and return right
-  after a path that made a call; mixed-text serialize trails memcpy-based competitors by design; no decoded-key cache
-  or windowed `TextDecoder` in TypeScript, whose `[NinoUtf8]` text of more than 24 chars goes through `Buffer`'s
-  methods and whose decimals are read and written digit by digit; vary the bench data before chasing JSON's leads.
+  in Go hand the kernel the part of a text that surely fits, where it beats the loop on Neoverse and not only on an M4
+  (model both; a run of 3-byte chars has a step of its own, a part its least size), test 64 bytes for ASCII with one
+  branch and return right after a path that made a call; mixed-text serialize trails memcpy-based competitors by
+  design; no decoded-key cache or windowed `TextDecoder` in TypeScript, whose `[NinoUtf8]` text of more than 24 chars
+  goes through `Buffer`'s methods and whose decimals are read and written digit by digit; vary the bench data before
+  chasing JSON's leads.
 - **Dispatch and reuse** ([references/dispatch.md](references/dispatch.md)): call the element's code directly in every
   collection loop, never through a func value, interface method or closure (the owner's rule; Go writes its loops,
   class bodies open in place, Rust sealed forwarders `#[inline]`); set Rust's `MAY_DEFER` exactly, never `true` to be

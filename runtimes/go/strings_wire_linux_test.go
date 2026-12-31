@@ -23,23 +23,6 @@ func guardedPage(t *testing.T) []byte {
 	return mem[page : 2*page]
 }
 
-// writeStringsBoth writes strs with each vector path and without, and fails when the bytes differ.
-func writeStringsBoth(t *testing.T, strs []string) {
-	t.Helper()
-	defer resetWire()
-	setWire(0)
-	ref := NewWriter(0)
-	WriteStrings(ref, strs)
-	for _, tier := range wireTiers() {
-		setWire(tier)
-		w := NewWriter(0)
-		WriteStrings(w, strs)
-		if string(w.Bytes()) != string(ref.Bytes()) {
-			t.Fatalf("%q (%s): WriteStrings wrote\n% X\nwant\n% X", strs[0], tierName(tier), w.Bytes(), ref.Bytes())
-		}
-	}
-}
-
 // TestWireStringPageEnd writes strings that end at the last byte before a page that cannot be read: the vector
 // paths must read no byte past the text there.
 func TestWireStringPageEnd(t *testing.T) {

@@ -10,6 +10,12 @@ import "unsafe"
 
 const tierNEON = 1
 
+// wireMinPart is the fewest bytes of a text for which the writer's kernel is called for a part of it
+// ([Writer.wideString]): in a shorter one its start and end cost more than it saves. Over texts in twelve scripts, a
+// part of 48 bytes is where it takes the Go loops' time, by llvm-mca's cycles for Neoverse-N2, V2 and V3 as well as
+// measured on an M4; for a part of 21 bytes it takes 1.4 to 1.7 times theirs.
+const wireMinPart = 48
+
 // writeTiers and readTiers are the tiers of the string writer's and reader's vector paths, the best last;
 // writeTier and readTier are the ones taken (0: the Go loops), set otherwise only by tests that compare them.
 var writeTiers, readTiers = []int{tierNEON}, []int{tierNEON}

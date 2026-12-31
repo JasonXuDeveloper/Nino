@@ -278,7 +278,8 @@ func (w *Writer) emptyString(n int) {
 // len(s), which fits the header.
 //
 // Where the platform has a vector path (strings_wire.go), it takes all of the text or, in a buffer without the room for
-// that and for its stores past it, the part that has it ([widePart]), and the loops here the rest.
+// that and for its stores past it, the part that has it ([widePart]) unless that is short (wireMinPart), and the loops
+// here the rest.
 //
 //go:noinline
 func (w *Writer) wideString(s string, at, i int, short uint64) {
@@ -291,7 +292,9 @@ func (w *Writer) wideString(s string, at, i int, short uint64) {
 	if useWire {
 		dst := unsafe.Pointer(&w.buf[at+room])
 		if have := cap(w.buf) - at - room; have < 2*n+wireSlack {
-			i, j, units = widePart(dst, src, i, n, have)
+			if m := (have - wireSlack) >> 1; m-i >= wireMinPart {
+				i, j, units = widePart(dst, src, i, m)
+			}
 		} else if r := wireString(dst, i, src, n); r != wireInvalid {
 			size, v := i+r, 2*(i+r)+1
 			if r < 0 {
@@ -341,18 +344,17 @@ func (w *Writer) wideString(s string, at, i int, short uint64) {
 	}
 }
 
-// widePart hands the vector path the bytes of the text at src (n bytes) from byte i on, those before it ASCII, that dst
-// has room for, its stores past them included: have bytes, too few for all of the text. A buffer reused for one value
-// often ends a few bytes short of that. It returns the byte it stopped at and what dst holds of the text before it: j
-// bytes of Latin-1 or, once a char needs them, units code units (j is then 0). It takes nothing where fewer than
-// wireRun bytes fit or the part is not UTF-8 (WTF-8).
-func widePart(dst, src unsafe.Pointer, i, n, have int) (at, j, units int) {
-	m := (have - wireSlack) >> 1
+// widePart hands the vector path the part of the text at src that dst has room for, its stores past it included: the
+// bytes from i (those before it ASCII) up to m, which is within the text. A buffer reused for one value often ends a
+// few bytes short of all of it. It returns the byte it stopped at and what dst holds of the text before it: j bytes of
+// Latin-1 or, once a char needs them, units code units (j is then 0). It takes nothing where the part is not UTF-8
+// (WTF-8).
+func widePart(dst, src unsafe.Pointer, i, m int) (at, j, units int) {
 	// Not within a char.
 	for m > i && load8(src, m)&0xC0 == 0x80 {
 		m--
 	}
-	if m-i < wireRun {
+	if m == i {
 		return i, i, 0
 	}
 	r := wireString(dst, i, src, m)

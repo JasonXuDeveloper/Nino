@@ -498,7 +498,7 @@ TEXT ·wireStringNEON(SB), NOSPLIT, $0-40
 	MOVD    $·narrowHi(SB), R24
 	MOVD    $·wideShuf(SB), R25
 	MOVD    $0x3C3C3C3C3C3C3C3C, R19
-	MOVD    $0x1010101010101010, R17
+	MOVD    $0x00E00000E00000E0, R17
 	ADD     $N_T1, R21, R8
 	VLD1    (R8), [V20.B16, V21.B16, V22.B16]
 	ADD     $N_TAIL, R21, R8
@@ -644,14 +644,25 @@ stoUTF16:
 	// From the start again, as UTF-16: the block in V0 when it is the first.
 	MOVD    R5, R0
 	MOVD    $0, R13                      // the block before has a lead of 4 bytes (or more)
+	MOVD    $0, R4                       // 16 and the units of the block before, 0 for ASCII or none
+	CBNZ    R3, swfirst
+	// Leads of 3 bytes (or 4) at bytes 0, 3, 6, 9, 12 and 15: a run of 3-byte chars. All six, as a step that fails costs
+	// a mispredicted branch: where one lead was enough, text with a space every few chars (Hindi, Korean) took up to 1.6
+	// times as long on an M4.
+	AND     R9@>8, R8, R11               // bytes 9, 12 and 15 over 0, 3 and 6
+	BICS    R11, R17, R11
+	BNE     swchars
+	CMP     $24, R7
+	BGE     sruns
+	B       swchars
+
+swfirst:
+	MOVD    $0, R3
 	VEOR    V14.B16, V14.B16, V14.B16
 	VEOR    V12.B16, V12.B16, V12.B16
-	CBZ     R3, swchars
-	MOVD    $0, R3
 
 swide:
-	SUB     R3, R2, R7
-	CMP     $0, R7
+	SUBS    R3, R2, R7
 	BLE     swideDone
 	ADD     R3, R1, R6
 	CMP     $16, R7
@@ -670,6 +681,7 @@ swbody:
 	VST1    [V4.B16, V5.B16], (R0)
 	ADD     $32, R0
 	MOVD    $0, R13
+	MOVD    $0, R4                       // 16 and the units of the block before, 0 for ASCII or none
 	VORR    V0.B16, V0.B16, V14.B16
 	ADD     $16, R3
 	B       swide
@@ -695,12 +707,10 @@ swchars:
 	VORR    V4.B16, V12.B16, V12.B16
 	VORR    V0.B16, V0.B16, V14.B16
 	// A lead of 4 bytes (F0 or above) here or in the block before: surrogates (R12).
-	AND     $0x7f7f7f7f7f7f7f7f, R8, R10
-	ADD     R17, R10, R10
-	AND     R8, R10, R10
-	AND     $0x7f7f7f7f7f7f7f7f, R9, R11
-	ADD     R17, R11, R11
-	AND     R9, R11, R11
+	AND     R8<<1, R8, R10
+	AND     R10<<2, R10, R10             // the high bit of a byte: its four high bits
+	AND     R9<<1, R9, R11
+	AND     R11<<2, R11, R11
 	ORR     R10, R11, R10
 	AND     R22, R10, R10
 	ORR     R10, R13, R12
@@ -775,12 +785,24 @@ swpack:
 	VTBL    V6.B16, [V9.B16], V9.B16
 	VTBL    V7.B16, [V10.B16], V10.B16
 	VST1    [V9.B16], (R0)
-	ADD     R9<<1, R0, R0
-	SUB     $16, R0, R0
-	VST1    [V10.B16], (R0)
+	ADD     R9<<1, R0, R11
+	FMOVQ   F10, -16(R11)
+	ADD     R9, R10, R10                 // 16 and the block's units
 	ADD     R10<<1, R0, R0
-	SUB     $16, R0, R0
+	SUB     $32, R0, R0
 	ADD     $16, R3
+	// 10 units in this block and the one before, the fewest 32 bytes of text can have: 3-byte chars alone, so a run,
+	// whose next char starts with the last two bytes.
+	ADD     R4, R10, R11
+	MOVD    R10, R4
+	CMP     $(2*16+10), R11
+	BNE     swide
+	MOVD    $0, R4
+	SUB     $2, R3
+	SUB     R3, R2, R7
+	CMP     $24, R7
+	BGE     sruns
+	ADD     $2, R3
 	B       swide
 
 swtail:
@@ -810,6 +832,90 @@ swbyte:
 	VLD1    (R0), [V0.B16]
 	LDP     (R0), (R8, R9)
 	B       swbody
+
+sruns:
+	MOVD    $0, R13
+	VEOR    V14.B16, V14.B16, V14.B16
+	VMOVI   $0xEA, V16.B16
+	CMP     $48, R7
+	BLT     srun24
+
+srun48:
+	ADD     R3, R1, R6
+	VLD3    (R6), [V0.B16, V1.B16, V2.B16]
+	VUSHR   $2, V1.B16, V3.B16
+	VSLI    $4, V0.B16, V3.B16           // the units' high bytes: four bits of the first byte, four of the second
+	VSRI    $4, V1.B16, V0.B16
+	VSRI    $6, V2.B16, V0.B16           // the marks of the three bytes: 1110, 10 and 10
+	VSLI    $6, V1.B16, V2.B16           // the low bytes: two bits of the second, six of the third
+	VST2    [V2.B16, V3.B16], (R0)
+	VEOR    V16.B16, V0.B16, V0.B16
+	VCMTST  V15.B16, V3.B16, V4.B16      // U+0800 or above
+	WORD $0x4ee41c00 //    ORN V4.B16, V0.B16, V0.B16   // 0 for a 3-byte char
+	WORD $0x6e20a400 //    UMAXP V0.B16, V0.B16, V0.B16 // a byte for each two chars
+	VMOV    V0.D[0], R8
+	CBNZ    R8, srunEnd
+	ADD     $48, R3
+	ADD     $32, R0
+	SUB     $48, R7
+	CMP     $48, R7
+	BGE     srun48
+	CBZ     R7, swideDone
+	// The rest, when it can be 3-byte chars alone.
+	MOVD    $171, R8
+	MUL     R7, R8, R8
+	LSR     $9, R8, R8                   // a third of it, rounded down
+	ADD     R8<<1, R8, R9
+	CMP     R7, R9
+	BNE     swide
+	ADD     R8<<1, R0, R0                // the step that ends with the text
+	SUB     $32, R0
+	SUB     $48, R2, R3
+	MOVD    $48, R7
+	B       srun48
+
+srun24:
+	ADD     R3, R1, R6
+	VLD3    (R6), [V0.B8, V1.B8, V2.B8]
+	VUSHR   $2, V1.B16, V3.B16
+	VSLI    $4, V0.B16, V3.B16           // the units' high bytes: four bits of the first byte, four of the second
+	VSRI    $4, V1.B16, V0.B16
+	VSRI    $6, V2.B16, V0.B16           // the marks of the three bytes: 1110, 10 and 10
+	VSLI    $6, V1.B16, V2.B16           // the low bytes: two bits of the second, six of the third
+	VST2    [V2.B8, V3.B8], (R0)
+	VEOR    V16.B16, V0.B16, V0.B16
+	VCMTST  V15.B16, V3.B16, V4.B16      // U+0800 or above
+	WORD $0x4ee41c00 //    ORN V4.B16, V0.B16, V0.B16   // 0 for a 3-byte char
+	WORD $0x6e20a400 //    UMAXP V0.B16, V0.B16, V0.B16 // a byte for each two chars
+	VMOV    V0.D[0], R8
+	CBNZW   R8, srunEnd
+	ADD     $24, R3
+	ADD     $16, R0
+	SUB     $24, R7
+	CMP     $24, R7
+	BGE     srun24
+	CBZ     R7, swideDone
+	// The rest, when it can be 3-byte chars alone.
+	MOVD    $171, R8
+	MUL     R7, R8, R8
+	LSR     $9, R8, R8                   // a third of it, rounded down
+	ADD     R8<<1, R8, R9
+	CMP     R7, R9
+	BNE     swide
+	ADD     R8<<1, R0, R0                // the step that ends with the text
+	SUB     $16, R0
+	SUB     $24, R2, R3
+	MOVD    $24, R7
+	B       srun24
+
+srunEnd:
+	RBIT    R8, R8
+	CLZ     R8, R8
+	LSR     $3, R8, R8                   // the pairs of 3-byte chars before the first byte that is no such char's
+	ADD     R8<<2, R0, R0
+	ADD     R8<<1, R8, R8
+	ADD     R8<<1, R3, R3
+	B       swide
 
 swideDone:
 	WORD $0x6e332dc4 //    UQSUB V19.B16, V14.B16, V4.B16
@@ -850,7 +956,7 @@ TEXT ·wireStringsNEON(SB), NOSPLIT, $0-56
 	MOVD    $·narrowHi(SB), R24
 	MOVD    $·wideShuf(SB), R25
 	MOVD    $0x3C3C3C3C3C3C3C3C, R19
-	MOVD    $0x1010101010101010, R17
+	MOVD    $0x00E00000E00000E0, R17
 	ADD     $N_T1, R21, R8
 	VLD1    (R8), [V20.B16, V21.B16, V22.B16]
 	ADD     $N_TAIL, R21, R8
@@ -1070,14 +1176,24 @@ mtoUTF16:
 	// From the start again, as UTF-16: the block in V0 when it is the first.
 	MOVD    R5, R0
 	MOVD    $0, R13                      // the block before has a lead of 4 bytes (or more)
+	CBNZ    R3, mwfirst
+	// Leads of 3 bytes (or 4) at bytes 0, 3, 6, 9, 12 and 15: a run of 3-byte chars. All six, as a step that fails costs
+	// a mispredicted branch: where one lead was enough, text with a space every few chars (Hindi, Korean) took up to 1.6
+	// times as long on an M4.
+	AND     R9@>8, R8, R11               // bytes 9, 12 and 15 over 0, 3 and 6
+	BICS    R11, R17, R11
+	BNE     mwchars
+	CMP     $24, R7
+	BGE     mruns
+	B       mwchars
+
+mwfirst:
+	MOVD    $0, R3
 	VEOR    V14.B16, V14.B16, V14.B16
 	VEOR    V12.B16, V12.B16, V12.B16
-	CBZ     R3, mwchars
-	MOVD    $0, R3
 
 mwide:
-	SUB     R3, R2, R7
-	CMP     $0, R7
+	SUBS    R3, R2, R7
 	BLE     mwideDone
 	ADD     R3, R1, R6
 	CMP     $16, R7
@@ -1121,12 +1237,10 @@ mwchars:
 	VORR    V4.B16, V12.B16, V12.B16
 	VORR    V0.B16, V0.B16, V14.B16
 	// A lead of 4 bytes (F0 or above) here or in the block before: surrogates (R12).
-	AND     $0x7f7f7f7f7f7f7f7f, R8, R10
-	ADD     R17, R10, R10
-	AND     R8, R10, R10
-	AND     $0x7f7f7f7f7f7f7f7f, R9, R11
-	ADD     R17, R11, R11
-	AND     R9, R11, R11
+	AND     R8<<1, R8, R10
+	AND     R10<<2, R10, R10             // the high bit of a byte: its four high bits
+	AND     R9<<1, R9, R11
+	AND     R11<<2, R11, R11
 	ORR     R10, R11, R10
 	AND     R22, R10, R10
 	ORR     R10, R13, R12
@@ -1201,11 +1315,11 @@ mwpack:
 	VTBL    V6.B16, [V9.B16], V9.B16
 	VTBL    V7.B16, [V10.B16], V10.B16
 	VST1    [V9.B16], (R0)
-	ADD     R9<<1, R0, R0
-	SUB     $16, R0, R0
-	VST1    [V10.B16], (R0)
+	ADD     R9<<1, R0, R11
+	FMOVQ   F10, -16(R11)
+	ADD     R9, R10, R10                 // 16 and the block's units
 	ADD     R10<<1, R0, R0
-	SUB     $16, R0, R0
+	SUB     $32, R0, R0
 	ADD     $16, R3
 	B       mwide
 
@@ -1236,6 +1350,90 @@ mwbyte:
 	VLD1    (R0), [V0.B16]
 	LDP     (R0), (R8, R9)
 	B       mwbody
+
+mruns:
+	MOVD    $0, R13
+	VEOR    V14.B16, V14.B16, V14.B16
+	VMOVI   $0xEA, V16.B16
+	CMP     $48, R7
+	BLT     mrun24
+
+mrun48:
+	ADD     R3, R1, R6
+	VLD3    (R6), [V0.B16, V1.B16, V2.B16]
+	VUSHR   $2, V1.B16, V3.B16
+	VSLI    $4, V0.B16, V3.B16           // the units' high bytes: four bits of the first byte, four of the second
+	VSRI    $4, V1.B16, V0.B16
+	VSRI    $6, V2.B16, V0.B16           // the marks of the three bytes: 1110, 10 and 10
+	VSLI    $6, V1.B16, V2.B16           // the low bytes: two bits of the second, six of the third
+	VST2    [V2.B16, V3.B16], (R0)
+	VEOR    V16.B16, V0.B16, V0.B16
+	VCMTST  V15.B16, V3.B16, V4.B16      // U+0800 or above
+	WORD $0x4ee41c00 //    ORN V4.B16, V0.B16, V0.B16   // 0 for a 3-byte char
+	WORD $0x6e20a400 //    UMAXP V0.B16, V0.B16, V0.B16 // a byte for each two chars
+	VMOV    V0.D[0], R8
+	CBNZ    R8, mrunEnd
+	ADD     $48, R3
+	ADD     $32, R0
+	SUB     $48, R7
+	CMP     $48, R7
+	BGE     mrun48
+	CBZ     R7, mwideDone
+	// The rest, when it can be 3-byte chars alone.
+	MOVD    $171, R8
+	MUL     R7, R8, R8
+	LSR     $9, R8, R8                   // a third of it, rounded down
+	ADD     R8<<1, R8, R9
+	CMP     R7, R9
+	BNE     mwide
+	ADD     R8<<1, R0, R0                // the step that ends with the text
+	SUB     $32, R0
+	SUB     $48, R2, R3
+	MOVD    $48, R7
+	B       mrun48
+
+mrun24:
+	ADD     R3, R1, R6
+	VLD3    (R6), [V0.B8, V1.B8, V2.B8]
+	VUSHR   $2, V1.B16, V3.B16
+	VSLI    $4, V0.B16, V3.B16           // the units' high bytes: four bits of the first byte, four of the second
+	VSRI    $4, V1.B16, V0.B16
+	VSRI    $6, V2.B16, V0.B16           // the marks of the three bytes: 1110, 10 and 10
+	VSLI    $6, V1.B16, V2.B16           // the low bytes: two bits of the second, six of the third
+	VST2    [V2.B8, V3.B8], (R0)
+	VEOR    V16.B16, V0.B16, V0.B16
+	VCMTST  V15.B16, V3.B16, V4.B16      // U+0800 or above
+	WORD $0x4ee41c00 //    ORN V4.B16, V0.B16, V0.B16   // 0 for a 3-byte char
+	WORD $0x6e20a400 //    UMAXP V0.B16, V0.B16, V0.B16 // a byte for each two chars
+	VMOV    V0.D[0], R8
+	CBNZW   R8, mrunEnd
+	ADD     $24, R3
+	ADD     $16, R0
+	SUB     $24, R7
+	CMP     $24, R7
+	BGE     mrun24
+	CBZ     R7, mwideDone
+	// The rest, when it can be 3-byte chars alone.
+	MOVD    $171, R8
+	MUL     R7, R8, R8
+	LSR     $9, R8, R8                   // a third of it, rounded down
+	ADD     R8<<1, R8, R9
+	CMP     R7, R9
+	BNE     mwide
+	ADD     R8<<1, R0, R0                // the step that ends with the text
+	SUB     $16, R0
+	SUB     $24, R2, R3
+	MOVD    $24, R7
+	B       mrun24
+
+mrunEnd:
+	RBIT    R8, R8
+	CLZ     R8, R8
+	LSR     $3, R8, R8                   // the pairs of 3-byte chars before the first byte that is no such char's
+	ADD     R8<<2, R0, R0
+	ADD     R8<<1, R8, R8
+	ADD     R8<<1, R3, R3
+	B       mwide
 
 mwideDone:
 	WORD $0x6e332dc4 //    UQSUB V19.B16, V14.B16, V4.B16

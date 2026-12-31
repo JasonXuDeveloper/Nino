@@ -90,6 +90,10 @@ var hasWire, hasRead = len(writeTiers) > 0, len(readTiers) > 0
 
 var useWire, useRead = hasWire, hasRead
 
+// wireMinPart is the fewest bytes of a text for which the writer's kernel is called for a part of it
+// ([Writer.wideString]).
+const wireMinPart = wireRun
+
 func detectAVX2() bool {
 	maxID, _, _, _ := cpuid(0, 0)
 	if maxID < 7 {

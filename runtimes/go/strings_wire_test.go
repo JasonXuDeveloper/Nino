@@ -47,16 +47,38 @@ func writeBoth(t *testing.T, s string, pad, size int) {
 	}
 	want := write(0)
 	for _, tier := range wireTiers() {
-		if s != "" && utf8.ValidString(s) {
-			// Valid text is never left to the Go loops.
+		if s != "" {
+			// Valid text is never left to the Go loops, and no text makes it store past the room it is given.
 			setWire(tier)
-			dst := make([]byte, 2*len(s)+wireSlack)
-			if wireString(unsafe.Pointer(unsafe.SliceData(dst)), 0, unsafe.Pointer(unsafe.StringData(s)), len(s)) == wireInvalid {
+			room := 2*len(s) + wireSlack
+			dst := bytes.Repeat([]byte{0xA5}, room+2*wireSlack)
+			r := wireString(unsafe.Pointer(unsafe.SliceData(dst)), 0, unsafe.Pointer(unsafe.StringData(s)), len(s))
+			if r == wireInvalid && utf8.ValidString(s) {
 				t.Fatalf("%q (%s): the vector path took valid text as invalid", s, tierName(tier))
+			}
+			if bytes.Count(dst[room:], []byte{0xA5}) != 2*wireSlack {
+				t.Fatalf("%q (%s): the vector path stored past its room of %d bytes", s, tierName(tier), room)
 			}
 		}
 		if got := write(tier); !bytes.Equal(got, want) {
 			t.Fatalf("%q (%s, after %d bytes, buffer of %d): wrote\n% X\nwant\n% X", s, tierName(tier), pad, size, got, want)
+		}
+	}
+}
+
+// writeStringsBoth writes strs with each vector path and without, and fails when the bytes differ.
+func writeStringsBoth(t *testing.T, strs []string) {
+	t.Helper()
+	defer resetWire()
+	setWire(0)
+	ref := NewWriter(0)
+	WriteStrings(ref, strs)
+	for _, tier := range wireTiers() {
+		setWire(tier)
+		w := NewWriter(0)
+		WriteStrings(w, strs)
+		if string(w.Bytes()) != string(ref.Bytes()) {
+			t.Fatalf("%q (%s): WriteStrings wrote\n% X\nwant\n% X", strs[0], tierName(tier), w.Bytes(), ref.Bytes())
 		}
 	}
 }
@@ -94,9 +116,67 @@ func TestWireStringBlocks(t *testing.T) {
 	}
 }
 
+// TestWireStringRuns writes text of 3-byte chars (Chinese, Japanese, Thai), which a vector path may take in steps of
+// its own, checks and all: runs of every length before and after other text, with a char of every kind at each
+// position, and with every value in each byte of a char.
+func TestWireStringRuns(t *testing.T) {
+	if !hasWire {
+		t.Skip("no vector path here")
+	}
+	rnd := rand.New(rand.NewSource(4))
+	bases := []rune{0x800, 0x3042, '字', 0xD7FF, 0xE000, 0xFFFF} // the first and the last chars of 3 bytes, and between
+	run := func(n int) string {
+		text := make([]rune, n)
+		for k := range text {
+			text[k] = bases[rnd.Intn(len(bases))]
+		}
+		return string(text)
+	}
+	check := func(s string) {
+		t.Helper()
+		writeBoth(t, s, 0, 0)
+		writeBoth(t, s, 0, 4+2*len(s)+wireSlack)
+		writeBoth(t, s, 0, rnd.Intn(4+2*len(s)+wireSlack))
+		if len(s) < 64 {
+			writeStringsBoth(t, []string{s, "a", s})
+		}
+	}
+	other := append([]string{
+		"", "ab", "abc", "éa", "Жa", "字a", "🎉a", "строка ", "crème brûlée", "日本, 日本, ", "🎉🎉🎉🎉",
+	}, wireChars...)
+	for n := 0; n <= 70; n++ {
+		for _, c := range other {
+			check(c + run(n))
+			check(run(n) + c)
+		}
+	}
+	for _, c := range wireChars {
+		for at := 0; at <= 40; at++ {
+			check(run(at) + c + run(40-at))
+		}
+	}
+	for _, r := range bases {
+		for v := range 256 {
+			for k := range 3 {
+				text := []byte(strings.Repeat(string(r), 17))
+				text[3*rnd.Intn(17)+k] = byte(v)
+				check(string(text))
+			}
+		}
+	}
+	// Buffers of every size: the vector path takes a part of the text, which never ends within a char, or none where
+	// there is no char's start to end it at.
+	for _, s := range []string{run(50), "ab" + run(50), "ab" + strings.Repeat("\x80", 150)} {
+		for size := range 4 + 2*len(s) + wireSlack {
+			writeBoth(t, s, 0, size)
+		}
+	}
+}
+
 func FuzzWireString(f *testing.F) {
 	for _, c := range wireChars {
 		f.Add([]byte("crème brûlée "+c), 3)
+		f.Add([]byte("日本語のテキストの長い文字列、四十八バイト以上"+c+"続きの文字列"), 3)
 	}
 	f.Fuzz(func(t *testing.T, b []byte, pad int) {
 		if !hasWire {

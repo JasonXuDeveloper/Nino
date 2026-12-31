@@ -434,6 +434,43 @@ func TestReadStrings(t *testing.T) {
 	}
 }
 
+// BenchmarkWriteText writes one text of 23 to 60 bytes into a buffer with exactly its room, as one reused for the same
+// value may have, and into a roomy one: the lengths about the least part of a text a vector path takes (wireMinPart).
+// The texts differ from one write to the next, or a branch predictor learns their lengths.
+func BenchmarkWriteText(b *testing.B) {
+	for _, c := range []struct{ name, letters string }{
+		{"cyrillic", "абвгдежзийклмнопрстуфхцч"},
+		{"greek", "αβγδεζηθικλμνξοπρστυφχψω"},
+		{"cjk", "这是一个用于测试的中文句子文本长短不同而已"},
+		{"emoji", "🎉🎈🎁🎂🍰🍕🍔🍟"},
+	} {
+		letters := []rune(c.letters)
+		size := len(string(letters[:1]))
+		for _, bytes := range []int{24, 36, 48, 60} {
+			rnd := rand.New(rand.NewSource(5))
+			texts := make([]string, 16)
+			for k := range texts {
+				text := make([]rune, bytes/size)
+				for i := range text {
+					text[i] = letters[rnd.Intn(len(letters))]
+				}
+				texts[k] = string(text)
+			}
+			w := NewWriter(0)
+			w.String(texts[0])
+			for name, room := range map[string]int{"exact": len(w.Bytes()), "roomy": 1024} {
+				b.Run(c.name+"/"+strconv.Itoa(bytes)+"/"+name, func(b *testing.B) {
+					w := NewWriter(room)
+					for i := 0; i < b.N; i++ {
+						w.Reset()
+						w.String(texts[i%len(texts)])
+					}
+				})
+			}
+		}
+	}
+}
+
 // BenchmarkUTF16 reads and writes strings of 1000 UTF-16 code units through Reader.UTF16 and Writer.UTF16: Latin-1
 // (written a byte a unit) and wider text (two bytes a unit), 16 variants of each in turn.
 func BenchmarkUTF16(b *testing.B) {

@@ -11,8 +11,8 @@ const wireInvalid = int(^uint(0) >> 1)
 // wireSlack is the most a kernel stores past the bytes it writes: a buffer has room for that many more.
 const wireSlack = 64
 
-// wireRun is the fewest bytes or units of a text for which a kernel is called for a part of it, where the buffer has
-// no room for its stores past the whole text.
+// wireRun is the fewest bytes or units of a text for which a reader's kernel is called for a part of it, where the
+// buffer has no room for its stores past the whole text (the writer's: wireMinPart, each platform's own).
 const wireRun = 16
 
 // wireMaxText is the length from which the list kernels leave a string to the Go code: they write strings of fewer
