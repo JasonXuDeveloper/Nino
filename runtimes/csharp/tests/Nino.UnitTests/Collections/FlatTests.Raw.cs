@@ -122,6 +122,41 @@ namespace Nino.UnitTests
                     wire.Write(~i);
                     wire.Write(1L << i % 64);
                 }, blocks: false);
+
+            // Parts of the body in calls, which take the room they have from the loop.
+            StringAssert.Contains(Formatter<FlatWideRaw>("__Fields").BaseType!.ToString(), "NinoPartCall`2[");
+            CheckSealedRawSize(18 * (sizeof(bool) + sizeof(long) + sizeof(int)), i => Filled<FlatWideRaw>(1, i)[0],
+                (wire, i) =>
+                {
+                    var value = Filled<FlatWideRaw>(1, i)[0];
+                    foreach (var field in typeof(FlatWideRaw).GetFields())
+                        wire.Write(NinoSerializer.SerializeBoxed(field.GetValue(value), field.FieldType));
+                }, blocks: false);
+        }
+
+        /// <summary>A row finds the room for all bodies of a marked class at once, so none may take more.</summary>
+        [TestMethod]
+        public void MarkedBodiesAllTakeTheirLongestForm()
+        {
+            int marked = 0;
+            foreach (var formatter in typeof(FlatLongBox).Assembly.GetTypes()
+                         .Concat(typeof(FlatTests).Assembly.GetTypes()))
+            {
+                if (formatter.ContainsGenericParameters || !typeof(INinoFixedBody).IsAssignableFrom(formatter))
+                    continue;
+                var type = formatter.GetInterfaces().Single(static i => i.IsGenericType &&
+                    i.GetGenericTypeDefinition() == typeof(INinoFormatter<>)).GenericTypeArguments[0];
+                // Every member at its default: a string, a nullable or a nested class would then be shorter than its
+                // longest form.
+                object value = RuntimeHelpers.GetUninitializedObject(type);
+                GC.SuppressFinalize(value); // DispatchTests counts the finalized objects of one of them
+                byte[] bytes = NinoSerializer.SerializeBoxed(value, type);
+                Assert.AreEqual(((INinoWriteItem)Activator.CreateInstance(formatter)!).WriteSpace, bytes.Length,
+                    type.ToString());
+                marked++;
+            }
+
+            Assert.AreNotEqual(0, marked);
         }
 
         private static void WriteConsecutiveLongs(BinaryWriter wire, long first, int count)

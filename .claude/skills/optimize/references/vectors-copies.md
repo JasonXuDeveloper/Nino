@@ -16,7 +16,7 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 - On Arm64 copy 65-128 bytes as a fixed head and tail of two constant 64-byte `CopyBlockUnaligned` calls
   (`NinoUnsafe.CopyArm64Short`), tested with the one predicate `NinoUnsafe.IsArm64Short(size)` (its range constants
   are the only place the band is written) at the specific caller (raw array reads and fresh writes, one-byte lists,
-  byte `Memory<T>`, `BitArray`, long Latin-1 strings), never in a shared dispatcher (M4 only). The reads started at
+  byte `Memory<T>`, `BitArray`), never in a shared dispatcher (M4 only). The reads started at
   81 bytes until the review round that unified the six call sites (each had its own range and gate); 65-80-byte
   reads on Arm64 are unmeasured since.
 - Copy payloads of data-dependent size through `NinoUnsafe.Copy`, `CopyOver64`, `CopyToNew`. On GitHub EPYC runners glibc's rep movsb took 2–30 times as long as the vector

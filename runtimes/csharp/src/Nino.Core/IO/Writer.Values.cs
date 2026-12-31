@@ -193,16 +193,16 @@ namespace Nino.Core
                 return;
             }
 
-            // AsBytes would check the multiplication with imul/jo (see ReserveCounted).
+            // AsBytes would check the multiplication with imul/jo (see ReserveCounted). The step comes from the count
+            // again, and the block from the moved cursor, as in ReserveText: x64 has no register left for its size over
+            // the growth nor for its start over the copy, and a top-level write's cursor went through the stack.
             int count = values.Length;
-            ref byte dst = ref ReserveCounted(count, Unsafe.SizeOf<T>());
-            if (count == 0)
-                return;
-            ref byte src = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values));
-            if (NinoLayout<T>.HasPadding)
-                NinoLayout<T>.CopyToWire(ref dst, ref src, count);
-            else
-                NinoUnsafe.Copy(ref dst, ref src, (uint)count * (uint)Unsafe.SizeOf<T>());
+            NinoUnsafe.Write(ref EnsureLarge(NinoWire.LengthSize + (ulong)(uint)count * (uint)Unsafe.SizeOf<T>()),
+                count);
+            Skip(NinoWire.LengthSize + count * Unsafe.SizeOf<T>());
+            if (count != 0)
+                NinoLayout<T>.CopyToWire(ref Unsafe.Subtract(ref Cur, (nuint)((uint)count * (uint)Unsafe.SizeOf<T>())),
+                    ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)), count);
         }
 
         /// <summary>
@@ -231,14 +231,22 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ref byte ReserveLarge(ulong size)
         {
+            ref byte block = ref EnsureLarge(size);
+            Skip((int)size);
+            return ref block;
+        }
+
+        /// <summary><see cref="Ensure"/> for a size that may not fit in an int (rejected when it does not).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private ref byte EnsureLarge(ulong size)
+        {
             if (size > (uint)Avail)
             {
                 GrowLarge(_owner, Avail, size);
                 SetBuffer(_owner.Buffer, _owner.Index);
             }
-            ref byte block = ref Cur;
-            Skip((int)size);
-            return ref block;
+
+            return ref Cur;
         }
 
         /// <summary>

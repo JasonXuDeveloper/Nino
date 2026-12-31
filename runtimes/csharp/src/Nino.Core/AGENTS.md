@@ -382,10 +382,11 @@ NinoRuns.Read.cs             its reads, with NinoPayload: an already bounded raw
 NinoItemRuns.cs              the item loops (#355), one per direction (WriteItems, ReadItems), over any INinoItem: strings,
                              pairs and tuples holding them, flat classes and structs. Type arguments say what differs:
                              the item, where the elements lie (INinoRunShape: Packed, Spaced, Entries with free ones), and
-                             what becomes of one read (INinoRunStore: InPlace, FreshEntries, a table's adds). A read leaves
-                             its loop for an element the item leaves (a subtype, another id) and takes the rest of the run
-                             element by element where they leave often (MixedRun); a run deeper than NinoDepth.Inline goes
-                             through the formatter
+                             what becomes of one read (INinoRunStore: InPlace, FreshEntries, a table's adds). A row of
+                             classes whose bodies all have one size checks its room once, in front of the loop
+                             (WriteFixedRow, its item Fitting). A read leaves its loop for an element the item leaves (a
+                             subtype, another id) and takes the rest of the run element by element where they leave
+                             often (MixedRun); a run deeper than NinoDepth.Inline goes through the formatter
 NinoItems.cs                 what a composite of any number of items (a KeyValuePair, a value tuple of two to seven, a
                              dictionary's entry) does on a run, composed once from its items at their offsets: the
                              cursor form (Part, Pair, Cursor; each item's bottom item picked outside the loop into the

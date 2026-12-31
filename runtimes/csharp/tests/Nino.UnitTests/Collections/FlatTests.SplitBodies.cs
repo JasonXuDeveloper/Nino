@@ -69,18 +69,29 @@ namespace Nino.UnitTests
             foreach (var values in new[] { Splits(5, 3, 1, 4), Splits(3, 4), Splits(4, 5, 0, 1), Splits(1, 6) })
             {
                 byte[] expected = NinoSerializer.Serialize(values.Select(Twin).ToArray());
-                for (int capacity = 1; capacity <= expected.Length + 1; capacity++)
-                {
-                    ExactPool arrays = new(), lists = new();
-                    using var array = arrays.Buffer = new NinoArrayBufferWriter(capacity, arrays);
-                    using var list = lists.Buffer = new NinoArrayBufferWriter(capacity, lists);
-                    NinoSerializer.Serialize(values, array);
-                    NinoSerializer.Serialize(values.ToList(), list);
-                    arrays.AssertInside();
-                    lists.AssertInside();
-                    CollectionAssert.AreEqual(expected, array.ToArray(), $"array, capacity {capacity}");
-                    CollectionAssert.AreEqual(expected, list.ToArray(), $"list, capacity {capacity}");
-                }
+                AssertGrows(values, values.Length, expected);
+                AssertGrows(values.ToList(), values.Length, expected);
+                // Full, and its first value behind the last: two runs, no count in front of either.
+                var ring = new Queue<FieldBlockSplit>(values.Length);
+                ring.Enqueue(null);
+                ring.Dequeue();
+                foreach (var value in values)
+                    ring.Enqueue(value);
+                AssertGrows(ring, values.Length, expected);
+            }
+        }
+
+        private static void AssertGrows<T>(T values, int count, byte[] expected)
+        {
+            // Up to the room of a value for each null and of a second count: from there on a run's room is found once.
+            int longest = sizeof(int) + count * SplitSize + sizeof(int);
+            for (int capacity = 1; capacity <= longest + 1; capacity++)
+            {
+                var pool = new ExactPool();
+                using var buffer = pool.Buffer = new NinoArrayBufferWriter(capacity, pool);
+                NinoSerializer.Serialize(values, buffer);
+                pool.AssertInside();
+                CollectionAssert.AreEqual(expected, buffer.ToArray(), $"{typeof(T)}, capacity {capacity}");
             }
         }
 
