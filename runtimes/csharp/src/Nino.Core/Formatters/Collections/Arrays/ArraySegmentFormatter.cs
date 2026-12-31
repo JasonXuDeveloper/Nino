@@ -17,7 +17,8 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<ArraySegment<T>>.TryWriteExternal(ArraySegment<T> value, IBufferWriter<byte> buffer) =>
-            NinoCollections.TryWriteRawExternal<T, TFormatter>(value, buffer);
+            NinoKind.Stride<T, TFormatter>() > 0 &&
+            NinoExternal.TryWriteCounted<T, TFormatter>(value.AsSpan(), value.Array == null, buffer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ArraySegment<T> value, ref Writer writer)

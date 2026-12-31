@@ -1,9 +1,11 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.UnitTests.Subset;
+using Nino.UnitTests.Subset.Blocks;
 
 #nullable disable
 namespace Nino.UnitTests;
@@ -417,6 +419,39 @@ public class AllocationTests
                 K = new HashSet<int?>(holder.K.Count), L = new Dictionary<int, int?>(2), N = new AllocSubA(),
             });
         Assert.AreEqual(0, Failures.Count, string.Join("\n", Failures));
+    }
+
+    /// <summary>
+    /// Into a buffer writer that is not Nino's own: values that go straight into its span
+    /// (<see cref="ForeignWriterTests"/>), and a string, which goes through the thread's scratch buffer. Written by one
+    /// generic method: a call site of its own per type would register <c>FixedTupleSealed[]</c> over
+    /// <c>CachedFormatter</c> for the whole process, and that array would no longer go straight into the span.
+    /// </summary>
+    [TestMethod]
+    public void WritesToAForeignWriterAllocateNothing()
+    {
+        Failures.Clear();
+        var writer = new ArrayBufferWriter<byte>(1 << 12);
+        int?[] nullables = Nullables(20);
+        Written("int?[]", nullables);
+        Written("List<int?>", new List<int?>(nullables));
+        Written("Memory<int?>", nullables.AsMemory());
+        Written("ReadOnlySequence<int?>", new ReadOnlySequence<int?>(nullables));
+        Written("int?[,]", new int?[,] { { 1, null }, { 3, 4 } });
+        Written("(byte, int)[]", new (byte, int)[] { (1, 2), (3, 4) });
+        Written("class of a fixed size", new FixedTupleSealed());
+        Written("class of a fixed size[]", new[] { new FixedTupleSealed(), new FixedTupleSealed() });
+        Written("DateTimeOffset", DateTimeOffset.UnixEpoch);
+        Written("KeyValuePair", new KeyValuePair<int, short>(1, 2));
+        Written("Tuple of fixed items", Tuple.Create(1, 2L));
+        Written("string", "text");
+        Assert.AreEqual(0, Failures.Count, string.Join("\n", Failures));
+
+        void Written<T>(string name, T value) => Check(name + " write", PerCall(() =>
+        {
+            writer.Clear();
+            NinoSerializer.Serialize(value, writer);
+        }), 0);
     }
 
     [TestMethod]

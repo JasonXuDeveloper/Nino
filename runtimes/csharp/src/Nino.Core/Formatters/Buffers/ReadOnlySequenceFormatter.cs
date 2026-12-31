@@ -18,7 +18,7 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<ReadOnlySequence<T>>.TryWriteExternal(ReadOnlySequence<T> value, IBufferWriter<byte> buffer) =>
-            value.IsSingleSegment && NinoCollections.TryWriteRawExternal<T, TFormatter>(value.First, buffer);
+            value.IsSingleSegment && NinoExternal.TryWriteMemory<T, TFormatter>(value.First, buffer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ReadOnlySequence<T> value, ref Writer writer)
