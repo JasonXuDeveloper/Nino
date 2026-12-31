@@ -122,6 +122,18 @@ namespace Nino.Core
 #endif
         }
 
+        /// <summary>
+        /// Gives <paramref name="source"/>, which <see cref="CopyTo"/> made this copy of, what writing whole values
+        /// changes: the position and the context. As many bodies and regions are open after them as before, and the two
+        /// counts, held in registers for the way back, left a loop none for its own values.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal readonly void ReturnTo(ref Writer source)
+        {
+            source.UnsafeSetFree(UnsafeFree);
+            source._context = _context;
+        }
+
         /// <summary>The next byte.</summary>
         private ref byte Cur
         {
@@ -242,19 +254,23 @@ namespace Nino.Core
 #endif
 
         /// <summary>Makes room for <paramref name="size"/> bytes and returns a reference to the first one.</summary>
+        // Nothing but the owner lives across the call, which leaves the position there: a cursor or a position in a local
+        // takes a register that every write then saves and restores, though few grow (a push and a pop each, and on x64
+        // one more pair to align the stack: System.Version's four ints 1.09 to 1.3 of the time, #587).
+        // The two statements of UnsafeGrowAt, not a call of it: one level more under a null collection's length, a
+        // formatter's deepest write, and the JIT leaves SetBuffer a call, whose writer's address keeps the caller's
+        // writer in memory for every other write too.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ref byte Ensure(int size)
         {
             if ((uint)size > (uint)Avail)
-                Grow(size);
+            {
+                GrowAt(_owner, Avail, 0, size);
+                SetBuffer(_owner.Buffer, _owner.Index);
+            }
+
             return ref Cur;
         }
-
-        // Nothing but the owner lives across the call, which leaves the position there: a cursor or a position in a local
-        // takes a register that every write then saves and restores, though few grow (a push and a pop each, and on x64
-        // one more pair to align the stack: System.Version's four ints 1.09 to 1.3 of the time, #587).
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void Grow(int size) => UnsafeGrowAt(Avail, 0, size);
 
         /// <summary>
         /// The free part of the buffer (<paramref name="available"/> bytes from the position), for a loop out of line

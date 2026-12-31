@@ -74,7 +74,7 @@ public interface INinoFormatter                               // what does not d
 {
     int BodyTraits => NinoBodyTraits.Nests;                   // a body: opens class bodies? deferrable? dispatches?
     bool HasRunLoop => false;                                 // a run's values in one loop: a polymorphic base's, a
-                                                              // flat class's, pairs holding strings, arrays in a row
+                                                              // flat class's, pairs holding strings
     bool HasKeyedRunLoop => false;                            // ... which also writes a key in front of each value
     void WriteRun(in NinoRun run, ref Writer writer) => ...;  // throws: only when one of the two
     void WriteRow(ref byte first, int count, bool counted, ref Writer writer) => ...; // values in a row, after

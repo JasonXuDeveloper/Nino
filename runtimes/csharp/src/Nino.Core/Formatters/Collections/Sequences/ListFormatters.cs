@@ -19,15 +19,7 @@ namespace Nino.Core
         where TList : List<T>
         where TFormatter : struct, INinoFormatter<T>
     {
-        bool INinoFormatter.HasRunLoop => true;
-        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
-
-        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<TList, ListFormatter<TList, T, TFormatter>>(in run, ref writer);
-
-        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
-            NinoRuns.WriteNested<TList, ListFormatter<TList, T, TFormatter>>(ref first, count, counted, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<TList, ListFormatter<TList, T, TFormatter>>(ref run.First, run.Count, run.Stride, ref reader);
@@ -211,11 +203,7 @@ namespace Nino.Core
         where TList : List<T>
         where T : unmanaged
     {
-        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
-
-        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<TList, UnmanagedListFormatter<TList, T>>(in run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<TList, UnmanagedListFormatter<TList, T>>(ref run.First, run.Count, run.Stride, ref reader);
@@ -298,15 +286,7 @@ namespace Nino.Core
         where TList : List<T?>
         where T : unmanaged
     {
-        bool INinoFormatter.HasRunLoop => true;
-        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
-
-        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<TList, NullableListFormatter<TList, T>>(in run, ref writer);
-
-        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
-            NinoRuns.WriteNested<TList, NullableListFormatter<TList, T>>(ref first, count, counted, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<TList, NullableListFormatter<TList, T>>(ref run.First, run.Count, run.Stride, ref reader);
@@ -344,15 +324,7 @@ namespace Nino.Core
     public struct ListFormatter<T, TFormatter> : INinoFormatter<List<T>>
         where TFormatter : struct, INinoFormatter<T>
     {
-        bool INinoFormatter.HasRunLoop => true;
-        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
-
-        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<List<T>, ListFormatter<T, TFormatter>>(in run, ref writer);
-
-        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
-            NinoRuns.WriteNested<List<T>, ListFormatter<T, TFormatter>>(ref first, count, counted, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<List<T>, ListFormatter<T, TFormatter>>(ref run.First, run.Count, run.Stride, ref reader);
@@ -373,9 +345,14 @@ namespace Nino.Core
         bool INinoFormatter<List<T>>.TryWriteExternal(List<T> value, IBufferWriter<byte> buffer) =>
             NinoExternal.TryWriteList<T, TFormatter>(value, buffer);
 
+        // The body itself, here and in the list of raw values, not a call of the form for derived lists: where lists
+        // nest every level counts for each of them, and the JIT inlines 20.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Serialize(List<T> value, ref Writer writer) =>
-            default(ListFormatter<List<T>, T, TFormatter>).Serialize(value, ref writer);
+        public void Serialize(List<T> value, ref Writer writer)
+        {
+            if (!writer.TryWriteNullLength(value))
+                NinoCollections.WriteSpan<T, TFormatter>(ListAccess.AsSpan<T>(value), ref writer);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref List<T> value) =>
@@ -386,11 +363,7 @@ namespace Nino.Core
     [NinoFormatterTraits(FormatterTraits.Flat | FormatterTraits.PreservesReadContext)]
     public struct UnmanagedListFormatter<[NinoRaw] T> : INinoFormatter<List<T>> where T : unmanaged
     {
-        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
-
-        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<List<T>, UnmanagedListFormatter<T>>(in run, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<List<T>, UnmanagedListFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);
@@ -410,8 +383,11 @@ namespace Nino.Core
             UnmanagedListFormatter<List<T>, T>.WriteSized(value, ref destination);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Serialize(List<T> value, ref Writer writer) =>
-            default(UnmanagedListFormatter<List<T>, T>).Serialize(value, ref writer);
+        public void Serialize(List<T> value, ref Writer writer)
+        {
+            if (!writer.TryWriteNullLength(value))
+                writer.Write((ReadOnlySpan<T>)ListAccess.AsSpan<T>(value));
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref List<T> value) =>
@@ -422,15 +398,7 @@ namespace Nino.Core
     [NinoFormatterTraits(FormatterTraits.PreservesReadContext)]
     public struct NullableListFormatter<[NinoRaw] T> : INinoFormatter<List<T?>> where T : unmanaged
     {
-        bool INinoFormatter.HasRunLoop => true;
-        bool INinoFormatter.HasKeyedRunLoop => true;
         bool INinoFormatter.HasReadRun => true;
-
-        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
-            NinoRuns.WriteNested<List<T?>, NullableListFormatter<T>>(in run, ref writer);
-
-        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
-            NinoRuns.WriteNested<List<T?>, NullableListFormatter<T>>(ref first, count, counted, ref writer);
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<List<T?>, NullableListFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);

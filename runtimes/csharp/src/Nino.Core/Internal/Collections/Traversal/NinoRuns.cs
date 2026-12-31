@@ -25,12 +25,6 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T> =>
             Write<T, TFormatter>(NinoRun.Of(values), true, false, NoLength, ref writer);
 
-        /// <summary>Writes the count of <paramref name="values"/>, then its elements.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteCounted<T, TFormatter>(ReadOnlySpan<T> values, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T> =>
-            Write<T, TFormatter>(NinoRun.Of(values), true, true, values.Length, ref writer);
-
         /// <summary>
         /// Writes the length of a run in two segments, then the <paramref name="firstCount"/> elements in a row from
         /// <paramref name="first"/> and the <paramref name="secondCount"/> from <paramref name="second"/>: a ring that wraps (a <c>Queue</c>'s, head to the end of its array,
@@ -96,7 +90,7 @@ namespace Nino.Core.Internal
         /// write never takes the path (asm.py: KeyValuePairs 5 to 38 stack accesses).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Write<T, TFormatter>(NinoRun run, bool row, bool counted, int length, ref Writer writer)
+        public static void Write<T, TFormatter>(NinoRun run, bool row, bool counted, int length, ref Writer writer)
             where TFormatter : struct, INinoFormatter<T>
         {
             int count = run.Count;
@@ -144,10 +138,12 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            // Values whose formatter has a loop for them (a base's, a flat type's, a group's, a pair's): a constrained
-            // call on the formatter on every target. The intrinsic itself, not NinoUnsafe's: one inlinee more in this
-            // method, inlined into every collection's write, left the writer of block arrays' top-level writes in
-            // memory (asm.py: ByteIntPairs32 10 to 38 stack accesses).
+            // Values whose formatter has a loop for them (a base's, a flat type's, a pair's): a constrained call on the
+            // formatter on every target. The intrinsic itself, not NinoUnsafe's: one inlinee more in this method,
+            // inlined into every collection's write, left the writer of block arrays' top-level writes in memory
+            // (asm.py: ByteIntPairs32 10 to 38 stack accesses). Not a collection's: its loop is the common one below,
+            // and through a hook it stood two levels deeper for each collection nested in another, past what the JIT
+            // inlines (32 lists of lists of ints in a class: over 3 times as long, Apple M4).
             if ((RuntimeHelpers.IsReferenceOrContainsReferences<T>() || block <= 0) && NinoKind<TFormatter>.Runs)
             {
                 if (row && count != 0)
@@ -284,34 +280,6 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T> =>
             WriteEach<T, TFormatter, NinoItemRuns.Entries>(new NinoItemRuns.Entries(run.Stride, run.InUse),
                 ref run.First, run.Count, length, ref writer);
-
-        /// <summary>Writes nested groups through their counted runs with one local writer for the outer run.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void WriteNested<T, TFormatter>(scoped in NinoRun run, ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            Writer local = default;
-            writer.CopyTo(ref local);
-            WriteLoop<T, TFormatter>(ref run.First, run.Count, run.Stride, run.Key, run.InUse, ref local);
-            local.CopyTo(ref writer);
-        }
-
-        /// <summary>As <see cref="WriteNested{T,TFormatter}(in NinoRun,ref Writer)"/>, groups in a row, after their
-        /// count where <paramref name="counted"/>.</summary>
-        // Not through a run built here: the JIT compiled the write of a key, a whole string's, into the loop of every
-        // row, and ran out of inlining depth in the inner collection.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void WriteNested<T, TFormatter>(scoped ref byte first, int count, bool counted,
-            ref Writer writer)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            Writer local = default;
-            writer.CopyTo(ref local);
-            if (counted)
-                local.WriteLength(count);
-            WriteLoop<T, TFormatter>(ref first, count, IntPtr.Size, NinoRun.NoKey, NinoRun.AllInUse, ref local);
-            local.CopyTo(ref writer);
-        }
 
         /// <summary>Writes counted groups whose outer storage is only available by enumeration.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
