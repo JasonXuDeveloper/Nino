@@ -16,7 +16,7 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 - On Arm64 copy 65-128 bytes as a fixed head and tail of two constant 64-byte `CopyBlockUnaligned` calls
   (`NinoUnsafe.CopyArm64Short`), tested with the one predicate `NinoUnsafe.IsArm64Short(size)` (its range constants
   are the only place the band is written) at the specific caller (raw array reads and fresh writes, one-byte lists,
-  byte `Memory<T>`, `BitArray`, long Latin-1 strings), never in a shared dispatcher (M4 only). The reads started at
+  byte `Memory<T>`, `BitArray`), never in a shared dispatcher (M4 only). The reads started at
   81 bytes until the review round that unified the six call sites (each had its own range and gate); 65-80-byte
   reads on Arm64 are unmeasured since.
 - Copy payloads of data-dependent size through `NinoUnsafe.Copy`, `CopyOver64`, `CopyToNew`. On GitHub EPYC runners glibc's rep movsb took 2–30 times as long as the vector
@@ -35,13 +35,17 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   doubling with the modulo loop (M4 timings; x64 listings).
 
 - On x64 copy a run element's raw body (presence byte, then 8 to 64 bytes, so the body lands at every alignment) as
-  address-ordered 8-byte words only for the block a closed generic sealed class gets (`NinoBlockAt<,>.Ordered`);
-  every other block keeps `NinoBlockAt`'s copy (8 + 8 + 16 for 32 bytes). Why: the best store shape differs by CPU
-  and no ISA flag separates them. Runners, `LongBox[]` (32-byte body, 33-byte stride): words 1.32x faster on EPYC
-  7763 and 1.47x on Xeon 8573C, but 0.87x / 0.88x on EPYC 9V45 / 9V74, and words on every block slowed
-  IntLongPairs32 writes 0.91-0.98 on x64 (runs 46815138228, 46821990908). `Box<long>[]`, which had replaced four
-  8-byte item stores with the block copy, measured 0.82 (7763) and 0.69 (8573C) with 8 + 8 + 16 and 1.00-1.61 with
-  words (#504, run 46851965107). Try aligning the destination before another copy shape for LongBox on Zen 3.
+  `NinoBlockAt`'s one block copy, never as 8-byte words. Why: a store takes a slot and an entry of the store queue
+  whatever its width, so a 32-byte body and its presence byte are two stores that way and five in words. Evidence,
+  `Box<long>[]` in words over `LongBox[]` in one 32-byte store, the same values at the same places by the same loop
+  (runs 52456111229, 52902051269): 1.7 to 2.0 on EPYC 9V45, 1.5 on 9V74, 1.4 to 1.5 on 7763, 1.3 to 1.4 on Xeon 8573C
+  and 6975P-C, and 1.0 on Neoverse-N2, where both take one copy. Try aligning the destination before another copy
+  shape for LongBox on Zen 3.
+  - When a form changes, time again what was chosen against it. The block of a closed generic sealed class kept a copy of
+    its own in words (`NinoBlockAt<,>.Ordered`) for four weeks after its reason was gone: the words had been timed
+    against 8 + 8 + 16 bytes (`Box<long>[]` 1.00-1.61 against 0.82 and 0.69; `LongBox[]` in words 1.32x faster on 7763
+    and 1.47x on 8573C, 0.87x / 0.88x on 9V45 / 9V74; #504, runs 46815138228, 46821990908, 46851965107), and
+    `c3e0623e4` made the shared copy one store without timing them again.
 
 - Do not retry immediate-offset addressing in `NinoMask.CopyPeriods`' five-vector period on Arm64 for the plain `T?`
   gap on Neoverse-N2: advancing the bases once per 80-byte period (44 -> 37 instructions) was 5.7% faster on a

@@ -303,7 +303,7 @@ public class ArrayFastPathTests
     public void SizedCollectionsWriteTheWritersBytes()
     {
         // Collections whose size is known up front are written straight into an array of that size: the same bytes
-        // as through a writer, for null, empty and full ones of every kind of block.
+        // as through a writer, for null, empty and full ones of every kind of block, alone and as elements.
         var at = new DateTimeOffset(2026, 10, 19, 1, 2, 3, TimeSpan.FromHours(8));
         SameBytes(new[] { 1, 2, 3 });
         SameBytes(new List<int> { 1, 2, 3 });
@@ -316,12 +316,19 @@ public class ArrayFastPathTests
         SameBytes(Enumerable.Range(0, 100).Select(i => at.AddMinutes(i)).ToList());
         SameBytes(Enumerable.Range(0, 100).Select(i => new PaddedItem { Id = i, Count = (short)i, Bound = i % 2 == 0 })
             .ToList());
+        SameBytes(new[] { new List<int> { 1, 2, 3 }, null, new List<int>(), new List<int> { 4 } });
+        SameBytes(new[] { new[] { 1, 2, 3 }, null, Array.Empty<int>(), new[] { 4 } });
     }
 
     private static void SameBytes<T>(T value)
     {
-        var buffer = new NinoArrayBufferWriter();
-        NinoSerializer.Serialize(value, buffer);
-        CollectionAssert.AreEqual(buffer.WrittenSpan.ToArray(), NinoSerializer.Serialize(value), typeof(T).ToString());
+        byte[] expected = NinoSerializer.Serialize(value);
+        // A buffer of every size: the writer has the room for the length and the elements, or finds it by growing.
+        for (int capacity = 1; capacity <= expected.Length + 1; capacity++)
+        {
+            using var buffer = new NinoArrayBufferWriter(capacity, new WriteWindowTests.ExactPool());
+            NinoSerializer.Serialize(value, buffer);
+            Assert.IsTrue(buffer.WrittenSpan.SequenceEqual(expected), $"{typeof(T)}, capacity {capacity}");
+        }
     }
 }

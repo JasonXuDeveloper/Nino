@@ -203,11 +203,14 @@ is a list's or a dictionary's is its caller's business.
 The write keeps one position, in a cursor (`NinoWriteCursor`) the parts of an element move themselves. The room an
 element's fixed parts and short strings need (`WriteSpace`) is checked once per element, and the buffer grows in one
 place, out of line, where that room is not there (a first pass that summed the longest forms of a run's strings to
-reserve them once took longer). The read (`NinoReadCursor`) checks each string's lengths against the bytes left (a
-header out of range or not minimal, a length past the data, a UTF-8 string of more chars than bytes) before it allocates
-the string, so a rejected read has allocated in proportion to the bytes it read: the run itself was sized by the data,
-a byte an element at least. A string that did not change is kept. A first pass that measured every length of the run
-before reading any took longer (a chain of dependent loads per string).
+reserve them once took longer). A row of sealed classes whose bodies all have one size needs no sum: its room is checked
+once in front of the loop (`NinoItemRuns.WriteFixedRow`), and only a row that does not fit is checked per element.
+
+The read (`NinoReadCursor`) checks each string's lengths against the bytes left (a header out of range or not minimal, a
+length past the data, a UTF-8 string of more chars than bytes) before it allocates the string, so a rejected read has
+allocated in proportion to the bytes it read: the run itself was sized by the data, a byte an element at least. A string
+that did not change is kept. A first pass that measured every length of the run before reading any took longer (a chain
+of dependent loads per string).
 
 An item, a shape and a store are structs that are not generic over a class, so the loops are never shared code: a
 collection of strings is compiled once for every class (`__Canon`), and there a method of a struct type parameter is an

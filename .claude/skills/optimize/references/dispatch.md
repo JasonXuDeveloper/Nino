@@ -825,6 +825,9 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
   11 (`PolymorphicFooArray` 7,021 against 7,304 cycles, `PolymorphicClass` 7,426 against 7,592; the JIT copies the test
   of a constant into each case's end) and slower on .NET 8 (0.95 against 1.16 for chains of 8 and 12 subtypes of a
   string and an `int?`), and it needs a second form for a value behind a key or inside a member.
+  Nor let only the raw cases step the cursor by their own constants and return 0 (`NinoDispatch.WriteRaw`): the loop's
+  shared end still adds the 0, two instructions more an element, and `PolymorphicFooArray` went from 1.03 to 1.06 of
+  the time before #631 on a local M4 and from 1.01 to 1.06 under Rosetta.
 - Give each run loop a method of its own that calls the generated cases itself (`NinoItemRuns.WriteItems` for each shape
   of the run and kind of key, `NinoDispatch.WriteNodes` for linked nodes; `NoInlining`). The JIT weighs an inlined loop
   by its call site: a `HashSet` of 20 subtypes written after a dictionary of them ran as cold code for the rest of the

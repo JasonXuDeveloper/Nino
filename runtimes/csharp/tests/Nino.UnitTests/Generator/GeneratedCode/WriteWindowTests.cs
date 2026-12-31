@@ -329,7 +329,8 @@ public class WriteWindowTests
         }
     }
 
-    private sealed class ExactPool : ArrayPool<byte>
+    /// <summary>Arrays as long as asked for: a buffer that is full where the test wants it.</summary>
+    internal sealed class ExactPool : ArrayPool<byte>
     {
         public override byte[] Rent(int minimumLength) => new byte[minimumLength];
         public override void Return(byte[] array, bool clearArray = false) { }

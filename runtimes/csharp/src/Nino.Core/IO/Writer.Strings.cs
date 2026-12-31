@@ -77,7 +77,8 @@ namespace Nino.Core
                 return WriteLongText(ref destination, available, ref chars, (int)length, space, owner);
             if (!NinoStrings.NarrowMedium(ref chars, ref Unsafe.Add(ref destination, 1), length,
                     NinoStrings.NotLatin1, mayWiden))
-                return NinoStrings.WriteUtf16(ref destination, available, ref chars, (int)length);
+                return NinoStrings.Rest(ref destination, available,
+                    NinoStrings.WriteMediumUtf16(ref destination, ref chars, length, mayWiden));
             destination = (byte)(length * 2 + 1);
             return NinoStrings.Rest(ref destination, available, length + 1);
         }
@@ -97,10 +98,16 @@ namespace Nino.Core
             // The header's size depends on the length only (2n and 2n + 1 take as many bytes).
             uint header = (uint)length * 2;
             int start = NinoStrings.HeaderSize(header);
-            if (!NinoStrings.Narrow(ref chars, ref Unsafe.Add(ref destination, start), (uint)length))
-                return NinoStrings.WriteUtf16(ref destination, available, ref chars, length);
-            NinoStrings.WriteHeader(ref destination, header + 1);
-            return NinoStrings.Rest(ref destination, available, (uint)(start + length));
+            if (NinoStrings.Narrow(ref chars, ref Unsafe.Add(ref destination, start), (uint)length))
+            {
+                NinoStrings.WriteHeader(ref destination, header + 1);
+                return NinoStrings.Rest(ref destination, available, (uint)(start + length));
+            }
+
+            // A narrowed prefix is overwritten.
+            NinoStrings.WriteHeader(ref destination, header);
+            NinoUnsafe.Copy(ref Unsafe.Add(ref destination, start), ref Unsafe.As<char, byte>(ref chars), header);
+            return NinoStrings.Rest(ref destination, available, (uint)start + header);
         }
 
         /// <summary>Longest string encoded before the byte count's header width is known.</summary>
