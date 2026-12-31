@@ -493,7 +493,7 @@ NinoMaskPass.cs              NinoMaskPass: one layout's way through NinoVectorPa
                              values of absent nullables (ForAbsent) and for checking both in what was read (ForSlots,
                              ForBoolSlots): its step, round and tables, and the width it runs in
 NinoMaskSteps.cs             its steps: padding cleared, and where a vector finds the flags of its bytes (FlagsWithin,
-                             FlagsPermuted, FlagsJoined, FlagsBefore, FlagsAcross, FlagLines)
+                             FlagsPermuted, FlagsJoined, FlagsBefore, FlagLanesBefore, FlagsAcross, FlagLines)
 NinoMask.cs                  NinoMask: padding, and Nullable values without one, cleared while copying values to the wire
                              (vector masks, 8-byte words; CopyCleared: both in one pass with AVX-512 VBMI and GFNI)
 ObjectFields.cs              an object's fields at byte offsets

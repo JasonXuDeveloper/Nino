@@ -84,6 +84,15 @@ namespace Nino.Core.Internal
         TVector LessTimes(TVector value, TVector flags);
 
         /// <summary>
+        /// The same for the flags of two vectors: <paramref name="value"/>'s bytes that have one in either, where at most
+        /// one of the two is not 0.
+        /// </summary>
+        TVector TimesEither(TVector value, TVector flags, TVector others);
+
+        /// <summary><paramref name="value"/> less that: its bytes that have none.</summary>
+        TVector LessTimesEither(TVector value, TVector flags, TVector others);
+
+        /// <summary>
         /// The 32-bit lanes of <paramref name="value"/> times that <paramref name="lane"/> of <paramref name="flags"/> (2 or
         /// 3), each 16 bytes by their own. Arm64's, which looks no flag up for it.
         /// </summary>
@@ -235,6 +244,17 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector128<byte> LessTimes(Vector128<byte> value, Vector128<byte> flags) =>
             AdvSimd.IsSupported ? AdvSimd.MultiplySubtract(value, value, flags) : value ^ Times(value, flags);
+
+        // Arm64 compares them: as many instructions as joined flags and a product, but Neoverse multiplies on half of its
+        // vector pipes only, and takes 4 cycles for it to 2 for each of these.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> TimesEither(Vector128<byte> value, Vector128<byte> flags, Vector128<byte> others) =>
+            AdvSimd.IsSupported ? AdvSimd.BitwiseClear(value, AdvSimd.CompareEqual(flags, others))
+                : Times(value, flags | others);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> LessTimesEither(Vector128<byte> value, Vector128<byte> flags, Vector128<byte> others) =>
+            AdvSimd.IsSupported ? value & AdvSimd.CompareEqual(flags, others) : LessTimes(value, flags | others);
 
         // The lane as literals: for one it had to compute .NET 8's JIT calls the instruction's method, in every round.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -425,6 +445,14 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<byte> LessTimes(Vector256<byte> value, Vector256<byte> flags) => value ^ Times(value, flags);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> TimesEither(Vector256<byte> value, Vector256<byte> flags, Vector256<byte> others) =>
+            Times(value, flags | others);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector256<byte> LessTimesEither(Vector256<byte> value, Vector256<byte> flags, Vector256<byte> others) =>
+            LessTimes(value, flags | others);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector256<byte> TimesLane(Vector256<byte> value, Vector256<byte> flags, int lane) =>
@@ -618,6 +646,14 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<byte> LessTimes(Vector512<byte> value, Vector512<byte> flags) => value ^ Times(value, flags);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<byte> TimesEither(Vector512<byte> value, Vector512<byte> flags, Vector512<byte> others) =>
+            Times(value, flags | others);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector512<byte> LessTimesEither(Vector512<byte> value, Vector512<byte> flags, Vector512<byte> others) =>
+            LessTimes(value, flags | others);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector512<byte> TimesLane(Vector512<byte> value, Vector512<byte> flags, int lane) =>

@@ -218,15 +218,162 @@ namespace Nino.Core.Internal
             }
 
             /// <summary>
-            /// The pass whose vectors look back <paramref name="size"/> bytes, with two rows of tables for each place in a
-            /// lane they can start at (the multiples of it; the run's start alone for 0): the indices, then 1 for each byte
-            /// kept whatever the data, the flags too. Null where some flag is not there.
+            /// The pass whose vectors look back <paramref name="size"/> bytes. Null where some flag is not there.
             /// </summary>
             private NinoVectorPass Before<TVector, TOps>(NinoRound round, int size)
                 where TVector : struct
                 where TOps : struct, INinoVectors<TVector>
             {
-                int row = round.Row, places = size == 0 ? 1 : 16 / size;
+                byte[] tables = TablesBefore(size, round.Row);
+                if (tables == null)
+                    return null;
+                int starts = size == 0 ? 16 : size;
+                if (Unsafe.SizeOf<TVector>() == Vector128<byte>.Count && Unsafe.SizeOf<TMode>() == PassMode.Stores)
+                {
+                    int plain = PlainStarts(round, starts);
+                    if (AdvSimd.Arm64.IsSupported && size != 0 && LanesBefore(size, round.Row) is { } lanes)
+                        return size switch
+                        {
+                            1 => Lanes<byte>(round, lanes, plain),
+                            2 => Lanes<ushort>(round, lanes, plain),
+                            4 => Lanes<uint>(round, lanes, plain),
+                            _ => Lanes<ulong>(round, lanes, plain),
+                        };
+                    if (plain != 0)
+                        return PlainFirst(round,
+                            new FlagsBefore<Vector128<byte>, NinoVectors128, TwoTablesBehindPlainFirst>(size,
+                                4 * round.Bytes, plain),
+                            new FlagsBefore<Vector128<byte>, NinoVectors128, TwoTablesBehindPlainThird>(size,
+                                4 * round.Bytes, plain), TablesBefore(size, 2 * round.Bytes),
+                            new FlagsBefore<Vector128<byte>, NinoVectors128, TwoTablesBehind>(size, 2 * round.Row, starts),
+                            tables);
+                }
+
+                return NinoVectorPass.Create<FlagsBefore<TVector, TOps, TwoTablesBehind>, TwoTablesBehind, TMode, TVector,
+                    TOps>(new(size, 2 * round.Row, starts), tables, round.Repeat(tests), round);
+            }
+
+            /// <summary>The pass whose values each fill a <typeparamref name="TLane"/>, the flag in the one before.</summary>
+            private NinoVectorPass Lanes<TLane>(NinoRound round, byte[] tables, int plain) where TLane : struct
+            {
+                int size = Unsafe.SizeOf<TLane>();
+                var step = new FlagLanesBefore<TLane, TwoTablesBehind>(size);
+                return plain == 0
+                    ? NinoVectorPass.Create<FlagLanesBefore<TLane, TwoTablesBehind>, TwoTablesBehind, Changed,
+                        Vector128<byte>, NinoVectors128>(step, tables, null, round)
+                    : PlainFirst(round, new FlagLanesBefore<TLane, TwoTablesBehindPlainFirst>(plain),
+                        new FlagLanesBefore<TLane, TwoTablesBehindPlainThird>(plain), LanesBefore(size, 2 * round.Bytes),
+                        step, tables);
+            }
+
+            /// <summary>
+            /// The pass whose rounds start with a vector under no flag. That takes neither a second load nor a lookup, with
+            /// which a Neoverse V3 wrote 1,000 structs of an int and two long?, one such vector in five, in 1.21 of the time
+            /// (A/B 52979455155). <paramref name="few"/> with its tables is for the runs without a round.
+            /// </summary>
+            private NinoVectorPass PlainFirst<TFirst, TThird, TFew>(NinoRound round, TFirst first, TThird third,
+                byte[] tables, TFew few, byte[] tablesOfFew)
+                where TFirst : struct, IVectorStep<Vector128<byte>, TwoTablesBehindPlainFirst>
+                where TThird : struct, IVectorStep<Vector128<byte>, TwoTablesBehindPlainThird>
+                where TFew : struct, IVectorStep<Vector128<byte>, TwoTablesBehind>
+            {
+                // An element of two vectors has one: two of the four of a round.
+                if (flags.Length == 2 * Vector128<byte>.Count)
+                    return new NinoRoundPass<TThird, TwoTablesBehindPlainThird, Changed, Round4, Vector128<byte>,
+                        NinoVectors128, TFew, TwoTablesBehind>(third, tables, null, round.Bytes, few, tablesOfFew,
+                        NinoVectorPass.Narrowest);
+                return NinoVectorPass.Create<TFirst, TwoTablesBehindPlainFirst, Changed, Vector128<byte>, NinoVectors128,
+                    TFew, TwoTablesBehind>(first, tables, null, round, few, tablesOfFew);
+            }
+
+            /// <summary>
+            /// The bytes, a power of 2 from <paramref name="starts"/> on, at every multiple of which rounds can start with a
+            /// vector under no flag; 0 for none.
+            /// </summary>
+            // Not for wider vectors, of which nearly every one holds a value, nor for longer rounds, which go by pairs.
+            private int PlainStarts(NinoRound round, int starts)
+            {
+                if (round.Same || round.Bytes > 6 * Vector128<byte>.Count)
+                    return 0;
+                while (starts <= 16 && !HavePlain(round.Bytes, starts))
+                    starts *= 2;
+                return starts <= 16 ? starts : 0;
+            }
+
+            /// <summary>
+            /// Whether each round of <paramref name="round"/> bytes from a multiple of <paramref name="starts"/> has a
+            /// vector under no flag.
+            /// </summary>
+            private bool HavePlain(int round, int starts)
+            {
+                for (int start = 0; start < 16; start += starts)
+                {
+                    int at = start;
+                    while (at < start + round && !IsPlain(at))
+                        at += 16;
+                    if (at == start + round)
+                        return false;
+                }
+
+                return true;
+            }
+
+            /// <summary>Whether the 16 bytes from there on into a run are kept or cleared whatever the data.</summary>
+            private bool IsPlain(int at)
+            {
+                for (int end = at + 16; at < end; at++)
+                {
+                    int own = at % flags.Length;
+                    if (flags[own] >= 0 && flags[own] != own)
+                        return false;
+                }
+
+                return true;
+            }
+
+            /// <summary>
+            /// Two rows of tables, of <paramref name="row"/> bytes, for <see cref="FlagLanesBefore{TLane, TTraits}"/> and lanes
+            /// of <paramref name="size"/> bytes, wherever a run's vectors start. Null where a flag does not tell for all of a
+            /// lane but the bytes that are always kept, or is not in the lane before.
+            /// </summary>
+            private byte[] LanesBefore(int size, int row)
+            {
+                var tables = new byte[2 * row];
+                for (int lane = 0; lane < row; lane += size)
+                {
+                    int flag = -1;
+                    bool padded = false;
+                    for (int at = lane; at < lane + size; at++)
+                    {
+                        int own = at % flags.Length;
+                        if (flags[own] == Always || flags[own] == own)
+                            tables[row + at] = 0xFF;
+                        else if (flags[own] == Never)
+                            padded = true;
+                        else if (flag < 0 || flag == at - own + flags[own])
+                            flag = at - own + flags[own];
+                        else
+                            return null;
+                    }
+
+                    if (flag < 0)
+                        continue;
+                    if (padded || flag / size + 1 != lane / size)
+                        return null;
+                    tables[flag + size] = 0xFF;
+                }
+
+                return tables;
+            }
+
+            /// <summary>
+            /// Two rows of tables, of <paramref name="row"/> bytes, for each place in a lane that vectors which look back
+            /// <paramref name="size"/> bytes can start at (the multiples of it; the run's start alone for 0): the indices,
+            /// then 1 for each byte kept whatever the data, the flags too. Null where some flag is not there.
+            /// </summary>
+            private byte[] TablesBefore(int size, int row)
+            {
+                int places = size == 0 ? 1 : 16 / size;
                 var tables = new byte[places * 2 * row];
                 for (int k = 0; k < places; k++)
                     for (int at = k * size; at < row; at++)
@@ -239,8 +386,7 @@ namespace Nino.Core.Internal
                         tables[to + row] = kept ? (byte)1 : (byte)0;
                     }
 
-                return NinoVectorPass.Create<FlagsBefore<TVector, TOps>, TwoTablesBehind, TMode, TVector, TOps>(
-                    new FlagsBefore<TVector, TOps>(size, 2 * row), tables, round.Repeat(tests), round);
+                return tables;
             }
 
             /// <summary>

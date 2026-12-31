@@ -268,6 +268,12 @@ runs in both, so its two results show how much the machine moved. Heavy runs go 
    - **Prove a filter before spending a run**: list what it matches on the built benchmark (`--list flat --filter ...`) and
      count the cases. A class name typed from memory matches nothing and fails nothing: #613's first run asked for
      Zoos and Events in `WorkloadTest`, which are `AppDataTest`'s, and had to be cancelled.
+   - **Take the filter for a change to a shared kernel from every case that reaches it**, not from the cases that moved
+     in the run before: put a hit call in front of every method whose IL differs from the base's, run each case once,
+     and let every method with a loop be hit by a case of the filter. Why: #587's first two runs timed 16 patterns, and
+     `RawNullables`, which was in neither, wrote in 1.2 of the time on Neoverse-V3 as soon as a run had it
+     (52979455155). The block, set-entry and pair kernels that change rewrote were in none of the three; 39 cases
+     reach them all.
    - **State what a number is against.** A size or a time in a report is against what has landed (the integration
      branch or `main`), not against the branch's own previous step, unless it says so: "generated code 22 % smaller"
      was against a step that had grown it, 14 % against what had landed.

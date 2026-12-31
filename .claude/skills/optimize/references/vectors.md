@@ -56,8 +56,9 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
     the `if` brought them back (`NinoPairPass.One`; #587, listings of the 5,100 methods of the benchmark's cases).
     On Arm64 not every difference that repeats is the source's: the JIT makes the address of one class's state from
     another's within 4 KB of it (`add x0, x24, #0xC50`, then `ldapr`), so a build with more types moves the code of
-    others. Of 47 methods that differed in each of three dumps a side 27 were equal once that base and its register
-    were taken out.
+    others. Dump both sides with `DOTNET_JitConstCSE=1`, which keeps such addresses apart: 47 methods differed in every
+    pair of two dumps a side without it and 4 with it, three of them the change's own and one a `switch` whose jump
+    offsets had moved.
 - Index through a ref to the first element and `Unsafe.Add` behind the one length check that makes it safe; validate a
   pooled array's exact element type through a span before storing through a byref.
 - Reuse a length proof already made (fixed-stride arrays, lists opened at the exact count, the nullable reader,
@@ -191,6 +192,10 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
     #587 8.0 and 4.5; N2 took 0.81 and 0.75 of the time of those for 1,000 slots (run 52863386257). A write whose
     vectors share one table loads all four first and stores all four last as well, a read does not
     (`NinoRoundPass.Four`, [vectors-nullable.md](vectors-nullable.md), "On Arm64 multiply by the flag").
+  - Count a round's `mul`s and its lookups in two registers for Neoverse-V3, not llvm-mca's cycles. The times of six
+    loops of run 52979455155 fit, within 1 %, about 0.5 cycles for a vector loaded and stored, 0.2 for a `tbl` of one
+    register, 0.6 for one of two and 0.44 for a `mul` (at the 2.96 GHz a plain copy suggests). llvm-mca prices both
+    lookups alike and reads those loops 1.2 to 1.8 times too fast.
 - Give an operation whose two results share their work both results at once (`out low, out high`): as two methods that
   each did both AVX2 unpacks, a pair zip relied on the JIT to join them and kept two register copies a round (14
   instructions against 12, `INinoVectors.Zip`, #587).

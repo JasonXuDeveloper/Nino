@@ -206,13 +206,16 @@ namespace Nino.Core.Internal
                 start = (Unsafe.SizeOf<TTraits>() & StepTraits.StartsLate) != 0 ? head : head & (width - 1);
             }
 
+            // Rounds that start with a vector under no flag start with the run where that is one.
+            if ((Unsafe.SizeOf<TTraits>() & StepTraits.PlainFirst) != 0 && start == width && IsPlain(ref tables))
+                start = 0;
             if (start == 0)
                 return 0;
             TVector table = default, second = default, back = default;
             if ((Unsafe.SizeOf<TTraits>() & StepTraits.Table) != 0)
                 table = Unsafe.As<byte, TVector>(ref tables);
             if ((Unsafe.SizeOf<TTraits>() & StepTraits.Second) != 0)
-                second = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref tables, round + 2 * width));
+                second = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref tables, Row(round)));
 #if NET8_0_OR_GREATER
             var ops = default(TOps);
             if ((Unsafe.SizeOf<TTraits>() & StepTraits.Joins) != 0)
@@ -227,6 +230,26 @@ namespace Nino.Core.Internal
 #endif
             One(ref destination, ref source, 0, ref back, table, second, ref step, ref bad, ref tests, 0, true);
             return start;
+        }
+
+        /// <summary>Bytes of a row of the tables for a <paramref name="round"/>, behind which a second one lies.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private protected static nuint Row(nuint round)
+        {
+            if ((Unsafe.SizeOf<TTraits>() & StepTraits.PlainFirst) != 0)
+                return 2 * round;
+            return round + 2 * (nuint)Unsafe.SizeOf<TVector>();
+        }
+
+        /// <summary>
+        /// Whether a vector of 16 bytes is under no flag: its bytes, here, all name none, 0 in a table of flags and 0x80 in
+        /// one of their places, where 0 is the place of one.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private protected static bool IsPlain(ref byte table)
+        {
+            ulong low = Unsafe.ReadUnaligned<ulong>(ref table), high = Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref table, 8));
+            return low == high && (low is 0 or 0x8080808080808080);
         }
 
         /// <summary>
@@ -342,10 +365,10 @@ namespace Nino.Core.Internal
             TVector b, ref TStep step, ref TVector bad, ref byte test, nuint place, bool tested, int end = 0,
             bool loaded = false, TVector value = default)
         {
-            // Right before its use: x64 folds the load into it if there is no other. Only a step that joins or carries is
-            // ever loaded before, and its traits say so while the JIT imports this: behind a test it folds away later the
+            // Right before its use: x64 folds the load into it if there is no other. Only for some steps a round is ever
+            // loaded before, and their traits say so while the JIT imports this: behind a test it folds away later the
             // load stayed an instruction of its own, four more a round of a check.
-            if ((Unsafe.SizeOf<TTraits>() & (StepTraits.Joins | StepTraits.Carries)) == 0 || !loaded)
+            if ((Unsafe.SizeOf<TTraits>() & (StepTraits.Joins | StepTraits.Carries | StepTraits.PlainFirst)) == 0 || !loaded)
                 value = Unsafe.As<byte, TVector>(ref Unsafe.Add(ref source, at));
             TVector result = value;
             if ((Unsafe.SizeOf<TMode>() & PassMode.Keeps) != 0)
@@ -363,15 +386,16 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Two vectors, <paramref name="place"/> bytes into a round: both loaded before either is stored on Arm64, which
         /// pairs them (ldp, stp), or already in <paramref name="left"/> and <paramref name="right"/>
-        /// (<paramref name="loaded"/>). <paramref name="end"/>: <see cref="StepTraits.First"/> if the first starts the
-        /// round, <see cref="StepTraits.Last"/> if the second ends it, that shifted right by one if the vector behind it
-        /// does, where the step has that trait.
+        /// (<paramref name="loaded"/>), as is what the step looks back at from each where rounds start with a vector under
+        /// no flag. <paramref name="end"/>: <see cref="StepTraits.First"/> if the first starts the round,
+        /// <see cref="StepTraits.Last"/> if the second ends it, that shifted right by one if the vector behind it does,
+        /// where the step has that trait.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private protected static void Two(ref byte destination, ref byte source, nuint at, ref TVector before, TVector a0,
             TVector a1, TVector b0, TVector b1, nuint reach, ref TStep step, ref TVector bad0, ref TVector bad1,
             ref byte test, nuint place, bool tested, int end = 0, bool loaded = false, TVector left = default,
-            TVector right = default)
+            TVector right = default, TVector behindLeft = default, TVector behindRight = default)
         {
             nuint width = (nuint)Unsafe.SizeOf<TVector>(), next = at + width;
 #if NET8_0_OR_GREATER
@@ -384,7 +408,12 @@ namespace Nino.Core.Internal
                 }
 
                 TVector beforeRight = (Unsafe.SizeOf<TTraits>() & StepTraits.Joins) != 0 ? before : left;
-                if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0)
+                if ((Unsafe.SizeOf<TTraits>() & StepTraits.PlainFirst) != 0)
+                {
+                    beforeRight = behindRight;
+                    before = behindLeft;
+                }
+                else if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0)
                 {
                     beforeRight = Behind(ref source, next, place + width, reach, ref step);
                     before = Behind(ref source, at, place, reach, ref step);
@@ -427,7 +456,7 @@ namespace Nino.Core.Internal
             else
 #endif
             {
-                if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0)
+                if ((Unsafe.SizeOf<TTraits>() & StepTraits.LooksBack) != 0 && (end & StepTraits.First) == 0)
                     before = Behind(ref source, at, place, reach, ref step);
                 One(ref destination, ref source, at, ref before, a0, b0, ref step, ref bad0, ref test, place, tested,
                     end & StepTraits.First, loaded, left);
@@ -456,11 +485,15 @@ namespace Nino.Core.Internal
         /// <paramref name="place"/> bytes into a round.
         /// </summary>
         // The address it is taken from never lies before the run, where the GC would not move it with the run: a step
-        // that starts with it has a constant reach, which the sum folds; one a vector into it shares the difference.
+        // that starts with it has a constant reach, which the sum folds; one a vector into it shares the difference, and
+        // one whose rounds start with a vector under no flag, for which nothing is loaded, that from a vector on.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private protected static TVector Behind(ref byte source, nuint at, nuint place, nuint reach, ref TStep step)
         {
             reach = step.ReachAt(place, reach);
+            if ((Unsafe.SizeOf<TTraits>() & StepTraits.PlainFirst) != 0)
+                return Unsafe.As<byte, TVector>(ref Unsafe.Add(
+                    ref Unsafe.Add(ref source, (nuint)Unsafe.SizeOf<TVector>() - reach), at - (nuint)Unsafe.SizeOf<TVector>()));
             return (Unsafe.SizeOf<TTraits>() & StepTraits.StartsLate) != 0
                 ? Unsafe.As<byte, TVector>(ref Unsafe.Add(ref Unsafe.Subtract(ref source, reach), at))
                 : Unsafe.As<byte, TVector>(ref Unsafe.Add(ref source, at - reach));

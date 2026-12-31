@@ -135,19 +135,22 @@ namespace Nino.Core.Internal
 
     /// <summary>
     /// A value lies its own size behind its flag, so the vector loaded that much earlier has the flag of each byte in the
-    /// byte's own lane, wherever in an element the lane starts.
+    /// byte's own lane, wherever in an element the lane starts. A vector under no flag takes neither that nor a lookup where
+    /// rounds start with it (<see cref="StepTraits.PlainFirst"/>).
     /// </summary>
-    internal readonly struct FlagsBefore<TVector, TOps> : IVectorStep<TVector, TwoTablesBehind>
+    internal readonly struct FlagsBefore<TVector, TOps, TTraits> : IVectorStep<TVector, TTraits>
         where TVector : struct
         where TOps : struct, INinoVectors<TVector>
+        where TTraits : struct, IStepTraits
     {
         private readonly uint _reach, _within, _rows;
 
         /// <param name="rows">Bytes of the two rows of tables for each place in a lane.</param>
-        public FlagsBefore(int reach, int rows)
+        /// <param name="starts">Rounds start at a multiple of this, a power of 2 of the reach or more.</param>
+        public FlagsBefore(int reach, int rows, int starts)
         {
             _reach = (uint)reach;
-            _within = reach == 0 ? 15 : _reach - 1;
+            _within = (uint)starts - 1;
             _rows = reach == 0 ? 0 : (uint)(rows / reach); // for each multiple of the reach
         }
 
@@ -166,8 +169,58 @@ namespace Nino.Core.Internal
         public TVector Apply(TVector value, TVector before, TVector table, TVector second, bool taken, int end)
         {
             var ops = default(TOps);
-            TVector flags = ops.Or(ops.Shuffle(before, table), second);
-            return taken ? ops.LessTimes(value, flags) : ops.Times(value, flags);
+            if ((end & StepTraits.First) != 0)
+                return taken ? ops.LessTimes(value, second) : ops.Times(value, second);
+            TVector flags = ops.Shuffle(before, table);
+            return taken ? ops.LessTimesEither(value, flags, second) : ops.TimesEither(value, flags, second);
+        }
+    }
+
+    /// <summary>
+    /// The same for values that fill lanes of their size, on Arm64, which tests the bits of a whole lane at once: a lane is
+    /// kept where the flag in the one before it is set. The first table has 0xFF for each flag, where that is in the vector
+    /// loaded a lane earlier, the second one for each byte kept whatever the data.
+    /// </summary>
+    // One platform's path: neither a lookup, of which a Neoverse V1 makes two operations, nor a product, for which a V3 has
+    // half of its vector pipes. With both the V3 took 1.21 of the time to write 1,000 structs of an int and two long?
+    // (A/B 52979455155). x64 has no such test in one operation.
+    internal readonly struct FlagLanesBefore<TLane, TTraits> : IVectorStep<Vector128<byte>, TTraits>
+        where TLane : struct
+        where TTraits : struct, IStepTraits
+    {
+        private readonly uint _within;
+
+        /// <param name="starts">Rounds start at a multiple of this, a power of 2 of the lane or more.</param>
+        public FlagLanesBefore(int starts) => _within = (uint)starts - 1;
+
+        public nuint Reach => (nuint)Unsafe.SizeOf<TLane>();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public nuint ReachAt(nuint at, nuint reach) => (nuint)Unsafe.SizeOf<TLane>();
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool StartsAt(nuint at) => ((uint)at & _within) == 0;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public nuint Phase(nuint at) => at;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector128<byte> Apply(Vector128<byte> value, Vector128<byte> before, Vector128<byte> table,
+            Vector128<byte> second, bool taken, int end)
+        {
+            if ((end & StepTraits.First) == 0)
+            {
+                if (Unsafe.SizeOf<TLane>() == 8)
+                    second |= AdvSimd.Arm64.CompareTest(before.AsUInt64(), table.AsUInt64()).AsByte();
+                else if (Unsafe.SizeOf<TLane>() == 4)
+                    second |= AdvSimd.CompareTest(before.AsUInt32(), table.AsUInt32()).AsByte();
+                else if (Unsafe.SizeOf<TLane>() == 2)
+                    second |= AdvSimd.CompareTest(before.AsUInt16(), table.AsUInt16()).AsByte();
+                else
+                    second |= AdvSimd.CompareTest(before, table);
+            }
+
+            return taken ? AdvSimd.BitwiseClear(value, second) : value & second;
         }
     }
 

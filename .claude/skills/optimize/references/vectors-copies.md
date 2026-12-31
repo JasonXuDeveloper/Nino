@@ -58,12 +58,25 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   0.92 on N2 (run 47081600852); only scalar element-major passes that hard-coded the benchmark's 40-byte layout won
   (1.13-1.47, run 47065748728, rejected: kernels stay general). The next form to try is that pass emitted by the
   generator per raw struct with `T?` members, which knows the layout at compile time (#305).
-- Do not start a long run at a row of the mask that holds no value. Before #587 the Arm64 loop did (RawNullables, 40
-  bytes with an `int` and two `long?`: one of five presence tests and its second load less a period, 521 to 535 ns
-  against 572 to 584 for 1,000 records). The driver's rounds test every vector with all tables in registers and take
-  1.00 of the cycles for 1.02 of the instructions, without the walk to that row and its second loop. Element-major
-  loops, static scalar word copies and flags carried between vectors had given no repeatable win (M4; Neoverse-N2
-  untimed).
+- On Arm64 start the rounds of a masked copy at a vector that lies under no flag, wherever every round has one
+  (`StepTraits.PlainFirst`, chosen by `PlainStarts` in `NinoMaskPass`): that vector takes no second load, no lookup and
+  no product. Never judge this on a Mac. Evidence, 1,000 RawNullables (40 bytes with an `int` and two `long?`, one such
+  vector in five): before #587 521 to 535 ns with such a start against 572 to 584 without (M4). The first rounds of
+  #587 looked every vector up: 1.00 of the cycles on the M4, but 1.26 → 1.52 us on Neoverse-V3 in all six rounds (run
+  52979455155). By the cost fit in [vectors.md](vectors.md#vector-loops) (Arm64 `tbl`) most of that is five products a
+  round and one load, not the lookups.
+  - Where each value's flag lies in the lane right before it, compare lanes (`FlagLanesBefore`: `cmtst`, `orr`, `and`)
+    instead of looking the flags up: a Neoverse-V1 makes two operations of every `tbl`. A round of RawNullables has the
+    operations of the loop before #587 again (9 loads, 5 stores, one `and` and four times those three), in 26
+    instructions against 28. Cycles in llvm-mca's N2 / V1 / V3 models: before #587 9.0 / 4.5 / 4.5, its first rounds
+    10.1 / 7.5 / 5.0, now 9.0 / 4.0 / 4.5. The M4 times them within 2 % of each other; owed a runner A/B on V3 and N2.
+  - Spare both such vectors of a round of 32-byte elements (`StepTraits.PlainThird`): 18 instructions for 64 bytes
+    instead of 22, 6.0 cycles instead of 8.0 in the N2 model and 3.0 instead of 4.0 in V3's, as before #587 (loops
+    written by hand; no benchmark case has the layout).
+  - What lost in the models: `tbx` into the row of kept bytes, which it overwrites, so that each round loads the rows
+    again, and a `tbl` of two registers in place of the second load (6 to 8 register moves a round). Element-major
+    loops, static scalar word copies and flags carried between vectors had given no repeatable win before (M4;
+    Neoverse-N2 untimed).
 
 ## Short copies
 
@@ -181,16 +194,25 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 - Load four vectors, then store four, in a round of the shared copy (`NinoUnsafe.CopyVectors`), and count what runs once
   around the loop: 512 bytes are three rounds. Why: #587 made copies of more than 128 bytes safe for runs that overlap,
   and the first form of that ran 7 to 13 instructions more a call on x64: `Guid[32]` and `decimal[32]` wrote in 1.02 to
-  1.13 of the time there (0.2 to 1.3 ns), on N2 in 0.97, 16,000 bytes level everywhere (run 52664430690). Instructions
-  for 512 bytes before #587 / first form / second / now: AVX-512 59 / 72 / 54 / 57, AVX2 87 / 94 / 80 / 89 (crossgen2).
-  The second wrote `Guid[32]` in 0.94 to 1.02 and `decimal[32]` in 0.88 to 0.98, but `bool[1000]` in 15.8 → 17.9 ns on
-  the EPYC 7763 (run 52863386257): it ended in pairs of vectors, one more than 1,000 bytes need, and stepped two
-  addresses a round. Now both runs share one index, and at most three single vectors and the last one follow the rounds
-  (owed a runner A/B). What lost: two loads and two stores twice a round, six instructions fewer and 1.07 to 1.36 of the
-  cycles (Rosetta); the first and last two vectors kept in registers and stored last (no better, seven registers); a
-  local that only the aliasing path behind a call reads (four instructions in every AVX-512 copy); on Arm64 eight orders
-  of the loads and stores around the loop, 1.01 to 1.08 of the cycles of a `Guid[32]` write, and a round of two pairs,
-  0.985 at 16,000 bytes and nothing at 512 (M4).
+  1.13 of the time there (0.2 to 1.3 ns), on N2 in 0.97, 16,000 bytes level everywhere (run 52664430690).
+  - Keep the two forms by width, which only runners tell apart. 32-byte vectors share one index between both runs and
+    end in up to three single vectors and the last one. 64-byte vectors, like Arm64's, step an address for each run and
+    end in a pair and the last two. With addresses everywhere 512 bytes took 0.94 to 1.02 (`Guid[32]`) and 0.88 to 0.98
+    (`decimal[32]`) of the time before #587 on every CPU, longer runs were level with AVX-512, but `bool[1000]` wrote
+    in 15.8 → 17.9 ns on the EPYC 7763: one vector more than 1,000 bytes need (run 52863386257). With the index
+    everywhere `Guid[32]` wrote in 10.4 → 11.2 ns and `decimal[32]` in 10.6 → 11.1 on the EPYC 9V74, level on the 9V45,
+    the Xeon 6975P and Neoverse-V3 (run 52979455155). There the 9V74 took a median of 10.5 ns with addresses (both cases,
+    12 rounds of one machine), 11.0 with the index (36 of three) and 10.3 before #587, and half of the 12 were faster
+    than the fastest of the 36. The two forms together are owed a runner A/B.
+  - Do not look for the 9V74's loss in counts: with the index it ran the loop before #587, instruction for instruction,
+    2 of its 9 stores across a line as there, 2 taken branches against 6, 57 instructions against 59. With addresses 3
+    stores lie across a line. Instructions for 512 bytes before #587 / first form / index / addresses: AVX-512 59 / 72 /
+    57 / 53, AVX2 87 / 94 / 89 / 80 (crossgen2).
+  - What lost: two loads and two stores twice a round, six instructions fewer and 1.07 to 1.36 of the cycles (Rosetta);
+    the first and last two vectors kept in registers and stored last (no better, seven registers); a local that only the
+    aliasing path behind a call reads (four instructions in every AVX-512 copy); on Arm64 eight orders of the loads and
+    stores around the loop, 1.01 to 1.08 of the cycles of a `Guid[32]` write, and a round of two pairs, 0.985 at 16,000
+    bytes and nothing at 512 (M4).
 - Leave the destination of raw wire copies on Arm64 where the length header put it. Aligning it from 512 bytes to 64
   KiB (first vector as it lies, then both cursors moved to the next 16-byte destination boundary) won on Apple M4 at
   payload phase 4 with tiering off: 1,000 ints 62 to 49 ns, longs 114 to 98, Guids 247 to 207. Under default tiering

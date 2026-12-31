@@ -260,7 +260,7 @@ namespace Nino.Core.CompilerServices
         /// <summary>
         /// The loop of every width (<typeparamref name="TVector"/>) for more than two vectors, on Arm64 four, of runs that
         /// share no byte: the first one as it lies, then four at a time from the next vector boundary, then what is left
-        /// and the last one (Arm64: the last four), which may overlap.
+        /// and the last one (64-byte vectors: the last two; Arm64: the last four), which may overlap.
         /// </summary>
         /// <remarks>
         /// x64 aligns the stores: one across two cache lines costs it more. Measured on an AVX-512 Xeon against Memmove
@@ -279,27 +279,39 @@ namespace Nino.Core.CompilerServices
         {
             nint width = Unsafe.SizeOf<TVector>(), step = 4 * width;
             Unsafe.WriteUnaligned(ref destination, Unsafe.ReadUnaligned<TVector>(ref source));
-            if (AdvSimd.Arm64.IsSupported)
+            // Two forms, each with its own end, that no model tells apart; the runners do, against the loop before #587: 1,000
+            // bytes in 32-byte vectors took an EPYC 7763 1.13 times as long in this one (A/B 52863386257), 512 in 64-byte
+            // vectors an EPYC 9V74 1.07 times in the other (A/B 52979455155).
+            if (AdvSimd.Arm64.IsSupported || width == 64)
             {
-                nint back = BackFromAligned(ref source, width);
+                nint back = BackFromAligned(ref AdvSimd.Arm64.IsSupported ? ref source : ref destination, width);
                 ref byte from = ref Unsafe.Subtract(ref source, back), to = ref Unsafe.Subtract(ref destination, back);
                 // The bytes behind the next round, less the last one, which the last vector moves. Counted, never compared
                 // with an address: the one behind the run can lie in the next object, which moves.
-                for (nint left = (nint)size + back - step - 1; left >= 0; left -= step)
+                nint left = (nint)size + back - step - 1;
+                for (; left >= 0; left -= step)
                 {
                     CopyFour<TVector>(ref to, ref from, (nuint)step);
                     from = ref Unsafe.Add(ref from, step);
                     to = ref Unsafe.Add(ref to, step);
                 }
 
-                // Four, whatever is left: no test to guess wrong.
-                nint last = (nint)size - step;
-                CopyFour<TVector>(ref Unsafe.Add(ref destination, last), ref Unsafe.Add(ref source, last), (nuint)step);
+                nint last = (nint)size - (AdvSimd.Arm64.IsSupported ? step : 2 * width);
+                source = ref Unsafe.Add(ref source, last);
+                destination = ref Unsafe.Add(ref destination, last);
+                if (AdvSimd.Arm64.IsSupported)
+                {
+                    // Four, whatever is left: no test to guess wrong.
+                    CopyFour<TVector>(ref destination, ref source, (nuint)step);
+                    return;
+                }
+
+                if (left >= -2 * width)
+                    CopyTwo<TVector>(ref to, ref from, (uint)(2 * width));
+                CopyTwo<TVector>(ref destination, ref source, (uint)(2 * width));
                 return;
             }
 
-            // One index for both runs: with a cursor for each and a count, 1,000 bytes took an EPYC 7763 1.13 times as long
-            // (A/B 52863386257), which no model shows.
             nint at = -BackFromAligned(ref destination, width), end = (nint)size - width;
             for (; at + 3 * width <= end; at += step)
             {

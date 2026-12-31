@@ -97,6 +97,17 @@ namespace Nino.Core.Internal
         /// round is loaded first, and what is left of a run takes a whole one once more.
         /// </summary>
         public const int Joins = 2048;
+
+        /// <summary>
+        /// Rounds start with a vector under no flag, one whose bytes in the first table name none, wherever that is in an
+        /// element: it takes its second table alone (<see cref="First"/>), and nothing is loaded for it from before it.
+        /// What lies in front of the first round and behind the last goes a vector at a time. A row of tables is two
+        /// rounds long. For steps that look back, in 16-byte vectors, whose result is stored.
+        /// </summary>
+        public const int PlainFirst = 4096;
+
+        /// <summary>And a round's third vector is under none either: elements of two vectors, in a round of four.</summary>
+        public const int PlainThird = 8192;
     }
 
     /// <summary>Traits of <see cref="StepTraits"/>.</summary>
@@ -132,6 +143,18 @@ namespace Nino.Core.Internal
     [StructLayout(LayoutKind.Sequential,
         Size = StepTraits.Table | StepTraits.Second | StepTraits.LooksBack | StepTraits.StartsLate)]
     internal readonly struct TwoTablesBehind : IStepTraits
+    {
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = StepTraits.Table | StepTraits.Second | StepTraits.LooksBack |
+        StepTraits.StartsLate | StepTraits.First | StepTraits.PlainFirst)]
+    internal readonly struct TwoTablesBehindPlainFirst : IStepTraits
+    {
+    }
+
+    [StructLayout(LayoutKind.Sequential, Size = StepTraits.Table | StepTraits.Second | StepTraits.LooksBack |
+        StepTraits.StartsLate | StepTraits.First | StepTraits.PlainFirst | StepTraits.PlainThird)]
+    internal readonly struct TwoTablesBehindPlainThird : IStepTraits
     {
     }
 

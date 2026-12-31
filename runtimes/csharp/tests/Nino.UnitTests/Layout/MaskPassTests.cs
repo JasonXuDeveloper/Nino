@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core.Internal;
 
@@ -18,6 +19,10 @@ namespace Nino.UnitTests
     {
         /// <summary>The step of a <see cref="NinoLinesPass{TStep}"/> with its results joined to whole lines.</summary>
         private const string Lines = nameof(NinoLinesPass<FlagsWithin<Vector512<byte>, NinoVectors512>>);
+
+        /// <summary>Behind the name of a step whose rounds start with a vector under no flag, and have it third too.</summary>
+        private const string PlainFirst = " " + nameof(TwoTablesBehindPlainFirst),
+            PlainThird = " " + nameof(TwoTablesBehindPlainThird);
 
         private sealed record Layout(string Name, byte[] Mask, int[] Absent);
 
@@ -70,6 +75,20 @@ namespace Nino.UnitTests
             yield return Struct(28, (0, 4, 4), (8, 12, 16));
             yield return Struct(32, (0, 4, 4), (8, 16, 16));
             yield return Struct(24, (0, 1, 1), (2, 4, 20));
+            // A vector of 16 bytes under no flag in rounds of four and six, and in one of three only from the run's start on.
+            yield return Struct(64, (0, 0, 16), (16, 24, 8), (32, 40, 8), (48, 56, 8));
+            yield return Struct(96, (0, 0, 16), (16, 24, 8), (32, 40, 8), (48, 56, 8), (64, 72, 8), (80, 88, 8));
+            yield return Struct(48, (0, 0, 12), (12, 16, 4), (20, 24, 4), (28, 32, 4), (36, 40, 4), (44, 44, 4));
+            // One in each half of a round of four; then values that leave a part of their lane as padding.
+            yield return Struct(32, (0, 0, 16), (16, 24, 8));
+            yield return Struct(32, (0, 0, 16), (16, 24, 6));
+            yield return Struct(40, (0, 0, 4), (8, 16, 6), (24, 32, 8));
+            // Values that fill the lane behind their flag's, of each size, in rounds of three vectors and of one alone.
+            yield return Struct(3, (0, 1, 1), (2, 2, 1));
+            yield return Struct(6, (0, 2, 2), (4, 4, 2));
+            yield return Struct(12, (0, 4, 4), (8, 8, 4));
+            yield return Struct(24, (0, 8, 8), (16, 16, 8));
+            yield return Struct(16, (0, 0, 4), (4, 8, 4), (12, 12, 4));
         }
 
         [TestMethod]
@@ -80,14 +99,18 @@ namespace Nino.UnitTests
                 foreach (int widest in new[] { 16, 32, 64 })
                     if (NinoMaskPass.ForAbsent(layout.Mask, layout.Absent, widest) is { } pass)
                         Check(layout, pass, widest, steps);
+            const string before = nameof(FlagsBefore<Vector128<byte>, NinoVectors128, TwoTablesBehind>),
+                lanes = nameof(FlagLanesBefore<ulong, TwoTablesBehind>);
             // FlagsPermuted is for hosts without AVX-512, which look a vector's flags up in two in one operation.
             if (NinoSimd.Shuffles)
                 CollectionAssert.IsSubsetOf(new[]
                 {
-                    nameof(FlagLines), nameof(FlagsAcross<Vector128<byte>, NinoVectors128, OneTableCarried>),
-                    nameof(FlagsBefore<Vector128<byte>, NinoVectors128>),
-                    nameof(FlagsWithin<Vector128<byte>, NinoVectors128>), nameof(FlagsJoined), Lines,
+                    nameof(FlagLines), nameof(FlagsAcross<Vector128<byte>, NinoVectors128, OneTableCarried>), before,
+                    before + PlainFirst, before + PlainThird, nameof(FlagsWithin<Vector128<byte>, NinoVectors128>),
+                    nameof(FlagsJoined), Lines,
                 }, steps.ToArray());
+            if (AdvSimd.Arm64.IsSupported)
+                CollectionAssert.IsSubsetOf(new[] { lanes, lanes + PlainFirst, lanes + PlainThird }, steps.ToArray());
         }
 
         [TestMethod]
@@ -188,7 +211,8 @@ namespace Nino.UnitTests
 
         /// <summary>
         /// The step a run takes: a pass with rounds has one for these and one for the runs without. <see cref="Lines"/>
-        /// where it joins the results of its step to whole lines.
+        /// where it joins the results of its step to whole lines, <see cref="PlainFirst"/> or <see cref="PlainThird"/>
+        /// behind it where its rounds start so.
         /// </summary>
         private static string Step(NinoVectorPass pass, NinoRound round, ref byte destination, nuint total)
         {
@@ -200,7 +224,12 @@ namespace Nino.UnitTests
             while (taken.GetGenericTypeDefinition() is var type && type != typeof(NinoPairPass<,,,,>) &&
                    !(rounds && type == typeof(NinoRoundPass<,,,,,,,>)))
                 taken = taken.BaseType;
-            return taken.GetGenericArguments()[0].Name.Split('`')[0];
+            var arguments = taken.GetGenericArguments();
+            string name = arguments[0].Name.Split('`')[0];
+            if (total < 2 * (nuint)round.Bytes)
+                return name;
+            return arguments[1] == typeof(TwoTablesBehindPlainFirst) ? name + PlainFirst
+                : arguments[1] == typeof(TwoTablesBehindPlainThird) ? name + PlainThird : name;
         }
     }
 }

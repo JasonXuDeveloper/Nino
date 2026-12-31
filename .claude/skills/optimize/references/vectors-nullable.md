@@ -169,7 +169,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   Relative to #543, the emitted loop went from nine loads and five stores to five loads and three stores. The N2
   llvm-mca model for RawNullables fell from 10.8 to 9.0 cycles per 80 bytes, or 5.4 to 4.5 per 40-byte item.
   The Apple medians were 538 and 552 ns for 1,000 items. Confirm the modeled gain on an N2 runner.
-  Since #587 all five vectors load their flags (`FlagsBefore`): 1.00 of the cycles, 1.02 of the instructions (M4).
+  The first rounds of #587 loaded the flags of all five vectors: level on the M4, 1.26 → 1.52 us on Neoverse-V3 (run
+  52979455155). `FlagLanesBefore` has this loop's operations again ([vectors-copies.md](vectors-copies.md), "On Arm64
+  start the rounds of a masked copy").
 
 - On Arm64, clear 24-byte raw nullable slots two at a time from 64 slots upward. Three NEON table lookups
   distribute both flags over the bytes to keep and zero the padding indices, then three byte multiplies clear
@@ -196,8 +198,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   `Guid?` (4 slots) 27 / 26 / 19; cycles in llvm-mca's N2 model 4.5 / 6.0 / 4.1 and 8.0 / 10.5 / 7.4, most of the first
   form's register moves ([vectors.md](vectors.md#vector-loops), Arm64 `tbl`), which took 1.24 and 1.31 of the time on N2
   (run 52664430690). Now N2 writes 1,000 `decimal?` in 0.75 and 1,000 `Guid?` in 0.81 of the time before #587, 32 in
-  0.99 and 1.03 (run 52863386257, equal code up to 1.06); M4 0.96, 0.85, 0.99 and 1.00 of the cycles. Left out, as no
-  operation less: the flag by `ld1r` or a scalar load, masks by `neg` and `and`.
+  0.99 and 1.03 (run 52863386257, equal code up to 1.06), Neoverse-V3 in 0.77, 0.80, 0.79 and 0.76 (run 52979455155);
+  M4 0.96, 0.85, 0.99 and 1.00 of the cycles. Left out, as no operation less: the flag by `ld1r` or a scalar load, masks
+  by `neg` and `and`.
 
 - Keep the unaligned AVX2 nullable-slot stores on Haswell when the count puts them off the slot grid. With
   output pinned at phase 4 versus phase 0 of a cache line, 1,000 int slots took 182–183 versus 134–137 ns and
@@ -294,8 +297,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   earlier, the vector before it at 16 bytes) and a `por` replace the cross-lane `vpermq` moves; with AVX-512 VBMI the
   flags permuted (`vpermb`/`vpermt2b`) are ANDed with the bytes kept and multiplied; where no 24-byte element starts
   a destination line, each line is gathered instead (`FlagLines`). The raw struct lanes (`FlagsBefore`) take the same
-  form: `pshufb` from the vector loaded a lane earlier, `por` 1 into the other kept bytes, `psignb` (Arm64: `cmtst`,
-  `orr`, `and`), with the tables of a period of up to five vectors held in registers (up to seven since #587). Local
+  form: `pshufb` from the vector loaded a lane earlier, `por` 1 into the other kept bytes, `psignb` (Arm64:
+  `FlagLanesBefore`, `cmtst`, `orr`, `and`), with the tables of a period of up to five vectors held in registers (up to
+  seven since #587). Local
   in-process A/B, each build in its own AssemblyLoadContext, destination phase cycled, 1,000 elements, ns, base 98518d32
   / this, memcpy of the bytes: SSE without GFNI (`DOTNET_EnableAVX2=0 DOTNET_EnableGFNI=0`) `int?` 250 / 194 (memcpy
   76), `long?` 666 / 391 (128), `Vec3?` 666 / 388, `decimal?` 1,132 / 912 (194), `RawNullable` 2,730 / 1,605 (629); AVX2
@@ -575,8 +579,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   form 30 % behind the aligned one (4K aliasing), the opposite of the real path, and an array the GC placed
   elsewhere moved `long?` from 128 to 194 ns between two processes of one build.
 - Without VBMI, clear a raw struct run's absent values in the masked copy's pass where each is a `Nullable` of a
-  primitive (`FlagsBefore`): each vector loaded again its lane width earlier, where every value lane finds its
-  flag lane, one lane compare and an AND-NOT. Three traps, each measured: the lane width must be a type parameter
+  primitive (`FlagsBefore`, on Arm64 `FlagLanesBefore`): each vector loaded again its lane width earlier, where every
+  value lane finds its flag lane, one lane compare and an AND-NOT. Three traps, each measured: the lane width must be a
+  type parameter
   (a `switch` on it per vector, though perfectly predicted, made the loop twice the masked copy's time: 2.5 us
   against 1.2 for 1,000 40-byte structs); the vectors must sit at multiples of the lane width into the run, so align
   them to the source, not to the destination, which follows a 4-byte length (aligned there, every lane compare read
@@ -605,7 +610,9 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
     shifts and a `vpternlogd` behind the `vpermt2d`), took 1.20 and 1.25 of the time on Zen 4, 1.24 to 1.29 and 1.19 to
     1.21 on the Xeons 6975P and 6973P (run 52664430690). llvm-mca, which spreads operations over the ports ideally,
     gives all three the same cycles: a line's 512-bit operations leave a Zen 4's pipes no spare cycle, so count them and
-    keep the order that a runner proved. The joined results are back since that run (owed a runner A/B).
+    keep the order that a runner proved. With the joined results back both are level with the code before #587: 1,000
+    `int?` 94.0 → 93.7 and 1,000 `long?` 191 → 193 ns on the 9V74, 51.0 → 50.0 and 103 → 104 on the 9V45, `long?` 149 →
+    142 on the Xeon 6975P, where `int?` takes one of two times on both sides (run 52979455155).
   - Take `FlagLines` for slots of 12, 20 and 24 bytes, which tile no line. A step whose slots do not tile a lane loads
     each vector twice and joins two shuffles, a line loads it once: 16 `Guid?` 30 instructions instead of 39 and 7.5
     cycles instead of 10 (llvm-mca, Zen 4 and 5; level on Sapphire Rapids). Below 24 lines such a run starts at its own
@@ -677,7 +684,8 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   neither look back nor carry): with the first two stores in front of the second two loads the same 16 instructions
   wrote 1,000 `int?` in 191 → 198 ns and 1,000 `long?` in 382 → 394, about 0.17 cycles a 64-byte round at both sizes
   (N2, 1.03 to 1.04 in both runs, 52664430690 and 52863386257). llvm-mca's N2 model gives either order 6.0 cycles with
-  both vector pipes full, so this one is owed a runner A/B. Leave what is checked in pairs: N2 reads both level that
+  both vector pipes full. Stored last, both take the time before #587 on Neoverse-V3 (192 and 388 ns, run 52979455155,
+  which drew N2 for its floor only: N2 is owed a runner A/B). Leave what is checked in pairs: N2 reads both level that
   way. On Apple, the decimal write went from 381 to 339 ns, while the `ld3`/`st3` trial took 957–975 ns.
 - Fuse flag, padding and absent-value handling into the word copy when SIMD is disabled and the little-endian
   8-, 16- or 24-byte slot matches memory. Otherwise the fallback copies or masks the whole span before clearing
@@ -750,7 +758,7 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
     Instructions a round, before #587 / its first form / now: eight `Guid?` 52 / 39 / 31, four `decimal?` 18 / 19 / 21,
     of which on Zen 3 8 / 9 / 5 take one of the two shuffle pipes (a blend takes any of the four). Cycles a round in
     llvm-mca, Zen 3 and Skylake: `Guid?` 10.1 / 7.6 / 6.6 and 11.1 / 10.1 / 8.1, `decimal?` 5.4 / 5.1 / 3.8 and 6.1 /
-    6.1 / 5.3. Owed a runner A/B.
+    6.1 / 5.3. Owed a runner A/B: run 52979455155 drew the EPYC 7763, the runner without AVX-512, for its floor only.
   - Start a run of fewer than ten such rounds with a round, not with a vector up to the first boundary: 32 `Guid?` (640
     bytes, rounds of 160) were that vector, three rounds and a fourth that ended with the run and loaded its ten tables
     again, 18.3 → 21.4 ns on the EPYC 7763 (run 52863386257). Ten is an estimate, owed the same A/B.

@@ -507,6 +507,10 @@ where that is so, and its x64 sizes are listings, not throughput.
   lane loop (`INinoGroup.Move(..., int skip, ...)`, x64 listings, #587): AVX2 reads of `(int, long)` 11 → 10
   instructions a round, of `(long, int, bool)` 14 → 12, writes of `(byte, int)` 18 → 16; AVX-512 14 → 12 and 12 → 10;
   Arm64's loops the same.
+  - Except on Arm64 where a round loads its vectors a second time at that distance: give those loads one `ref` made in
+    the round (`behind`, `NinoRoundPass.CopyMany`). The JIT then adds the distance once and pairs the loads (`ldp`),
+    where a load with an offset of its own takes an `add` before it. A round of the raw structs' copy went from 30 to 26
+    instructions (.NET 11, #587).
 - Keep a kernel's masks as `static readonly` vector fields, not as elements of a `static readonly` array: a field is a
   constant, an element two loads that wait for each other (4 to 7 instructions a run; eight reads of one 29-byte block
   83 → 77 cycles, M4, #587). Then list and time the loop after runs of one or two elements as well: trained by those,
