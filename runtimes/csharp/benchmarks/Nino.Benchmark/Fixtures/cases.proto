@@ -172,6 +172,12 @@ message GenericUnmanagedTupleBaseList {
 message IntList {
    repeated int32 Items = 1 [packed = false];
 }
+message IntListPairList {
+   repeated KeyValuePair_Int32_List_Int32 Items = 1;
+}
+message IntListTupleList {
+   repeated ValueTuple_Int32_List_Int32 Items = 1;
+}
 message IntLongPairList {
    repeated ValueTuple_Int32_Int64 Items = 1;
 }
@@ -192,6 +198,10 @@ message InventoryItemList {
 message KeyValuePair_Int32_Int32 {
    int32 Key = 1;
    int32 Value = 2;
+}
+message KeyValuePair_Int32_List_Int32 {
+   int32 Key = 1;
+   repeated int32 Value = 2 [packed = false];
 }
 message LongBox {
    int64 A = 1;
@@ -640,6 +650,10 @@ message ValueTuple_Int32_Int16 {
 message ValueTuple_Int32_Int64 {
    int32 Item1 = 1;
    int64 Item2 = 2;
+}
+message ValueTuple_Int32_List_Int32 {
+   int32 Item1 = 1;
+   repeated int32 Item2 = 2 [packed = false];
 }
 message ValueTuple_Int32_String {
    int32 Item1 = 1;

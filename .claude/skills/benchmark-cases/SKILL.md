@@ -102,7 +102,9 @@ each harness                          -->  reads cases.json, looks the codec up 
   ci.yml runs `--verify` on x64 and on Arm64 (`audit-ci`, Scripts only a release runs).
 - Set report filters once in `shards.json`. The release plan and local `run.sh` share `reports/report_shards.jq`.
   The x64 plan expands method globs starting with `*` to Nino and MemoryPack, keeps explicitly named Nino and
-  MemoryPack globs, and drops other libraries. The merge step counts v3 shards from that plan.
+  MemoryPack globs, and drops other libraries. The merge step counts v3 shards from that plan. A case 3.3.13 can
+  express goes to a shard without `"v3": false`, and its v3 methods into `reports/fixtures/v3-report-methods.txt`,
+  which `reports/test_report_shards.py` compares with the plan.
 - Use `Export = false` for a .NET-only case that must stay out of `--write-data`. Keep its model in
   `Fixtures/DotNet/` when the cross-runtime schema and Unity should also exclude it (`ReferenceTest`).
 - A case that needs a process-wide setting frozen on first use (`NinoSettings.Untrusted`, `UntrustedTest`) sets it in
@@ -118,7 +120,10 @@ each harness                          -->  reads cases.json, looks the codec up 
   (importing its `bcl.proto`, vendored in `Fixtures/protobuf-net/`), both through `ProtoFile` (`--write-proto`;
   Program.Main checks for stale files before verification and timing). Write no contract for a top-level collection:
   BenchGen gives a `Proto` that names no contract class to the message protobuf-net writes the value as
-  (`TopLevelMessage<T>`, `Formats/CaseFormats.cs`), which replaced eight list contracts. Google.Protobuf's data is parsed
+  (`TopLevelMessage<T>`, `Formats/CaseFormats.cs`), which replaced eight list contracts. `GetSchema` names a list inside
+  a pair or a tuple as a message nobody defines (`List_Int32`), while protobuf-net writes it as a repeated field and
+  reads it back (`KeyValuePairsOfLists`): `ProtoFile.Repeated` puts the field there, for lists of `int` so far; another
+  element type gets its form in it. Google.Protobuf's data is parsed
   from protobuf-net's bytes, and its result reads back through protobuf-net, so no converter is written by hand. Number
   a protobuf type's subtypes from 1 and its own members from 20: protobuf-net reads the subtype field before the
   base's, and Google.Protobuf writes fields in number order, so base fields first made protobuf-net create the

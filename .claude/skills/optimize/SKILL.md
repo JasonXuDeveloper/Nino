@@ -354,7 +354,7 @@ says which CPUs and cases moved.
   read `NinoKind<Entries>.Cursor` as a lookup: `NinoEntries<MapEntry<int, __Canon>>` 450 to 922 bytes; it calls
   `ReadLoop`), `NinoCollections.WriteSpan` as `NinoRuns.Write(values, length)` (classes' array writes inlined every
   path, `List<ICommand>` 343 to 1,289 bytes; it keeps its block test, the type asked first (references/jit.md), and
-  ends in `NinoRuns.WriteCounted`). A collection's formatter keeps only what is its own (the owner's rule): taking
+  ends in `NinoRuns.Write`). A collection's formatter keeps only what is its own (the owner's rule): taking
   its storage (a view of its internal memory through its fields or
   `Unsafe.As`, a set's entries rather than a dictionary's), its count, null, fresh or reused storage and publishing,
   and an optimization no other collection can have; every copy, bounds check, kernel choice and element loop is the

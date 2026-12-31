@@ -33,7 +33,9 @@ To choose between local variants of a read or write path when BenchmarkDotNet's 
 difference (±15 % on a shared 4-core machine), time the benchmark's own method in a loop in one process per build: a
 console app that references each tree's built `Nino.Benchmark.dll`, takes the case's function pointer (below), warms it
 past Tier1 (until `JitInfo.GetCompiledMethodCount()` has stood still for a second: after a fixed 1.5 s under Rosetta
-`BclArray32` read 156 ns for 43 in each of six processes, its caller still in tier 0), then times 2,000,000 calls;
+`BclArray32` read 156 ns for 43 in each of six processes, its caller still in tier 0; and not before the count has
+risen a few times: under other agents' builds it stood still because the tiering thread had not run at all, and some
+rows read 20 to 50 times too long), then times 2,000,000 calls;
 run the builds alternated six times (`DOTNET_gcServer=1` where the class has `[GcServer(true)]`) and compare minimum
 and median. `NinoDeserializePooled` read 213-284 ns (rc.7), 250-296 (main) round after round there, where quick mode
 gave overlapping ranges. Never pin it to one CPU (`taskset`): the tiering thread starves and the loop times Tier0 code
