@@ -46,8 +46,9 @@ Rust's `Writer`, or when a TypeScript case got slower in a large heap.
   whole writer to pass it. One more `u32` on `Writer` (40 to 48 bytes) made that copy longer, by a 16-byte load over
   counts just stored in smaller pieces, which no single store can forward, and with it the small writes on Neoverse-N2:
   `RawNullable` +11 %, `FixedStruct` +10 %, `NullableManagedStruct` +8 %, `NullableObject` +6 %, 0.6 to 1.5 ns each
-  (run 52720054279, n=10, the floors' medians within 2.3 %). Inlined, `RawNullable` and `NullableManagedStruct` take 14
-  to 28 % less time than before the field (local Arm64, not yet on runners).
+  (run 52720054279, n=10, the floors' medians within 2.3 %). Inlined, against the time before the
+  field, on EPYC 9V45, 9V74 and Neoverse-N2 (run 52779252387): `RawNullable` -8, -6 and -21 %, `FixedStruct` -9, -10
+  and -19 %, `NullableManagedStruct` -12, -14 and -16 %, `NullableObject` -23, -26 and -29 %.
 - Put a new count into a word Rust's `Writer` already has before giving it a field of its own. Every top-level call sets
   the whole struct up, so a larger one makes each of them longer, and it moves the loops behind the setup: with
   `structs: u32` the x64 prologue of a list's `serialize_into` grew by 11 bytes, and its element loop went from one
@@ -63,5 +64,5 @@ Rust's `Writer`, or when a TypeScript case got slower in a large heap.
 - Say where a Rust recursion is cut: `#[inline(never)]` on the part that has items, so that an empty or null leaf is
   written in its parent's loop. Left alone LLVM cut the cycle at its first function (`write_option`), and each of
   `SelfTree`'s 4,096 empty leaves among 5,461 lists was a call. With the cut at `Writer::write_self_items` the case
-  takes 30 % less time than before it was counted; the cheaper count alone only brought back the old time (local Arm64,
-  not yet on runners).
+  takes 17 % less time on EPYC 9V45, 18 % on 9V74 and 31 % on Neoverse-N2 than before it was counted (run 52779252387);
+  the cheaper count alone only brought back the old time (local Arm64).

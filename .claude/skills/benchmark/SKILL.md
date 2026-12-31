@@ -50,6 +50,11 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   the 64-item `BlockWaypoint` case in one process showed a 5–15% gap on several Arm64 runs, even with the warmup
   order alternated; in a process per build, four default-JIT A/B rounds at each of three offsets showed no
   repeatable SIMD regression for the scalar cursor gate (the code-generation result: `optimize/references/vectors-blocks.md#scalar-block-reads`).
+- Change the loop before the code when a case of a few nanoseconds takes fewer instructions but more cycles, by an
+  amount that differs from process to process: a loop that stores a field which the case loads at once times that
+  store and load. `int[1]` written to an `ArrayBufferWriter<byte>` right after its `ResetWrittenCount()` (M4, .NET 11,
+  #267) took 135 instructions and 19 to 34 cycles against the base's 151 and 16 to 21, with code and data at the same
+  places in every process; with an `Advance(0)` between the two, 140 and 14.9 to 15.5 against 155 and 17.2 to 17.4.
 - Validate before warming, warm the timing wrapper as well as the target under default tiering, and never classify
   a surprising small-case result from a short per-case warmup until a longer isolated warmup and same-binary
   controls reproduce it: the string-miss probe timed a seven-char ASCII hit at 29–44 ns after 100 ms per case, and
@@ -76,6 +81,11 @@ profile data, so the probe times code BenchmarkDotNet never runs (#460: NonGener
   16-byte load that crosses a page (16 KB on a Mac, 4 KB on x64) costs about 30 cycles, and where it lies differs from
   build to build. IdleSave's dictionary of 100 entries took 104 or 135 cycles in byte-identical code, 7 % of the whole
   write; over 16 placements the builds were level (#587).
+  A long copy depends on where both of its ends lie: an `int[40,25]` written to an `ArrayBufferWriter<byte>` took 150 or
+  215 cycles by the offset it was written at, on both builds, and read as 1.42 times the base's until the offset was
+  varied too (#267, M4, .NET 8, a memmove of 4,000 bytes). So does a write of a few bytes at the start of an empty
+  buffer, beside the array's own length, which `Advance` reads next: `int[1]` took 40 cycles there against the base's
+  26 to 34, and 24 against 25 at offsets 8, 64 and 200, with a sixth fewer instructions (x64 code under Rosetta).
 - Where one build is slower at the same instructions in every placement of its data, rebuild the harness, or compile
   other methods of the class first, before reading its code: the addresses of the code decide which random branches
   the predictor tells apart. `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's

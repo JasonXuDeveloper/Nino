@@ -421,7 +421,7 @@ public class StorageMatrixTests
         return new ReadOnlySequence<T>(first, 0, last, last.Memory.Length);
     }
 
-    private sealed class Segment<T> : ReadOnlySequenceSegment<T>
+    internal sealed class Segment<T> : ReadOnlySequenceSegment<T>
     {
         public Segment(ReadOnlyMemory<T> memory) => Memory = memory;
         public Segment<T> Append(ReadOnlyMemory<T> memory)

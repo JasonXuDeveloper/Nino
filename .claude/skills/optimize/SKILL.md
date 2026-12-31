@@ -3,7 +3,7 @@ name: optimize
 description: "Nino's .NET and Unity optimization techniques, measured and kept, and how to read the machine code - the JIT's inlining budget, keeping the reader and writer in registers, direct calls instead of virtual dispatch, bounds checks, vector loops on x64 AVX-512/AVX2/SSSE3 and Arm64 tbl/ldp/stp, Unity's Burst kernels and IL2CPP's generated C++, the prefetch design of every runtime, asm.py and JitDisasm; Go, Rust and TypeScript are optimize-runtimes. Use when writing or reviewing a .NET hot path, before committing a change to a read or write path, when a .NET or Unity case got slower than main (compare the listings), or when a new trick is found (record it here). Triggers: optimize, hot path, inlining, AggressiveInlining, NoInlining, bounds check, RNGCHKFAIL, Unsafe.Add, Vector128/256/512, AVX-512, spills, asm.py, JitDisasm, Tier1, listing, Rosetta, virtual dispatch, megamorphic, prefetch, Burst kernel, IL2CPP C++, 变慢, 回归, 虚调用, 优化技巧, 性能优化, 边界检查, 机器码, 汇编, 内联, 向量化."
 metadata:
   internal: true
-  triggers: "x86 机器码, x64 机器码, x64 code, x86 code, cross JIT, GetArrayDataReference, Avx2, AdvSimd, Ice Lake, vpermb, tbl, shuffle, permute, 更快, 太慢, 这么慢, 慢的, 变快, 提速, 继续优化, 优化一下, 能否进一步优化, SIMD, 批量, 建表, 逐个添加, 字典读写, 多态, 循环, 数组拷贝, CPU 型号, cpu型号, 内核, 回退原路径, 预取, bulk, slower"
+  triggers: "x86 机器码, x64 机器码, x64 code, x86 code, cross JIT, GetArrayDataReference, Avx2, AdvSimd, Ice Lake, vpermb, tbl, shuffle, permute, 更快, 太慢, 这么慢, 慢的, 变快, 提速, 继续优化, 优化一下, 能否进一步优化, SIMD, 批量, 建表, 逐个添加, 字典读写, 多态, 循环, 数组拷贝, CPU 型号, cpu型号, 内核, 回退原路径, 预取, bulk, slower, foreign IBufferWriter, foreign writer, external writer, NinoExternal, WriteExternal, inlining budget, exceeds budget"
 ---
 # Optimization techniques
 

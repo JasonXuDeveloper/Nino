@@ -46,6 +46,12 @@ namespace Nino.Core
             NinoElements.WriteSized<T, TFormatter>(ref destination,
                 value == null ? default : (ReadOnlySpan<T>)ListAccess.AsSpan<T>(value), value == null);
 
+        bool INinoFormatter.HasExternalWrite => true;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool INinoFormatter<TList>.TryWriteExternal(TList value, IBufferWriter<byte> buffer) =>
+            NinoExternal.TryWriteList<T, TFormatter>(value, buffer);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(TList value, ref Writer writer)
         {
@@ -228,23 +234,7 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<TList>.TryWriteExternal(TList value, IBufferWriter<byte> buffer) =>
-            TryWriteExternal(value, buffer);
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static bool TryWriteExternal(TList value, IBufferWriter<byte> buffer)
-        {
-            if (!BitConverter.IsLittleEndian || !NinoLayout<T>.IsCanonical)
-                return false;
-
-            // GetSpan calls user code. Keep the span and its count together across that call.
-            var values = value == null ? default : ListAccess.AsSpan<T>(value);
-            int size = NinoElements.SizedBytes<T, UnmanagedFormatter<T>>(values.Length);
-            if (size < 0)
-                return false;
-
-            UnmanagedArrayFormatter<T>.WriteRawTo(buffer, values, value == null ? NinoWire.NullLength : values.Length, size);
-            return true;
-        }
+            NinoExternal.TryWriteList<T, UnmanagedFormatter<T>>(value, buffer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<TList>.WriteSized(TList value, ref byte destination) => WriteSized(value, ref destination);
@@ -321,6 +311,12 @@ namespace Nino.Core
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<TList, NullableListFormatter<TList, T>>(ref run.First, run.Count, run.Stride, ref reader);
 
+        bool INinoFormatter.HasExternalWrite => true;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool INinoFormatter<TList>.TryWriteExternal(TList value, IBufferWriter<byte> buffer) =>
+            NinoExternal.TryWriteList<T?, UnmanagedNullableFormatter<T>>(value, buffer);
+
         public void Serialize(TList value, ref Writer writer)
         {
             if (writer.TryWriteNullLength(value))
@@ -371,6 +367,12 @@ namespace Nino.Core
         void INinoFormatter<List<T>>.WriteSized(List<T> value, ref byte destination) =>
             ListFormatter<List<T>, T, TFormatter>.WriteSized(value, ref destination);
 
+        bool INinoFormatter.HasExternalWrite => true;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool INinoFormatter<List<T>>.TryWriteExternal(List<T> value, IBufferWriter<byte> buffer) =>
+            NinoExternal.TryWriteList<T, TFormatter>(value, buffer);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(List<T> value, ref Writer writer) =>
             default(ListFormatter<List<T>, T, TFormatter>).Serialize(value, ref writer);
@@ -401,7 +403,7 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool INinoFormatter<List<T>>.TryWriteExternal(List<T> value, IBufferWriter<byte> buffer) =>
-            UnmanagedListFormatter<List<T>, T>.TryWriteExternal(value, buffer);
+            NinoExternal.TryWriteList<T, UnmanagedFormatter<T>>(value, buffer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<List<T>>.WriteSized(List<T> value, ref byte destination) =>
@@ -432,6 +434,12 @@ namespace Nino.Core
 
         void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
             NinoRuns.ReadLoop<List<T?>, NullableListFormatter<T>>(ref run.First, run.Count, run.Stride, ref reader);
+
+        bool INinoFormatter.HasExternalWrite => true;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool INinoFormatter<List<T?>>.TryWriteExternal(List<T?> value, IBufferWriter<byte> buffer) =>
+            NinoExternal.TryWriteList<T?, UnmanagedNullableFormatter<T>>(value, buffer);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(List<T?> value, ref Writer writer) =>

@@ -132,18 +132,20 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   The outlined entry and helper were 137 plus 86 IL bytes and 471 plus 71 x64 bytes. All 19 serialized outputs and
   allocation counts matched. First-use differences were comparable to the randomized baseline controls. Withdraw all
   three branches.
-- Keep the overlap-safe span copy for padded arrays written to a caller-owned buffer that overlaps them; without padding
-  the shared copy takes such runs itself since #587, no test at the caller (since e7f15a27 a disjoint one takes
-  `CopyToWire`, [jit-arrays.md](jit-arrays.md#writing-into-an-external-buffer-writer); the M4 result below is why
-  `ExternalBufferTest` needs Arm64 runner lines). Adding the fixed Arm64 head and tail behind an overlap test slowed
-  65–128-byte writes by 7–21%. Replacing the checked destination slice with a prefix check plus byref span construction
-  also slowed 64–1,024 bytes. Instead skip the Tier 0 ClearPadding call when the layout has no padding. Outlining the
-  remaining padded path slowed a single padded item by about 4%, so keep that path inline. Four default-JIT M4 pairs
-  with mixed offsets showed a 3–7% drop at 64, 65 and 80 bytes and a 5% drop for 16 ints. A longer cache-boundary retest
-  varied in both directions, including repeated-binary controls. Wire bytes matched at 0 B steady allocation. IL grew
-  from 156 to 167 B, Arm64 Tier 0 grew from 696 to 732 B and stopped executing the 296 B padding helper on byte arrays,
-  Arm64 FullOpts stayed at 240 B, and x64 cross-JIT MinOpts grew from 706 to 748 B. Both modern frameworks and both
-  netstandard builds passed (`85c0f052`).
+- Send a raw array written to a caller-owned buffer that overlaps it through scratch (`NinoExternal`), with no
+  overlap-safe copy beside the shared one, though that takes overlapping runs without padding itself since #587: a
+  disjoint one takes `CopyToWire` (e7f15a27,
+  [jit-arrays.md](jit-arrays.md#writing-into-an-external-buffer-writer); the M4 result below is why
+  `ExternalBufferTest` needs Arm64 runner lines). Measured on the span move that wrote both before: adding the fixed
+  Arm64 head and tail behind an overlap test slowed 65–128-byte writes by 7–21%. Replacing the checked destination
+  slice with a prefix check plus byref span construction also slowed 64–1,024 bytes. Skipping the Tier 0 ClearPadding
+  call when the layout has no padding helped, as `CopyToWire` does. Outlining the remaining padded path slowed a single
+  padded item by about 4%, so keep that path inline. Four default-JIT M4 pairs with mixed offsets showed a 3–7% drop
+  at 64, 65 and 80 bytes and a 5% drop for 16 ints. A longer cache-boundary retest varied in both directions, including
+  repeated-binary controls. Wire bytes matched at 0 B steady allocation. IL grew from 156 to 167 B, Arm64 Tier 0 grew
+  from 696 to 732 B and stopped executing the 296 B padding helper on byte arrays, Arm64 FullOpts stayed at 240 B, and
+  x64 cross-JIT MinOpts grew from 706 to 748 B. Both modern frameworks and both netstandard builds passed
+  (`85c0f052`).
 - Give the raw list writer no size test of its own. The Arm64 short copy chosen there improved byte lists of 65 to 128
   bytes and slowed the 32- and 64-byte controls by 16 to 22 % in every form tried (inline, the long path out of line,
   the allocating path alone), 16 Int32 items by 7 %. The shared copy brings the gain without the loss: 100 bytes from a
