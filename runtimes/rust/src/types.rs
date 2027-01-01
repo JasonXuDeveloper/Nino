@@ -399,11 +399,38 @@ impl core::str::FromStr for Guid {
 mod time;
 pub use time::*;
 
-/// `System.Half`, as its 16 bits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// `System.Half`, as its 16 bits. Two are equal as .NET's `Half.Equals` has it (so a set or a dictionary rejects the
+/// same repeated keys): -0 equals 0, and every NaN equals every other. Compare the bits for an exact match.
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Half(pub u16);
 
+impl PartialEq for Half {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Half {}
+
+impl core::hash::Hash for Half {
+    #[inline]
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
+}
+
 impl Half {
+    /// The bits, one pattern for both zeros and one for every NaN.
+    #[inline]
+    fn key(self) -> u16 {
+        match self.0 & 0x7FFF {
+            0 => 0,
+            0x7C01.. => 0x7E00,
+            _ => self.0,
+        }
+    }
+
     #[inline]
     fn bad(_: &[u8; 2]) -> u32 {
         0

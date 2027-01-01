@@ -1,0 +1,15 @@
+{
+  "case": "duplicate-datetime-set-kinds",
+  "type": "Conformance.Targets.DateTimeSet",
+  "category": "duplicate",
+  "expected": "error",
+  "exercises": "HashSet<DateTime> with the same ticks twice, once Unspecified and once Utc.",
+  "size": 21,
+  "layouts": {
+    "Conformance.Targets.DateTimeSet": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x4A124661; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.DateTime>:seq(raw(8))"
+  },
+  "dotnet": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

@@ -610,6 +610,28 @@ namespace Nino.Codegen.Tests
             Assert.IsTrue(model.NamedCollections.ContainsKey("Shapes.Forest"));
         }
 
+        /// <summary>
+        /// Which loops count one level for all their items: those over collections of themselves, each of which is one,
+        /// with nothing beside them that checks the depth.
+        /// </summary>
+        [TestMethod]
+        public void ALoopOverCollectionsOfThemselvesCountsOnce()
+        {
+            using var model = Load(GeneratedFilesTests.Shapes);
+            var forest = Type(model, "Shapes.ForestHolder").Members[0].Value;
+            Assert.IsTrue(model.CountedLoop(forest));
+            Assert.IsFalse(model.CountedLoop(Type(model, "Shapes.OrchardHolder").Members[0].Value), "in a tuple");
+
+            var holder = Type(model, "Shapes.Holder");
+            ValueModel Member(string name) => holder.Members.Single(m => m.Name == name).Value;
+            var map = Member("Names");
+            Assert.IsFalse(model.CountedLoop(map));
+            map.Value = forest.Element;
+            Assert.IsTrue(model.CountedLoop(map));
+            map.Key = Member("Tree");
+            Assert.IsFalse(model.CountedLoop(map), "the key's own count would be a level higher than .NET's");
+        }
+
         [TestMethod]
         public void GenericTypesKeepTheirParametersAndArguments()
         {

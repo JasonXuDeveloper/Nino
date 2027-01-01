@@ -244,6 +244,12 @@ namespace Nino.Codegen.Targets
 
         internal List<GoRawBlock> Nested { get; } = new();
 
+        /// <summary>
+        /// Whether its fields' values are all there is to it: no padding to clear, no bool to check and to write only
+        /// when it is true.
+        /// </summary>
+        internal bool Plain => BoolOffsets.Count == 0 && Filled.Count == Model.Size;
+
         /// <summary>The constant's name: <c>asIs</c> and the struct's.</summary>
         public string AsIs => "asIs" + _target.Name(Model);
 
@@ -295,6 +301,9 @@ namespace Nino.Codegen.Targets
 
         /// <summary>Whether it can be copied as memory, and how; else null.</summary>
         public GoRawBlock? Block { get; }
+
+        /// <summary>Whether its bytes are cleared before its fields are written: they may not fill them.</summary>
+        public bool NeedsZero => Block is not { Plain: true };
 
         public string Name { get; }
 
@@ -442,6 +451,12 @@ namespace Nino.Codegen.Targets
 
         /// <summary>A struct or union whose nesting is counted (<see cref="CodegenModel.Counted"/>).</summary>
         public bool Counted => _target.Counted(Model);
+
+        /// <summary>
+        /// Whether its class body may hold what checks the depth (<see cref="CodegenModel.Nests"/>): only such a body
+        /// is counted.
+        /// </summary>
+        public bool Nests => _target.Nests(Model);
 
         /// <summary>The fewest bytes of a generic struct's body: its members', its arguments' as its codec has them.</summary>
         public string MinBody => _target.GenericBodyMinimum(Model);

@@ -23,37 +23,25 @@ func guardedPage(t *testing.T) []byte {
 	return mem[page : 2*page]
 }
 
-// writeStringsBoth writes strs with each vector path and without, and fails when the bytes differ.
-func writeStringsBoth(t *testing.T, strs []string) {
-	t.Helper()
-	defer resetWire()
-	setWire(0)
-	ref := NewWriter(0)
-	WriteStrings(ref, strs)
-	for _, tier := range wireTiers() {
-		setWire(tier)
-		w := NewWriter(0)
-		WriteStrings(w, strs)
-		if string(w.Bytes()) != string(ref.Bytes()) {
-			t.Fatalf("%q (%s): WriteStrings wrote\n% X\nwant\n% X", strs[0], tierName(tier), w.Bytes(), ref.Bytes())
-		}
-	}
-}
-
-// TestWireStringPageEnd writes strings that end at the last byte before a page that cannot be read: the vector
-// paths must read no byte past the text there.
-func TestWireStringPageEnd(t *testing.T) {
+// TestWireStringPageEnds writes strings that end at the last byte before a page that cannot be read, and strings that
+// start at the first byte after one: the vector paths must read no byte outside the text there.
+func TestWireStringPageEnds(t *testing.T) {
 	body := guardedPage(t)
 	for _, c := range wireChars {
-		text := strings.Repeat("a", 70) + c + strings.Repeat(c, 30)
+		text := strings.Repeat("a", 70) + strings.Repeat(c, 31)
+		run := strings.Repeat(c, len(text))
 		for n := 0; n <= len(text); n++ {
-			at := len(body) - n
-			copy(body[at:], text[len(text)-n:])
-			s := unsafe.String(unsafe.SliceData(body[at:]), n)
-			for pad := 0; pad < 3; pad++ {
-				writeBoth(t, s, pad, 0)
+			for _, part := range []string{text[len(text)-n:], run[:n]} {
+				for _, at := range []int{0, len(body) - n} {
+					copy(body[at:], part)
+					s := unsafe.String(unsafe.SliceData(body[at:]), n)
+					for pad := 0; pad < 3; pad++ {
+						writeBoth(t, s, pad, 0)
+					}
+					writeBoth(t, s, 0, 2*n+wireSlack) // the vector path's part ends a byte before the text
+					writeStringsBoth(t, []string{s, s[:n/2], s})
+				}
 			}
-			writeStringsBoth(t, []string{s, s[:n/2], s})
 		}
 	}
 }

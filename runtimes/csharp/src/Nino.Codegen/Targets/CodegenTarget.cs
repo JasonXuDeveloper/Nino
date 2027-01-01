@@ -31,6 +31,9 @@ namespace Nino.Codegen.Targets
         /// <summary><see cref="CodegenModel.OpensBodies"/>, among the types written.</summary>
         internal bool OpensBodies(ValueModel value) => _model.OpensBodies(value, _supported.Contains);
 
+        /// <summary><see cref="CodegenModel.Nests"/>, among the types written.</summary>
+        internal bool Nests(TypeModel type) => _model.Nests(type, _supported.Contains);
+
         /// <summary>
         /// The number in the names of the functions shared by every value of one shape (by its identity), the same for
         /// all of them (reading, writing...): the next one when the shape has none yet.

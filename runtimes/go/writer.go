@@ -14,10 +14,11 @@ import (
 type Writer struct {
 	buf []byte
 	err *Error
-	// Open class bodies and open regions (see InlineDepth).
+	// Open class bodies (see InlineDepth), struct bodies counted by EnterStruct, and open regions.
 	depth   int32
+	structs int32
 	regions int32
-	// Deferred bodies, created on first use.
+	// Deferred bodies and tracked objects, created on first use.
 	ctx *writeContext
 }
 
@@ -31,6 +32,7 @@ func (w *Writer) Reset() {
 	w.buf = w.buf[:0]
 	w.err = nil
 	w.depth = 0
+	w.structs = 0
 	w.regions = 0
 	if w.ctx != nil {
 		w.ctx.reset()
@@ -79,7 +81,10 @@ func (w *Writer) Extend(n int) []byte {
 // ExtendZero is [Writer.Extend] with the bytes cleared: for raw structs with padding, which is written as zeros.
 func (w *Writer) ExtendZero(n int) []byte {
 	b := w.Extend(n)
-	clear(b)
+	// The test tells the compiler the length: where n is a constant, a few stores clear the bytes, else a call does.
+	if len(b) == n {
+		clear(b)
+	}
 	return b
 }
 
@@ -165,11 +170,14 @@ func (w *Writer) TypeID(id int32) { w.I32(id) }
 // Length writes a collection length; it fails for one past 2^31-1.
 func (w *Writer) Length(n int) {
 	if uint(n) > maxInt32 {
-		w.Fail(CodeTooLarge, strconv.Itoa(n))
+		w.badLength(n)
 		return
 	}
 	w.U32(uint32(n))
 }
+
+//go:noinline
+func (w *Writer) badLength(n int) { w.Fail(CodeTooLarge, strconv.Itoa(n)) }
 
 // ByteArray writes a byte[]: nil is null.
 func (w *Writer) ByteArray(b []byte) {
@@ -191,8 +199,11 @@ func (w *Writer) ReserveInt32() int {
 // PatchInt32 writes v over the 4 bytes at pos, returned by [Writer.ReserveInt32].
 func (w *Writer) PatchInt32(pos int, v int32) {
 	if pos < 0 || pos > len(w.buf)-4 {
-		w.Fail(CodeInvalidValue, "patch out of range")
+		w.badPatch()
 		return
 	}
 	binary.LittleEndian.PutUint32(w.buf[pos:], uint32(v))
 }
+
+//go:noinline
+func (w *Writer) badPatch() { w.Fail(CodeInvalidValue, "patch out of range") }

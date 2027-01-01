@@ -23,10 +23,11 @@ type Reader struct {
 	// The whole data, for positions and for the sections of deferred bodies.
 	data []byte
 	err  *Error
-	// Open class bodies and open regions (see InlineDepth).
+	// Open class bodies (see InlineDepth), struct bodies counted by EnterStruct, and open regions.
 	depth   int32
+	structs int32
 	regions int32
-	// Deferred bodies and open struct bodies, created on first use.
+	// Deferred bodies and tracked objects, created on first use.
 	ctx *readContext
 	// The block short strings are converted into and where its room starts (see textRoom), kept across Reset. The
 	// room is an offset, not a reslice of text: a string read stores an int, not a pointer (a write barrier while
@@ -52,17 +53,23 @@ func NewReader(data []byte) *Reader {
 
 // Reset starts reading data from its start, keeping the queues allocated by earlier reads.
 func (r *Reader) Reset(data []byte) {
+	r.start(data)
+	r.err = nil
+	r.depth = 0
+	r.structs = 0
+	r.regions = 0
+	if r.ctx != nil {
+		r.ctx.reset()
+	}
+}
+
+// start points a reader that holds nothing of an earlier read at data.
+func (r *Reader) start(data []byte) {
 	// The capacity is cut to the length: positions count from the start of data to the end of its capacity.
 	data = data[:len(data):len(data)]
 	r.buf = data
 	r.data = data
-	r.err = nil
-	r.depth = 0
-	r.regions = 0
 	r.budget = uint64(len(data))*amplification + presizeFloor
-	if r.ctx != nil {
-		r.ctx.reset()
-	}
 }
 
 // Err returns the first failure, or nil.
@@ -70,7 +77,7 @@ func (r *Reader) Err() error {
 	if r.err == nil {
 		return nil
 	}
-	return r.err
+	return r.failure()
 }
 
 // Failed reports whether a read failed. Loops in generated code stop on it.
@@ -96,6 +103,38 @@ func (r *Reader) Fail(code Code, detail string) {
 	r.buf = r.buf[:0]
 }
 
+// The failures of the reads that Go inlines, for stop: each is complete but for its offset (and errFlag's byte), which
+// failure adds.
+var (
+	errEnd   = &Error{Code: CodeEndOfData}
+	errFlag  = &Error{Code: CodeInvalidData, Detail: "invalid bool or presence byte "}
+	errTwice = &Error{Code: CodeDuplicateKey, Detail: "keyed member repeated"}
+	errDeep  = &Error{Code: CodeTooDeep, Detail: strconv.Itoa(MaxDepth) + " open bodies"}
+)
+
+// stop is Fail without a call, which alone would take 57 of the 80 nodes that Go inlines: the reads of a few bytes
+// fail with it, so that generated code holds them. A failed reader stays where it is, so Err can add the offset.
+func (r *Reader) stop(why *Error) {
+	if r.err == nil {
+		r.err = why
+	}
+	r.buf = r.buf[:0]
+}
+
+// failure returns the error, and completes it first when stop recorded it.
+//
+//go:noinline
+func (r *Reader) failure() *Error {
+	switch r.err {
+	case errEnd, errTwice, errDeep:
+		r.err = &Error{Code: r.err.Code, Offset: r.Pos(), Detail: r.err.Detail}
+	case errFlag:
+		at := r.Pos()
+		r.err = &Error{Code: r.err.Code, Offset: at, Detail: r.err.Detail + strconv.Itoa(int(r.data[at]))}
+	}
+	return r.err
+}
+
 //go:noinline
 func (r *Reader) eof() { r.Fail(CodeEndOfData, "") }
 
@@ -108,7 +147,7 @@ func (r *Reader) badLength(n int64) { r.Fail(CodeInvalidLength, strconv.FormatIn
 func (r *Reader) Take(n int) []byte {
 	b := r.buf
 	if uint(n) > uint(len(b)) {
-		r.eof()
+		r.stop(errEnd)
 		return nil
 	}
 	r.buf = b[n:]
@@ -118,7 +157,7 @@ func (r *Reader) Take(n int) []byte {
 // Skip consumes n bytes.
 func (r *Reader) Skip(n int) {
 	if uint(n) > uint(len(r.buf)) {
-		r.eof()
+		r.stop(errEnd)
 		return
 	}
 	r.buf = r.buf[n:]
@@ -131,11 +170,11 @@ func (r *Reader) Bool() bool { return r.flag() }
 func (r *Reader) flag() bool {
 	b := r.buf
 	if len(b) < 1 {
-		r.eof()
+		r.stop(errEnd)
 		return false
 	}
 	if b[0] > 1 {
-		r.Fail(CodeInvalidData, "invalid bool or presence byte "+strconv.Itoa(int(b[0])))
+		r.stop(errFlag)
 		return false
 	}
 	r.buf = b[1:]
@@ -146,11 +185,14 @@ func (r *Reader) flag() bool {
 // [Reader.Bool] does (.NET copies such bytes as they are unless NinoSettings.Untrusted is set, specification §9.11).
 func (r *Reader) BoolAt(b byte) bool {
 	if b > 1 {
-		r.Fail(CodeInvalidData, "invalid bool "+strconv.Itoa(int(b)))
+		r.badBool(b)
 		return false
 	}
 	return b == 1
 }
+
+//go:noinline
+func (r *Reader) badBool(b byte) { r.Fail(CodeInvalidData, "invalid bool "+strconv.Itoa(int(b))) }
 
 // NinoNullableAt checks the presence and value of a .NET NinoNullable<T> or a raw T? slot.
 // The presence starts with 0 or 1 and its remaining bytes must be zero. The value must be all zero when absent.
@@ -179,7 +221,7 @@ func (r *Reader) NinoNullableAt(presence, value []byte) bool {
 func (r *Reader) U8() uint8 {
 	b := r.buf
 	if len(b) < 1 {
-		r.eof()
+		r.stop(errEnd)
 		return 0
 	}
 	r.buf = b[1:]
@@ -193,7 +235,7 @@ func (r *Reader) I8() int8 { return int8(r.U8()) }
 func (r *Reader) U16() uint16 {
 	b := r.buf
 	if len(b) < 2 {
-		r.eof()
+		r.stop(errEnd)
 		return 0
 	}
 	r.buf = b[2:]
@@ -210,7 +252,7 @@ func (r *Reader) Char() uint16 { return r.U16() }
 func (r *Reader) U32() uint32 {
 	b := r.buf
 	if len(b) < 4 {
-		r.eof()
+		r.stop(errEnd)
 		return 0
 	}
 	r.buf = b[4:]
@@ -224,7 +266,7 @@ func (r *Reader) I32() int32 { return int32(r.U32()) }
 func (r *Reader) U64() uint64 {
 	b := r.buf
 	if len(b) < 8 {
-		r.eof()
+		r.stop(errEnd)
 		return 0
 	}
 	r.buf = b[8:]

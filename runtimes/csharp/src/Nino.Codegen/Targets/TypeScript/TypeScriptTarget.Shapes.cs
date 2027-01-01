@@ -174,6 +174,7 @@ namespace Nino.Codegen.Targets
                     var element = Shape(value.Element!);
                     // A raw T? is a slot there, which its declared type says (NullableSlot<T>).
                     element.SlotElement = element is { Kind: "rawnullable", Clean: false };
+                    element.LevelCounted = _model.CountedLoop(value);
                     bool set = value.Collection is CollectionKind.HashSet or CollectionKind.SortedSet ||
                                CodegenModel.Implements(value.Clr, "System.Collections.Generic.ISet`1") != null;
                     if (value.IsByteArray)
@@ -191,7 +192,11 @@ namespace Nino.Codegen.Targets
                     });
                 }
                 case ValueKind.Map:
-                    return InContext(value, new TsShape("map") { Key = Shape(value.Key!), Value = Shape(value.Value!) });
+                {
+                    var map = new TsShape("map") { Key = Shape(value.Key!), Value = Shape(value.Value!) };
+                    map.Value.LevelCounted = _model.CountedLoop(value);
+                    return InContext(value, map);
+                }
                 case ValueKind.Grid:
                 {
                     var element = Shape(value.Element!);

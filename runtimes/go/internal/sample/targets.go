@@ -47,8 +47,14 @@ func WriteStringIntMap(w *nino.Writer, v []nino.Entry[string, int32]) {
 	writeStringI32Entries(w, v)
 }
 
-func ReadIntSet(r *nino.Reader) []int32 {
-	return nino.CheckUniqueValues(r, nino.ReadPrimitives[int32](r))
+// ReadPrimitiveSet reads a set of numbers.
+func ReadPrimitiveSet[T nino.Primitive](r *nino.Reader) []T {
+	return nino.CheckUniqueValues(r, nino.ReadPrimitives[T](r))
+}
+
+// ReadNullableSlotSet reads a set of nullable numbers.
+func ReadNullableSlotSet[T nino.Primitive](r *nino.Reader) []nino.NullableSlot[T] {
+	return nino.CheckUniqueValues(r, nino.ReadNullableSlots[T](r))
 }
 
 func ReadStringSet(r *nino.Reader) []*string { return readStringSet(r) }
@@ -64,8 +70,6 @@ func WriteIntGrid(w *nino.Writer, v *Grid[int32]) { writeIntGrid(w, v) }
 func ReadMaybeIntArray(r *nino.Reader) []nino.NullableSlot[int32] {
 	return nino.ReadNullableSlots[int32](r)
 }
-
-func ReadMaybeIntSet(r *nino.Reader) []nino.NullableSlot[int32] { return readSlotInt32Set(r) }
 
 func WriteMaybeIntArray(w *nino.Writer, v []nino.NullableSlot[int32]) {
 	nino.WriteNullableSlots(w, v)

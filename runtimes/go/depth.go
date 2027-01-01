@@ -1,8 +1,6 @@
 package nino
 
-import (
-	"strconv"
-)
+import "encoding/binary"
 
 // Class bodies, regions and deep nesting.
 //
@@ -110,7 +108,17 @@ func (r *Reader) EnterBody() (depth int32, ok bool) {
 
 // ExitBody closes a body opened by [Reader.EnterBody], which returned depth; once every body is closed, it reads
 // the bodies deferred outside regions.
-func (r *Reader) ExitBody(depth int32) { r.exitBody(depth) }
+func (r *Reader) ExitBody(depth int32) {
+	r.depth = depth
+	if depth == 0 && r.ctx != nil { // The call tests whether a body waits: here that is past what Go inlines.
+		r.readTopDeferred()
+	}
+}
+
+// BelowInlineDepth is [Reader.EnterBody] for a body that can hold nothing that checks the depth (a class, an `object`,
+// a type parameter, a counted struct, a collection of itself): nothing would see it counted, so it is only checked, and
+// there is no [Reader.ExitBody] to call.
+func (r *Reader) BelowInlineDepth() bool { return r.depth < InlineDepth }
 
 // EnterBody is [Reader.EnterBody] for the writer: ok is false from [InlineDepth] open bodies on, where the caller
 // writes the body through [WriteClass].
@@ -123,8 +131,17 @@ func (w *Writer) EnterBody() (depth int32, ok bool) {
 	return depth, true
 }
 
-// ExitBody closes a body opened by [Writer.EnterBody], which returned depth.
-func (w *Writer) ExitBody(depth int32) { w.exitBody(depth) }
+// ExitBody closes a body opened by [Writer.EnterBody], which returned depth; once every body is closed, it writes the
+// bodies deferred outside regions.
+func (w *Writer) ExitBody(depth int32) {
+	w.depth = depth
+	if depth == 0 && w.ctx != nil {
+		w.writeTopDeferred()
+	}
+}
+
+// BelowInlineDepth is [Reader.BelowInlineDepth] for the writer.
+func (w *Writer) BelowInlineDepth() bool { return w.depth < InlineDepth }
 
 // deferredItem is a body read or written later.
 type deferredItem struct {
@@ -166,8 +183,6 @@ func (q *queue) clear() {
 type readContext struct {
 	top, region queue
 	topActive   bool
-	// Open struct bodies counted by EnterStruct.
-	structs int32
 	// The objects of tracked types read so far, in order (refs.go).
 	refs []any
 }
@@ -176,7 +191,6 @@ func (c *readContext) reset() {
 	c.top.clear()
 	c.region.clear()
 	c.topActive = false
-	c.structs = 0
 	if c.refs != nil {
 		clear(c.refs)
 		c.refs = c.refs[:0]
@@ -203,32 +217,21 @@ func (r *Reader) readDeep(v any, b body, deferrable bool) {
 		return
 	}
 	d := r.depth
-	var structs int32
-	if r.ctx != nil {
-		structs = r.ctx.structs
-	}
-	if d+structs >= MaxDepth {
-		r.failTooDeep()
+	if d+r.structs >= MaxDepth {
+		r.stop(errDeep)
 		return
 	}
 	r.depth = d + 1
 	b.readAny(r, v)
-	r.exitBody(d)
+	r.ExitBody(d)
 }
 
-// exitBody closes a class body opened at depth d; once every body is closed, it reads the bodies deferred outside
-// regions.
-func (r *Reader) exitBody(d int32) {
-	r.depth = d
-	if d == 0 && r.ctx != nil && !r.ctx.top.empty() {
-		r.readTopDeferred()
-	}
-}
-
+// readTopDeferred reads the bodies deferred outside regions, if there are any.
+//
 //go:noinline
 func (r *Reader) readTopDeferred() {
 	ctx := r.ctx
-	if ctx.topActive {
+	if ctx.topActive || ctx.top.empty() {
 		return
 	}
 	ctx.topActive = true
@@ -246,25 +249,34 @@ func (r *Reader) readTopDeferred() {
 // class), or of a collection that holds itself: it is counted here with the open class bodies, up to MaxDepth. It
 // returns false (and the reader has failed) past that. Call [Reader.ExitStruct] after the body.
 func (r *Reader) EnterStruct() bool {
-	ctx := r.context()
-	ctx.structs++
-	if ctx.structs+r.depth > MaxDepth {
-		r.failTooDeep()
+	r.structs++
+	if r.structs+r.depth > MaxDepth {
+		r.stop(errDeep)
 		return false
 	}
 	return true
 }
 
-// failTooDeep fails the reader with CodeTooDeep: MaxDepth bodies are open and the next cannot be deferred.
-//
-//go:noinline
-func (r *Reader) failTooDeep() { r.Fail(CodeTooDeep, strconv.Itoa(MaxDepth)+" open bodies") }
-
 // ExitStruct closes a body opened by [Reader.EnterStruct].
-func (r *Reader) ExitStruct() {
-	if r.ctx != nil {
-		r.ctx.structs--
+func (r *Reader) ExitStruct() { r.structs-- }
+
+// EnterSelfCollection opens a level of a collection that holds itself (type Tree []Tree), which counts as a struct's
+// body does. A null or an empty one ends here: it returns its length, -1 or 0, which is all of it and is read; it is
+// checked against the limit, not counted, since nothing nests in it. Otherwise it returns 1: read the collection, its
+// length first, then call [Reader.ExitStruct]. Past the limit the reader has failed, and it returns -1.
+func (r *Reader) EnterSelfCollection() int32 {
+	if r.structs+r.depth >= MaxDepth {
+		r.stop(errDeep)
+		return NullLength
 	}
+	if b := r.buf; len(b) >= 4 {
+		if n := int32(binary.LittleEndian.Uint32(b)); n == 0 || n == NullLength {
+			r.buf = b[4:]
+			return n
+		}
+	}
+	r.structs++
+	return 1
 }
 
 type writeContext struct {
@@ -273,8 +285,6 @@ type writeContext struct {
 	// The deferred object whose body is being written, for cycle detection.
 	current, currentAnchor any
 	currentGen             int
-	// Open struct bodies counted by EnterStruct.
-	structs int32
 	// The number of each object of a tracked type written so far (refs.go).
 	refs map[any]int32
 }
@@ -284,7 +294,6 @@ func (c *writeContext) reset() {
 	c.region.clear()
 	c.topActive = false
 	c.current, c.currentAnchor, c.currentGen = nil, nil, 0
-	c.structs = 0
 	clear(c.refs)
 }
 
@@ -298,26 +307,21 @@ func (w *Writer) context() *writeContext {
 // EnterStruct is [Reader.EnterStruct] for the writer: it fails (CodeTooDeep) past MaxDepth open bodies, where a
 // reader would fail too.
 func (w *Writer) EnterStruct() bool {
-	ctx := w.context()
-	ctx.structs++
-	if ctx.structs+w.depth > MaxDepth {
+	w.structs++
+	if w.structs+w.depth > MaxDepth {
 		w.failTooDeep()
 		return false
 	}
 	return true
 }
 
-// failTooDeep is [Reader.failTooDeep] for the writer.
+// failTooDeep fails the writer with CodeTooDeep: MaxDepth bodies are open and the next cannot be deferred.
 //
 //go:noinline
-func (w *Writer) failTooDeep() { w.Fail(CodeTooDeep, strconv.Itoa(MaxDepth)+" open bodies") }
+func (w *Writer) failTooDeep() { w.Fail(CodeTooDeep, errDeep.Detail) }
 
 // ExitStruct closes a body opened by [Writer.EnterStruct].
-func (w *Writer) ExitStruct() {
-	if w.ctx != nil {
-		w.ctx.structs--
-	}
-}
+func (w *Writer) ExitStruct() { w.structs-- }
 
 // writeDeep defers a body nested too deep, or (if it cannot be) writes it in place up to MaxDepth.
 //
@@ -328,17 +332,13 @@ func (w *Writer) writeDeep(v any, b body, deferrable bool) {
 		return
 	}
 	d := w.depth
-	var structs int32
-	if w.ctx != nil {
-		structs = w.ctx.structs
-	}
-	if d+structs >= MaxDepth {
+	if d+w.structs >= MaxDepth {
 		w.failTooDeep()
 		return
 	}
 	w.depth = d + 1
 	b.writeAny(w, v)
-	w.exitBody(d)
+	w.ExitBody(d)
 }
 
 // deferBody queues the body of v. It fails on a cycle: the deferred objects form chains (each deferred while
@@ -370,17 +370,12 @@ func (w *Writer) writeDeferred(item deferredItem, depth int32) {
 	item.body.writeAny(w, item.value)
 }
 
-func (w *Writer) exitBody(d int32) {
-	w.depth = d
-	if d == 0 && w.ctx != nil && !w.ctx.top.empty() {
-		w.writeTopDeferred()
-	}
-}
-
+// writeTopDeferred is [Reader.readTopDeferred] for the writer.
+//
 //go:noinline
 func (w *Writer) writeTopDeferred() {
 	ctx := w.ctx
-	if ctx.topActive {
+	if ctx.topActive || ctx.top.empty() {
 		return
 	}
 	ctx.topActive = true

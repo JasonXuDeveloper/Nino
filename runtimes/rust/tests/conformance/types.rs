@@ -2875,6 +2875,92 @@ impl J for TByteArray {
     }
 }
 
+/// `Conformance.Targets.DateTimeMap`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct TDateTimeMap {
+    pub values: Option<indexmap::IndexMap<nino::DateTime, i32>>,
+}
+
+impl NinoReadBody for TDateTimeMap {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for TDateTimeMap {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for TDateTimeMap {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for TDateTimeMap {
+    nino::sealed_write!();
+}
+
+impl TDateTimeMap {
+    pub const NINO_TYPE_ID: i32 = 0x9DFD54AFu32 as i32;
+}
+
+impl J for TDateTimeMap {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Targets.DateTimeMap"));
+        m.insert("Values".into(), self.values.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.Targets.DateTimeSet`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct TDateTimeSet {
+    pub values: Option<indexmap::IndexSet<nino::DateTime>>,
+}
+
+impl NinoReadBody for TDateTimeSet {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for TDateTimeSet {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for TDateTimeSet {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for TDateTimeSet {
+    nino::sealed_write!();
+}
+
+impl TDateTimeSet {
+    pub const NINO_TYPE_ID: i32 = 0x4A124661u32 as i32;
+}
+
+impl J for TDateTimeSet {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Targets.DateTimeSet"));
+        m.insert("Values".into(), self.values.j());
+        Value::Object(m)
+    }
+}
+
 /// `Conformance.Targets.DogSlot`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -2956,6 +3042,92 @@ impl J for TGrid {
     fn j(&self) -> Value {
         let mut m = Map::new();
         m.insert("$type".into(), Value::from("Conformance.Targets.Grid"));
+        m.insert("Values".into(), self.values.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.Targets.HalfMap`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct THalfMap {
+    pub values: Option<indexmap::IndexMap<nino::Half, i32>>,
+}
+
+impl NinoReadBody for THalfMap {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for THalfMap {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for THalfMap {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for THalfMap {
+    nino::sealed_write!();
+}
+
+impl THalfMap {
+    pub const NINO_TYPE_ID: i32 = 0x5EA91935u32 as i32;
+}
+
+impl J for THalfMap {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Targets.HalfMap"));
+        m.insert("Values".into(), self.values.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.Targets.HalfSet`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct THalfSet {
+    pub values: Option<indexmap::IndexSet<nino::Half>>,
+}
+
+impl NinoReadBody for THalfSet {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for THalfSet {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for THalfSet {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for THalfSet {
+    nino::sealed_write!();
+}
+
+impl THalfSet {
+    pub const NINO_TYPE_ID: i32 = 0x35C70BDBu32 as i32;
+}
+
+impl J for THalfSet {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Targets.HalfSet"));
         m.insert("Values".into(), self.values.j());
         Value::Object(m)
     }
@@ -3128,6 +3300,92 @@ impl J for TLongList {
     fn j(&self) -> Value {
         let mut m = Map::new();
         m.insert("$type".into(), Value::from("Conformance.Targets.LongList"));
+        m.insert("Values".into(), self.values.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.Targets.MaybeDateTimeSet`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct TMaybeDateTimeSet {
+    pub values: Option<indexmap::IndexSet<nino::NullableSlot<nino::DateTime>>>,
+}
+
+impl NinoReadBody for TMaybeDateTimeSet {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for TMaybeDateTimeSet {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for TMaybeDateTimeSet {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for TMaybeDateTimeSet {
+    nino::sealed_write!();
+}
+
+impl TMaybeDateTimeSet {
+    pub const NINO_TYPE_ID: i32 = 0x7EA6791Bu32 as i32;
+}
+
+impl J for TMaybeDateTimeSet {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Targets.MaybeDateTimeSet"));
+        m.insert("Values".into(), self.values.j());
+        Value::Object(m)
+    }
+}
+
+/// `Conformance.Targets.MaybeHalfSet`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct TMaybeHalfSet {
+    pub values: Option<indexmap::IndexSet<nino::NullableSlot<nino::Half>>>,
+}
+
+impl NinoReadBody for TMaybeHalfSet {
+    fn read_body(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for TMaybeHalfSet {
+    fn write_body<'a>(&'a self, w: &mut Writer<'a>) -> Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for TMaybeHalfSet {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for TMaybeHalfSet {
+    nino::sealed_write!();
+}
+
+impl TMaybeHalfSet {
+    pub const NINO_TYPE_ID: i32 = 0xB5D3B331u32 as i32;
+}
+
+impl J for TMaybeHalfSet {
+    fn j(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("$type".into(), Value::from("Conformance.Targets.MaybeHalfSet"));
         m.insert("Values".into(), self.values.j());
         Value::Object(m)
     }
@@ -5314,12 +5572,18 @@ pub enum AnyObject {
     TBoolArray(Box<TBoolArray>),
     TBoolValue(Box<TBoolValue>),
     TByteArray(Box<TByteArray>),
+    TDateTimeMap(Box<TDateTimeMap>),
+    TDateTimeSet(Box<TDateTimeSet>),
     TDogSlot(Box<TDogSlot>),
     TGrid(Box<TGrid>),
+    THalfMap(Box<THalfMap>),
+    THalfSet(Box<THalfSet>),
     TIntArray(Box<TIntArray>),
     TIntMap(Box<TIntMap>),
     TIntSet(Box<TIntSet>),
     TLongList(Box<TLongList>),
+    TMaybeDateTimeSet(Box<TMaybeDateTimeSet>),
+    TMaybeHalfSet(Box<TMaybeHalfSet>),
     TMaybeInt(Box<TMaybeInt>),
     TMaybeIntArray(Box<TMaybeIntArray>),
     TMaybeIntGrid(Box<TMaybeIntGrid>),
@@ -5399,12 +5663,18 @@ impl AnyObject {
             Self::TBoolArray(v) => &mut **v,
             Self::TBoolValue(v) => &mut **v,
             Self::TByteArray(v) => &mut **v,
+            Self::TDateTimeMap(v) => &mut **v,
+            Self::TDateTimeSet(v) => &mut **v,
             Self::TDogSlot(v) => &mut **v,
             Self::TGrid(v) => &mut **v,
+            Self::THalfMap(v) => &mut **v,
+            Self::THalfSet(v) => &mut **v,
             Self::TIntArray(v) => &mut **v,
             Self::TIntMap(v) => &mut **v,
             Self::TIntSet(v) => &mut **v,
             Self::TLongList(v) => &mut **v,
+            Self::TMaybeDateTimeSet(v) => &mut **v,
+            Self::TMaybeHalfSet(v) => &mut **v,
             Self::TMaybeInt(v) => &mut **v,
             Self::TMaybeIntArray(v) => &mut **v,
             Self::TMaybeIntGrid(v) => &mut **v,
@@ -5637,11 +5907,27 @@ impl NinoRead for AnyObject {
                 r.read_class_into(&mut **v)?;
                 true
             }
+            Some(Self::TDateTimeMap(v)) if id == TDateTimeMap::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            Some(Self::TDateTimeSet(v)) if id == TDateTimeSet::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
             Some(Self::TDogSlot(v)) if id == TDogSlot::NINO_TYPE_ID => {
                 r.read_class_into(&mut **v)?;
                 true
             }
             Some(Self::TGrid(v)) if id == TGrid::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            Some(Self::THalfMap(v)) if id == THalfMap::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            Some(Self::THalfSet(v)) if id == THalfSet::NINO_TYPE_ID => {
                 r.read_class_into(&mut **v)?;
                 true
             }
@@ -5658,6 +5944,14 @@ impl NinoRead for AnyObject {
                 true
             }
             Some(Self::TLongList(v)) if id == TLongList::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            Some(Self::TMaybeDateTimeSet(v)) if id == TMaybeDateTimeSet::NINO_TYPE_ID => {
+                r.read_class_into(&mut **v)?;
+                true
+            }
+            Some(Self::TMaybeHalfSet(v)) if id == TMaybeHalfSet::NINO_TYPE_ID => {
                 r.read_class_into(&mut **v)?;
                 true
             }
@@ -5829,12 +6123,18 @@ impl NinoRead for AnyObject {
                 TBoolArray::NINO_TYPE_ID => Self::TBoolArray(Box::new(r.read_class()?)),
                 TBoolValue::NINO_TYPE_ID => Self::TBoolValue(Box::new(r.read_class()?)),
                 TByteArray::NINO_TYPE_ID => Self::TByteArray(Box::new(r.read_class()?)),
+                TDateTimeMap::NINO_TYPE_ID => Self::TDateTimeMap(Box::new(r.read_class()?)),
+                TDateTimeSet::NINO_TYPE_ID => Self::TDateTimeSet(Box::new(r.read_class()?)),
                 TDogSlot::NINO_TYPE_ID => Self::TDogSlot(Box::new(r.read_class()?)),
                 TGrid::NINO_TYPE_ID => Self::TGrid(Box::new(r.read_class()?)),
+                THalfMap::NINO_TYPE_ID => Self::THalfMap(Box::new(r.read_class()?)),
+                THalfSet::NINO_TYPE_ID => Self::THalfSet(Box::new(r.read_class()?)),
                 TIntArray::NINO_TYPE_ID => Self::TIntArray(Box::new(r.read_class()?)),
                 TIntMap::NINO_TYPE_ID => Self::TIntMap(Box::new(r.read_class()?)),
                 TIntSet::NINO_TYPE_ID => Self::TIntSet(Box::new(r.read_class()?)),
                 TLongList::NINO_TYPE_ID => Self::TLongList(Box::new(r.read_class()?)),
+                TMaybeDateTimeSet::NINO_TYPE_ID => Self::TMaybeDateTimeSet(Box::new(r.read_class()?)),
+                TMaybeHalfSet::NINO_TYPE_ID => Self::TMaybeHalfSet(Box::new(r.read_class()?)),
                 TMaybeInt::NINO_TYPE_ID => Self::TMaybeInt(Box::new(r.read_class()?)),
                 TMaybeIntArray::NINO_TYPE_ID => Self::TMaybeIntArray(Box::new(r.read_class()?)),
                 TMaybeIntGrid::NINO_TYPE_ID => Self::TMaybeIntGrid(Box::new(r.read_class()?)),
@@ -6052,12 +6352,28 @@ impl NinoWrite for AnyObject {
                 w.i32(TByteArray::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
+            Self::TDateTimeMap(v) => {
+                w.i32(TDateTimeMap::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::TDateTimeSet(v) => {
+                w.i32(TDateTimeSet::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
             Self::TDogSlot(v) => {
                 w.i32(TDogSlot::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
             Self::TGrid(v) => {
                 w.i32(TGrid::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::THalfMap(v) => {
+                w.i32(THalfMap::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::THalfSet(v) => {
+                w.i32(THalfSet::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
             Self::TIntArray(v) => {
@@ -6074,6 +6390,14 @@ impl NinoWrite for AnyObject {
             }
             Self::TLongList(v) => {
                 w.i32(TLongList::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::TMaybeDateTimeSet(v) => {
+                w.i32(TMaybeDateTimeSet::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::TMaybeHalfSet(v) => {
+                w.i32(TMaybeHalfSet::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
             Self::TMaybeInt(v) => {
@@ -6257,12 +6581,18 @@ impl J for AnyObject {
             Self::TBoolArray(v) => v.j(),
             Self::TBoolValue(v) => v.j(),
             Self::TByteArray(v) => v.j(),
+            Self::TDateTimeMap(v) => v.j(),
+            Self::TDateTimeSet(v) => v.j(),
             Self::TDogSlot(v) => v.j(),
             Self::TGrid(v) => v.j(),
+            Self::THalfMap(v) => v.j(),
+            Self::THalfSet(v) => v.j(),
             Self::TIntArray(v) => v.j(),
             Self::TIntMap(v) => v.j(),
             Self::TIntSet(v) => v.j(),
             Self::TLongList(v) => v.j(),
+            Self::TMaybeDateTimeSet(v) => v.j(),
+            Self::TMaybeHalfSet(v) => v.j(),
             Self::TMaybeInt(v) => v.j(),
             Self::TMaybeIntArray(v) => v.j(),
             Self::TMaybeIntGrid(v) => v.j(),
@@ -6308,10 +6638,7 @@ impl NinoRead for Tree {
         Self::read_option(r)?.ok_or_else(|| Error::of(ErrorKind::UnexpectedNull))
     }
     fn read_option(r: &mut Reader<'_>) -> Result<Option<Self>> {
-        r.enter_struct()?;
-        let v = <Option<Vec<Option<Tree>>>>::read(r);
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(field!(Self, 0))?.map(Self))
     }
 }
 
@@ -6341,10 +6668,7 @@ impl NinoRead for DictTree {
         Self::read_option(r)?.ok_or_else(|| Error::of(ErrorKind::UnexpectedNull))
     }
     fn read_option(r: &mut Reader<'_>) -> Result<Option<Self>> {
-        r.enter_struct()?;
-        let v = <Option<indexmap::IndexMap<String, Option<DictTree>>>>::read(r);
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(field!(Self, 0))?.map(Self))
     }
 }
 
@@ -7645,12 +7969,18 @@ pub fn with_type<R>(name: &str, f: impl Visit<R>) -> Option<R> {
         "Conformance.Targets.BoolArray" => f.visit::<Option<Box<TBoolArray>>>(),
         "Conformance.Targets.BoolValue" => f.visit::<Option<Box<TBoolValue>>>(),
         "Conformance.Targets.ByteArray" => f.visit::<Option<Box<TByteArray>>>(),
+        "Conformance.Targets.DateTimeMap" => f.visit::<Option<Box<TDateTimeMap>>>(),
+        "Conformance.Targets.DateTimeSet" => f.visit::<Option<Box<TDateTimeSet>>>(),
         "Conformance.Targets.DogSlot" => f.visit::<Option<Box<TDogSlot>>>(),
         "Conformance.Targets.Grid" => f.visit::<Option<Box<TGrid>>>(),
+        "Conformance.Targets.HalfMap" => f.visit::<Option<Box<THalfMap>>>(),
+        "Conformance.Targets.HalfSet" => f.visit::<Option<Box<THalfSet>>>(),
         "Conformance.Targets.IntArray" => f.visit::<Option<Box<TIntArray>>>(),
         "Conformance.Targets.IntMap" => f.visit::<Option<Box<TIntMap>>>(),
         "Conformance.Targets.IntSet" => f.visit::<Option<Box<TIntSet>>>(),
         "Conformance.Targets.LongList" => f.visit::<Option<Box<TLongList>>>(),
+        "Conformance.Targets.MaybeDateTimeSet" => f.visit::<Option<Box<TMaybeDateTimeSet>>>(),
+        "Conformance.Targets.MaybeHalfSet" => f.visit::<Option<Box<TMaybeHalfSet>>>(),
         "Conformance.Targets.MaybeInt" => f.visit::<Option<Box<TMaybeInt>>>(),
         "Conformance.Targets.MaybeIntArray" => f.visit::<Option<Box<TMaybeIntArray>>>(),
         "Conformance.Targets.MaybeIntGrid" => f.visit::<Option<Box<TMaybeIntGrid>>>(),

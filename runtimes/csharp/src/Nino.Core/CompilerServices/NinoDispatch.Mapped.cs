@@ -60,6 +60,22 @@ namespace Nino.Core.CompilerServices
             NinoUnsafe.Copy(ref destination, ref source, (uint)width);
         }
 
+        // Copies a body without a call: Copy calls for more than 64 bytes, and a loop of copies is to have none. A
+        // 32-bit process calls for every size, so there one call takes them all.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyBody(ref byte destination, ref byte source, uint width)
+        {
+            if (NinoUnsafe.Is64Bit && width > 64)
+            {
+                nint last = (nint)width - 64;
+                for (nint offset = 0; offset < last; offset += 64)
+                    NinoUnsafe.Copy(ref Unsafe.Add(ref destination, offset), ref Unsafe.Add(ref source, offset), 64);
+                NinoUnsafe.Copy(ref Unsafe.Add(ref destination, last), ref Unsafe.Add(ref source, last), 64);
+                return;
+            }
+            NinoUnsafe.Copy(ref destination, ref source, width);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteOverlappingWords(object value, int id, int plan, int width, ref byte destination)
         {

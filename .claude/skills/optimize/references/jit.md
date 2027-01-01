@@ -392,7 +392,8 @@ where that is so, and its x64 sizes are listings, not throughput.
   growth removed all seven stack-reference instructions in the dense loop, including the save and reload of first
   around the 4–7-character pack. Keep these loops behind the established caller boundary: inlining the old driver
   into AppData's Lookups grew stack accesses from 117 to 301. What that leaves the walk of a collection of nodes:
-  [nodes.md](nodes.md), "Writes".
+  [nodes.md](nodes.md), "Writes". A call few elements make goes behind the loop, in a second one around it:
+  [dispatch.md](dispatch.md), "Write a hot loop without any call".
   Keep the room check inline and only the growth out of line (`NinoWriteCursor.Room`, `Writer.GrowAt`). Evidence:
   when each run's room was reserved in a call, the Arm64 Quick `MediaContent` write (two strings) took 1.09 times the
   baseline's time, 28.40 and 27.45 ns against 26.84 and 26.79; with that sizing inline 26.71 and 26.70 against 26.58
