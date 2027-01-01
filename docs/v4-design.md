@@ -8,8 +8,8 @@ This document describes the v4 rewrite of Nino: its goals and target frameworks 
 
 1. **Runtime performance**: match or beat MemoryPack on serialization and deserialization, with zero
    allocations beyond the deserialized objects themselves.
-2. **Compile time**: a truly incremental generator. Editing one type re-generates only that type's file,
-   and generated code size stays linear in the number of members.
+2. **Compile time**: a truly incremental generator. Editing one type can re-generate its file, dependent types'
+   files and shared outputs whose inputs change. Generated code size stays linear in the number of members.
 3. **Less generated code**: collections, strings, nullable values, tuples and other built-in types are
    implemented once in `Nino.Core` as generic formatters. The generator only emits code for `[NinoType]`
    types and composes formatter type names for members.
@@ -79,6 +79,9 @@ The test-suite runs against each `Nino.Core` build and checks golden payloads.
   * [Writer](v4-design/runtime.md#writer)
   * [Reader](v4-design/runtime.md#reader)
   * [Formatters](v4-design/runtime.md#formatters)
+  * [Collection storage](v4-design/runtime.md#collection-storage)
+  * [Nodes](v4-design/runtime.md#nodes)
+  * [Item loops](v4-design/runtime.md#item-loops)
   * [Formatter registrations](v4-design/runtime.md#formatter-registrations)
   * [Formatter cache and registration](v4-design/runtime.md#formatter-cache-and-registration)
   * [Polymorphism](v4-design/runtime.md#polymorphism)

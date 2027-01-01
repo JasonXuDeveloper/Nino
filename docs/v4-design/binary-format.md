@@ -188,9 +188,8 @@ at any depth.
   to a base lands before the derived members and shifts them: an old reader reads the new base member's bytes as
   its first derived member (then skips the rest), and a new reader reads old data's first derived member as the new
   base member. Only the members of the type itself (the end of the region) can be appended; keyed members tolerate
-  the rest (see below). There is no diagnostic: the generator sees one version of the code, so it could only flag
-  every tolerant class that has tolerant `[NinoType]` subclasses (a possible info-level analyzer), not an actual
-  append.
+  the rest (see below). With a layout baseline, the analyzer reports the insertion before the derived members
+  as a breaking change (NINO034).
 * Not tolerated either: inserting, removing or reordering members, and adding or removing a `[NinoType]` class in
   the hierarchy. Use keyed members for those.
 * A type without members still writes its length (4 bytes), so its first member can be added later. Members of a
