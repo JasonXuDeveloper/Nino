@@ -116,7 +116,11 @@ Generated files: `tests/generated/*` is rewritten by `NINO_UPDATE_GENERATED=1 do
   write the same for every type of a kind (a sealed class's forwarders, a raw struct's impls) is a `macro_rules!` in
   `lib.rs` that both call, and a doc comment generated code would repeat on every type is written once in such a macro
   (`type_consts!`); anything the
-  wire format cannot express is a compile error naming the field, with a case in `tests/compile_fail/`. Give a new
+  wire format cannot express is a compile error naming the field, with a case in `tests/compile_fail/`. A struct may be
+  written by a user's `macro_rules!`: look at a field's type only after `ungroup` (a `$t:ty` is wrapped in an invisible
+  group, in which `String`, `Box<T>` or a primitive was not recognized, and the size check against a layout was skipped
+  without a word), and give code that names `self`, `r` or `w` at a type's place the span `at(ty)`, never `ty.span()`
+  (they do not exist in the span of a macro's argument). Give a new
   attribute a corpus or derive test.
 - Before committing: `cargo fmt --all --check`, `rustfmt --edition 2021 --check src/impls/*.rs` for the included
   fragments, `cargo clippy --workspace --all-features --all-targets -- -D warnings`,

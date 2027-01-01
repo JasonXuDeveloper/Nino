@@ -1016,7 +1016,7 @@ namespace Nino.UnitTests.Subset.Flat
         public string Link;
     }
 
-    // A member that grows on each load: one value is sized and written with two loads (#481), a run's elements with one.
+    // A member that grows on each load: the room of the first value does not hold the second's (#481).
     [NinoType(false, format: NinoFormat.Positional)]
     public sealed class GrowingFlatClass
     {

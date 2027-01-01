@@ -20,6 +20,12 @@ internal static class SplitLayouts
     // Bounded for recursive generic structs (S<T> holding an S<S<T>>...); real nesting is far shallower.
     private const int MaxDepth = 8;
 
+    // How deep the searches below look into a struct. One that holds itself (struct Node<T> { Node<T> Left, Right; }) is
+    // loaded by no runtime, but the generator sees it while it is typed, and two fields a level make 2^32 ways down. So
+    // a search answers at this depth what ends it in every struct above too (Nino.Core's, which meets only structs that
+    // load, answers no).
+    private const int MaxNesting = 32;
+
     /// <summary>
     /// Adds the statements registering the offsets of the split structs <paramref name="type"/> names (itself, type
     /// arguments, elements, fields) to <paramref name="into"/>, for those generated code can name with every field.
@@ -90,8 +96,8 @@ internal static class SplitLayouts
 
     private static bool HoldsUnderPacked(INamedTypeSymbol type, int depth)
     {
-        if (depth > 32)
-            return false;
+        if (depth > MaxNesting)
+            return true;
         foreach (var fieldType in FieldTypes(type))
         {
             if (fieldType is INamedTypeSymbol named && IsPlainStruct(named) &&
@@ -131,7 +137,7 @@ internal static class SplitLayouts
             return 8;
         if (Primitive(type) is > 0 and var size)
             return size;
-        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Struct } named || depth > 32)
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Struct } named || depth > MaxNesting)
             return 8;
         switch (RawLayout.Leaf(named))
         {
@@ -154,6 +160,8 @@ internal static class SplitLayouts
         {
             any = true;
             align = System.Math.Max(align, AlignOf(fieldType, depth + 1));
+            if (align == 8)
+                break;
         }
 
         // A struct read from metadata without its private fields (DateTimeOffset): as aligned as a long.

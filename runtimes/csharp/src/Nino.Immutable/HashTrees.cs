@@ -96,7 +96,7 @@ namespace Nino.Immutable
             throw new NinoDataException(
                 $"Nino: more than {NinoEffectiveSettings.MaxHashCollisions} keys of the data share a hash " +
                 $"code in {collection.FullName} (NinoSettings.MaxHashCollisions): keys built to collide, " +
-                "or keys whose hash code is poor.");
+                "or keys whose hash code is poor." + HashFloodAdvice.For(collection));
 
         private static bool Check()
         {

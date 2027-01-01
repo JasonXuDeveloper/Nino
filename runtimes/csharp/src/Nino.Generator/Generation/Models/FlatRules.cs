@@ -310,8 +310,10 @@ internal static class FlatRules
         !member.IsProperty && member.Access == MemberAccess.Direct && !member.ConstructionOnly && !member.Unassignable &&
         !member.Formatter.Open && member.Formatter.Name == TypeNames.Core + "ValueTupleFormatter";
 
-    // The chain loads a property both to size it and to write it, even inside a nested struct. A custom,
-    // virtual or partial getter can invalidate the reservation by returning a different value on the second load.
+    // Whether a getter only loads what was stored: no custom, virtual or partial one. An automatic property
+    // (FlatItem.Automatic) needs that, for the value it holds stands for the one a read would assign. A write does not:
+    // it calls every getter once (NinoPropertyAt), and the forms that ask for StableGetters are as they were when a
+    // chain called one twice, to size the value and to write it.
     private static bool HasStableGetter(ISymbol symbol) =>
         symbol is IFieldSymbol { IsVolatile: false } ||
         symbol is IPropertySymbol { IsVirtual: false, IsOverride: false } property && IsAutomatic(property.GetMethod);

@@ -519,6 +519,8 @@ NinoChecks.cs                checks of values Nino never writes (bools other tha
 NinoLimits.cs                the settings read paths check, frozen as static readonly fields
 NinoSeededHash.cs            SipHash-1-3 comparers for the tables Nino creates in Untrusted mode
 NinoThrow.cs                 throw helpers, out of line (NinoDataException for the data, InvalidOperationException else)
+HashFloodAdvice.cs           what the exception for too many keys in one bucket says of a key that inherits
+                             ValueType.GetHashCode (also compiled into Nino.Immutable)
 NinoUntrusted.cs             the top-level reads in NinoSettings.Untrusted mode (trailing bytes, value checks)
 NinoElementLayouts.cs        NinoElementLayouts<T>: on IL2CPP, arrays Nino creates of a struct whose run-time element is
                              smaller than its compiled sizeof (Pack in generic structs, #378, measured) get spare
@@ -578,7 +580,7 @@ NinoStrings.Latin1.cs        Latin-1 chars narrowed, widened, appended and compa
   `dotnet run --project runtimes/csharp/tools/CodeGen`; `TupleFormattersGenerationTests` fails while the file is stale.
 - `NinoHash.cs`, `NinoLayoutCore.cs`, `NinoWire.cs`, `NinoFormat.cs`, `FormatterTraits.cs` and `NinoFormatterBinding.cs` are compiled into
   the generator too (netstandard2.0, `NINO_GENERATOR` picks its namespace; `Generator.Build.props`), `ObjectTypes.cs`
-  into Nino.Immutable: keep them free of what those builds lack.
+  and `HashFloodAdvice.cs` into Nino.Immutable: keep them free of what those builds lack.
 - A formatter for a BCL type is a struct declared in `BuiltInFormatters.cs` with `[assembly: NinoFormatter]`, so the
   generator and the runtime resolver bind it the same way; never special-case it in one of them.
 - Internals are visible to `Nino.UnitTests` and `Nino.UnityTypes` only (the csproj); other packages go through

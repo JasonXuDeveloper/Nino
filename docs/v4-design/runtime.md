@@ -513,10 +513,11 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
     array of subtypes in random order several times slower than a non-generic base; now both take the same time
     (`GenericPolymorphicTest`).
   * A class below the root with methods of its own writes and reads through its own chain and switch, which hold
-    only its subtypes, and falls back to its own registry (`NinoSubtypes<TMiddle>`); one without reads through its
-    base's switch and then checks that the type the data named is one of its own (`NinoObject.EnsureSubtype`).
-    Either way data naming a sibling type throws instead of being stored. Through the root's dispatch every subtype
-    of the hierarchy is a compare or a case, which spent the budget of the bodies it was inlined into:
+    only its subtypes, and falls back to its own registry (`NinoSubtypes<TMiddle>`); one without looks the type id up
+    in that registry and reads through its base's switch only null and its own types. Either way data naming a sibling
+    type throws before anything is stored: a read puts a new object in the slot before its members, so a check behind
+    it is not reached when the data ends inside the sibling's body. Through the root's dispatch every subtype of the
+    hierarchy is a compare or a case, which spent the budget of the bodies it was inlined into:
     `CustomerEventFormatter.Serialize` tested seven subtypes where two can be its values ("inline exceeds budget").
   * Each subtype costs three lines per hierarchy and as many per class above it with methods of its own. Halving
     the subtypes at each such level keeps this to n log n; methods for every dispatching class grow with the square

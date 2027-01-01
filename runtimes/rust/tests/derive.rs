@@ -1609,3 +1609,127 @@ fn utf8_members_take_one_byte_at_least() {
     assert_eq!(bytes.len(), 4 + 7 + 5);
     assert_eq!(nino::deserialize_exact::<Vec<VariablePlain>>(&bytes).unwrap(), v);
 }
+
+/// The types of a caller's `macro_rules!`: a field's type comes as an identifier, a token tree, a path, or a `$t:ty`,
+/// which the macro wraps in an invisible group. Each is the type written by hand beside it.
+mod in_a_macro {
+    use nino::{Guid, NinoRead, NinoWrite};
+
+    macro_rules! types {
+        (
+            $class:ident { $utf8:ident: $string:ty, $optional:ident: $option:ty, $list:ident: $vec:ty }
+            $raw:ident { $wide:ty }
+            $keyed:ident($id:literal) { $tree:tt, $path:path, $key:literal, $member:ident }
+            $base:ident { $($variant:ident: $held:ty),* }
+        ) => {
+            #[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+            #[nino(format = "version_tolerant")]
+            pub struct $class {
+                pub id: i32,
+                #[nino(utf8)]
+                pub $utf8: $string,
+                #[nino(utf8)]
+                pub $optional: $option,
+                pub $list: $vec,
+                pub nested: Option<Vec<$vec>>,
+            }
+
+            #[derive(Debug, Default, Clone, Copy, PartialEq, NinoRead, NinoWrite)]
+            #[nino(kind = "raw")]
+            pub struct $raw {
+                pub a: u8,
+                pub b: $wide,
+            }
+
+            #[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+            #[nino(format = "keyed", id = $id)]
+            pub struct $keyed {
+                pub tree: $tree,
+                #[nino(key = $key)]
+                pub path: $path,
+                pub raw: $raw,
+                pub $member: Vec<$raw>,
+            }
+
+            #[derive(Debug, Clone, PartialEq, NinoRead, NinoWrite)]
+            pub enum $base {
+                $($variant($held)),*
+            }
+        };
+    }
+
+    types! {
+        Class { text: String, maybe: Option<String>, list: Vec<i32> }
+        Raw { [i16; 3] }
+        Keyed("Macro.Keyed") { (i32, i64), nino::Guid, "Key", raws }
+        Base { Boxed: Box<Keyed> }
+    }
+
+    mod by_hand {
+        use super::*;
+
+        #[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+        #[nino(format = "version_tolerant")]
+        pub struct Class {
+            pub id: i32,
+            #[nino(utf8)]
+            pub text: String,
+            #[nino(utf8)]
+            pub maybe: Option<String>,
+            pub list: Vec<i32>,
+            pub nested: Option<Vec<Vec<i32>>>,
+        }
+
+        #[derive(Debug, Default, Clone, Copy, PartialEq, NinoRead, NinoWrite)]
+        #[nino(kind = "raw")]
+        pub struct Raw {
+            pub a: u8,
+            pub b: [i16; 3],
+        }
+
+        #[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+        #[nino(format = "keyed", id = "Macro.Keyed")]
+        pub struct Keyed {
+            pub tree: (i32, i64),
+            #[nino(key = "Key")]
+            pub path: Guid,
+            pub raw: Raw,
+            pub raws: Vec<Raw>,
+        }
+
+        #[derive(Debug, Clone, PartialEq, NinoRead, NinoWrite)]
+        pub enum Base {
+            Boxed(Box<Keyed>),
+        }
+    }
+
+    macro_rules! check {
+        ($value:expr, $twin:expr, $ty:ty) => {{
+            let value: $ty = $value;
+            let bytes = nino::serialize(&value).unwrap();
+            assert_eq!(bytes, nino::serialize(&$twin).unwrap());
+            assert_eq!(nino::deserialize_exact::<$ty>(&bytes).unwrap(), value);
+        }};
+    }
+
+    #[test]
+    fn types_written_by_a_macro_are_those_written_by_hand() {
+        macro_rules! class {
+            ($($m:ident)::*) => {
+                $($m)::* { id: 1, text: "h\u{e9}".into(), maybe: Some("x".into()), list: vec![2, 3], nested: Some(vec![vec![4], vec![]]) }
+            };
+        }
+        check!(class!(Class), class!(by_hand::Class), Class);
+
+        macro_rules! base {
+            ($base:path, $keyed:path, $raw:path) => {{
+                use $keyed as K;
+                use $raw as R;
+                let raw = R { a: 5, b: [6, 7, 8] };
+                let path = Guid([9; 16]);
+                $base(Box::new(K { tree: (10, 11), path, raw, raws: vec![raw, raw] }))
+            }};
+        }
+        check!(base!(Base::Boxed, Keyed, Raw), base!(by_hand::Base::Boxed, by_hand::Keyed, by_hand::Raw), Base);
+    }
+}
