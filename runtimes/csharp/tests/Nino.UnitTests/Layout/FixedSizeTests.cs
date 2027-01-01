@@ -145,6 +145,9 @@ public class FixedSizeTests
         // The not-null flag alone.
         CollectionAssert.AreEqual(new byte[] { 0 }, ViaWriter<FixedSealed>(null));
         Check<FixedSealed>(null, FixedDirect.Serialize((FixedSealed)null), 1);
+        using var unrented = new NinoArrayBufferWriter(0);
+        NinoSerializer.Serialize<FixedSealed>(null, unrented);
+        CollectionAssert.AreEqual(new byte[] { 0 }, unrented.WrittenSpan.ToArray());
         Assert.IsNull(NinoDeserializer.Deserialize<FixedSealed>(new byte[] { 0 }));
     }
 

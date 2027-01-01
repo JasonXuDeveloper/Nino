@@ -50,11 +50,23 @@ namespace Nino.Core
         /// (<see cref="NestingFormatter{T,TFormatter}"/>): with the class bodies, more than
         /// <see cref="NinoSettings.MaxDepth"/> levels, or a stack running low, throw
         /// <see cref="InvalidOperationException"/> (the object graph is nested too deep, or holds itself) instead of
-        /// overflowing the stack. Call <see cref="ExitStruct"/> after the body. Out of line, as these bodies are.
+        /// overflowing the stack. Call <see cref="ExitStruct"/> after the body.
         /// </summary>
         [EditorBrowsable(EditorBrowsableState.Never)]
-        [MethodImpl(MethodImplOptions.NoInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void EnterStruct(Type type)
+        {
+            // As the reader's: inline, the levels that are only counted.
+            var context = _context;
+            if (context != null && context.Structs + Depth < NinoDepth.Checked - 1)
+                context.Structs++;
+            else
+                EnterChecked(type);
+        }
+
+        // Never inlined: the stack is measured from this frame (NinoCallContext.StackLeft).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void EnterChecked(Type type)
         {
             var context = _context ??= NinoWriteContext.Rent();
             int levels = ++context.Structs + Depth;

@@ -48,6 +48,24 @@ public class EmptyCollectionTests
             Check(ImmutableSortedDictionary<string, InlineNote>.Empty));
     }
 
+    /// <summary>Maps of strings are made by the call that fills them, except for an empty one.</summary>
+    [TestMethod]
+    public void EmptyStringMapsTakePairs()
+    {
+        CheckMap(new Dictionary<string, int>(), "key", 1);
+        CheckMap(new Dictionary<string, string>(), "key", "value");
+        CheckMap(new Dictionary<int, string>(), 1, "value");
+    }
+
+    private static void CheckMap<TKey, TValue>(Dictionary<TKey, TValue> empty, TKey key, TValue value)
+    {
+        var back = Check(empty);
+        Assert.AreEqual(0, back.Count);
+        Assert.AreSame(EqualityComparer<TKey>.Default, back.Comparer);
+        back.Add(key, value);
+        Assert.AreEqual(value, back[key]);
+    }
+
     [TestMethod]
     public void EmptyReadIntoExistingClearsIt()
     {

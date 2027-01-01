@@ -393,7 +393,15 @@ where that is so, and its x64 sizes are listings, not throughput.
   must fold" below). One such call left is as bad as four: on Windows x64 `SimpleClass.__ReadBodyFresh` had 110 stack
   accesses with `DictionaryFormatter.ReadCursor`, `MergeDestination.ReadRefill`, `NinoDictionary.ReadFormattedEntries`
   and `ReadNewStringValues` taking the local (the last two dead there), no fewer with three of them out of the way, and
-  40 with all four (main 20, #587).
+  40 with all four (main 20, #587). Maps with string keys kept the last two and `ReadKeyedEntries`, each behind the
+  property `NinoDictionary.CursorPairs`. With their keys and values asked by type in `NinoDictionary.Read` and
+  `MergeDestination.Create` (`NinoKind<TFormatter>.RawOrStrings`, whose one `return` folds from .NET 10 on: "Tests that
+  must fold" below), the caller that refills a `Dictionary<string, int>` went from 25 stack accesses to 2, the one that
+  reads a `Dictionary<string, string>` from 28 to 7, and an empty map from 169 to 139 instructions, on x64 under Rosetta
+  from 314 to 278 (local, .NET 11, Arm64 and x64 Tier1; .NET 10 on Arm64 20 to 2 and 24 to 6; .NET 8 keeps the reader of
+  all three in memory either way). The same tests asked once in front of both, in `DictionaryFormatter.ReadPairs`
+  (`A && (B || C) || D && E || cursor`), did not fold in time: the empty map's caller had 30 stack accesses in 508 bytes
+  instead of 8 in 344 (Arm64 FullOpts).
   Count such a body along the blocks that run, not over the whole method: each copy sits in a cold block. On Linux x64
   that body is 71 instructions longer than when it read through the caller's reader, yet a new value runs 5 more, with
   64 memory operands and 26 stores instead of 75 and 33 (main 65 and 26).
@@ -584,6 +592,24 @@ where that is so, and its x64 sizes are listings, not throughput.
   chooses one register for a local from its first store to its last read, a saved one if a call lies between, even where
   the path through the call stores it anew. The array and the index as locals took two saved registers more than both
   fields read twice: 62 instructions and 6 stack accesses against 59 and 4, on x64 55 against 49 (.NET 11).
+  A value the call returns takes such a register as well, where the path beside the call makes it too. So let the cold
+  call finish the job and return nothing (`NinoDirect.GrowAndWriteNull`). Evidence, the null of a class inlined into
+  its top-level write, cycles over main's on Arm64 and on x64 under Rosetta (local): with the growth returning the place
+  (`Reserve`) 0.95 and 1.29, and the write of an object that is not null saved two registers more; with the growth
+  writing the byte 0.77 and 0.89, no register more. The whole null write in a call, where 911776ed8 had put it for its
+  callers' size alone, 0.91 to 1.08 and 1.30 to 1.49, and 1.13 to 1.48 of main's time on three runner CPUs (run
+  53030401559): time such a move before it lands.
+- **Ask one predicate at every entry point whether a value's size is known before it is written**
+  (`NinoSized.Applies`), and write such a value straight into its result array. Why: the thread's buffer costs a small
+  value its rent, a copy and a `try`/`finally`. Evidence: an intercepted `DateTimeOffset` went through the buffer
+  because `NinoDirect.Serialize` asked only `HasSizedWrite`, where the call that is not intercepted also asked for a
+  block; with one predicate its top-level write is 71 bytes of x64 instead of 686, and 0.53 of the time (Rosetta), 0.62
+  on a local M4; a closed generic struct 57 bytes instead of 696. Its runner times are still open.
+- **Count the taken branches of a small write when its instructions do not explain a time.** With "No PGO data" the JIT
+  may leave the blocks in source order. Seen in that buffer path: two forms of the same work, 27 cycles each by
+  llvm-mca for Zen 3 and Zen 4, which counts no taken branch, had 1 and 7 taken branches on the way, and the second
+  took 1.2 ns longer on EPYC 7763 and 9V74 and the same on Neoverse-N2 and Xeon 6975P (run 53087273356). The branches
+  are what was left after the rest was ruled out, not a measured cause.
 - Leave the buffer's length in the array, not in a field beside it as well (dropped, #587): one load less at a writer's
   creation and flush measured 0.88 to 1.05 of the smallest writes without a pattern by CPU (run 52501728093), for a
   second field every change of the buffer has to keep right. Telling the position from the cursor took the same load
@@ -624,7 +650,18 @@ where that is so, and its x64 sizes are listings, not throughput.
   24-byte struct with three `vmovsd` pairs instead of `vmovdqu` + `mov` and a 16-byte one with six `mov`s instead of
   two `vmovups`; written `Is64Bit || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32` at each site, the x64
   listing was identical to main. A `|` of a constant and a field does not fold either: R2R x86 kept the field load
-  and its class-init helper call.
+  and its class-init helper call. A `|` of constants alone in one `return` does from .NET 10 on, as the inliner puts its
+  value straight into the caller's branch: with `NinoKind<TFormatter>.RawOrStrings` (three type tests) the callers that
+  read maps with string keys have the sizes and stack accesses they had with the tests written out (308 bytes and 3, 304
+  and 8, 344 and 8, Arm64 FullOpts), and unoptimized code keeps the tests' slots out of the caller's frame
+  ([vectors-checks.md](vectors-checks.md), "Keep a path of its own"). Only the budget pays for it: the arm not taken is
+  inlined before the branch folds, where a test written out folds while it is imported (16 inlines past the budget in
+  the read of a frozen map of string keys instead of 7, Arm64 Tier1; 12 of them in code that never runs).
+  .NET 8 folds such a property only after it has marked the locals whose address a call takes, so write the tests out
+  where a body's own reader hangs on them: asked through the property for raw keys too, a body holding a
+  `Dictionary<int, string>` had 201 stack accesses there instead of 82, and a top-level read of one 95 instead of 37;
+  written out in `NinoDictionary.Read` they are back at 83 and 37 (Arm64 Tier1; more tracked locals,
+  `DOTNET_JitMaxLocalsToTrack`, changed nothing). List such a change on .NET 8 too: on .NET 11 both forms look alike.
   In an argument of an inlined method, join two constants with `|`, never `&&` or `||`: those compile to branches,
   so the argument is a temporary and the callee's test folds only after loop inversion. The link of raw sets
   (`HashLinks` now) passed `!(typeof(T).IsPrimitive | typeof(T).IsEnum)` at first; with that and an inlined

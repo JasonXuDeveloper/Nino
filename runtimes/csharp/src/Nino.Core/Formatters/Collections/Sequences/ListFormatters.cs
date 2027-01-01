@@ -98,22 +98,7 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             if (!typeof(T).IsValueType)
             {
-                // A new list is made here, where the JIT knows T and both allocations take constant type handles;
-                // shared over every class they are dictionary lookups. Only the run is a call.
-                ref T first = ref Unsafe.NullRef<T>();
-                bool fresh = false;
-                if (value == null && !recursive && (plain || typeof(TList) == typeof(List<T>)) && CollectionViews.List)
-                {
-                    var created = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
-                    value = created;
-                    first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(created));
-                    fresh = true;
-                }
-                // The slots of a list that drops none, here for the same reason.
-                else if (value != null && value.Count <= length)
-                    first = ref ListAccess.SetCountOverwritten(value, length);
-                else
-                    first = ref OpenReferences(ref value, length, plain, recursive);
+                ref T first = ref OpenReferences(ref value, length, plain, recursive, out bool fresh);
                 if (length != 0)
                     NinoRuns.ReadReferences<T, TFormatter>(ref first, length, ref reader, fresh);
                 return;
@@ -140,14 +125,35 @@ namespace Nino.Core
         }
 
 #if NET8_0_OR_GREATER
-        // Existing lists keep their live slots for reuse and clear the dropped tail through SetCount.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ref T OpenReferences(scoped ref TList value, int length, bool plain, bool recursive)
+        // Opens a list of classes for length elements: its first slot, and whether all of them are empty. A new list is made here, where the JIT knows T
+        // and both allocations take constant type handles; shared over every class they are dictionary lookups. A
+        // method of its own for unoptimized code alone, which would reserve its locals in Fill's frame (above).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ref T OpenReferences(scoped ref TList value, int length, bool plain, bool recursive,
+            out bool fresh)
         {
-            if (value == null && (recursive || !plain && typeof(TList) != typeof(List<T>)))
-                return ref ListAccess.OpenCreatedReferences<TList, T>(ref value, length);
-            return ref ListAccess.SetCountOverwritten(Prepare(ref value, length, overwritten: false, plain), length);
+            fresh = false;
+            var list = value;
+            if (list == null && !recursive && (plain || typeof(TList) == typeof(List<T>)) && CollectionViews.List)
+            {
+                value = list = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
+                fresh = true;
+                return ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(list));
+            }
+
+            // A derived list too, from its own constructor or factory: one that holds itself is made once a level,
+            // mostly for a level without elements, which then makes no call but the allocation.
+            if (list == null && (recursive || !plain && typeof(TList) != typeof(List<T>)))
+                value = list = NinoActivator<TList>.Create();
+            else if (list == null || list.Count > length)
+                list = Reopen(ref value, length, plain);
+            return ref ListAccess.SetCountOverwritten(list, length);
         }
+
+        // The rare ways to a list of classes: one that drops elements, and a new one whose fields are unknown.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static TList Reopen(ref TList value, int length, bool plain) =>
+            Prepare(ref value, length, overwritten: false, plain);
 #endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

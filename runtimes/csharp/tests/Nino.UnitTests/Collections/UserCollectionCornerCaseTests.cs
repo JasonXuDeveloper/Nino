@@ -102,6 +102,19 @@ public class DirtyRawList : List<int>
     public static DirtyRawList Create() => new() { 7, 7, 7, 7, 7 };
 }
 
+public class DirtyItemList : List<KeyedItem>
+{
+    [NinoFactory]
+    public static DirtyItemList Create() => new() { new() { Id = 7 }, new() { Id = 7 }, new() { Id = 7 } };
+}
+
+/// <summary>A list that holds itself: read through the formatter that nests it.</summary>
+public class DirtyTree : List<DirtyTree>
+{
+    [NinoFactory]
+    public static DirtyTree Create() => new() { new(), new(), new() };
+}
+
 public class DirtySet : HashSet<int>
 {
     [NinoFactory]
@@ -391,6 +404,7 @@ public class PooledCollection : Collection<int>, INinoPooled
     public DirtyLinkedList Linked;
     public DirtyQueue Queue;
     public DirtyConcurrentBag Bag;
+    public DirtyItemList Items;
 }
 [NinoType(format: NinoFormat.VersionTolerant)] public sealed class PlainHolder
 {
@@ -402,6 +416,7 @@ public class PooledCollection : Collection<int>, INinoPooled
     public LinkedList<int> Linked;
     public Queue<int> Queue;
     public ConcurrentBag<int> Bag;
+    public List<KeyedItem> Items;
 }
 [NinoType(format: NinoFormat.VersionTolerant)] public sealed class ComparerHolder
 {
@@ -600,6 +615,7 @@ public class UserCollectionCornerCaseTests
             Linked = new LinkedList<int>(new[] { 3 }),
             Queue = new Queue<int>(new[] { 4, 5 }),
             Bag = new ConcurrentBag<int> { 6 },
+            Items = new List<KeyedItem> { new() { Id = 8, Name = "eight" } },
         };
         // Same shape and bytes: read into the dirty types, whose factories hand out non-empty instances.
         var dirty = NinoDeserializer.Deserialize<DirtyHolder>(NinoSerializer.Serialize(plain));
@@ -611,15 +627,22 @@ public class UserCollectionCornerCaseTests
         CollectionAssert.AreEqual(new[] { 3 }, dirty.Linked.ToArray());
         CollectionAssert.AreEqual(new[] { 4, 5 }, dirty.Queue.ToArray());
         CollectionAssert.AreEqual(new[] { 6 }, dirty.Bag.ToArray());
+        Assert.AreEqual((8, "eight"), dirty.Items.Select(i => (i.Id, i.Name)).Single());
 
         // Empty data: the stale contents go as well.
         var empty = NinoDeserializer.Deserialize<DirtyHolder>(NinoSerializer.Serialize(new PlainHolder
         {
             List = new(), Raw = new(), Set = new(), Dictionary = new(), Sorted = new(), Linked = new(), Queue = new(),
-            Bag = new(),
+            Bag = new(), Items = new(),
         }));
         Assert.AreEqual(0, empty.List.Count + empty.Raw.Count + empty.Set.Count + empty.Dictionary.Count +
-                           empty.Sorted.Count + empty.Linked.Count + empty.Queue.Count + empty.Bag.Count);
+                           empty.Sorted.Count + empty.Linked.Count + empty.Queue.Count + empty.Bag.Count +
+                           empty.Items.Count);
+
+        var tree = NinoDeserializer.Deserialize<DirtyTree>(
+            NinoSerializer.Serialize(new Tree { new Tree(), new Tree { new Tree() } }));
+        CollectionAssert.AreEqual(new[] { 0, 1 }, tree.Select(t => t.Count).ToArray());
+        Assert.AreEqual(0, tree[1][0].Count);
 
         // Runtime path too.
         var raw = NinoDeserializer.Deserialize<RuntimeBox<DirtyRawList>>(

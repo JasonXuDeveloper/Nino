@@ -121,6 +121,22 @@ namespace Nino.Core.Internal
                 ;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// Whether the formatter writes raw values (<see cref="INinoRawFormatter"/>, whatever this runtime's layout) or
+        /// strings in either encoding, by its type alone. One <c>return</c> without <c>||</c>: from .NET 10 on the JIT
+        /// puts its constant into the caller's branch as it inlines the property, before it looks for calls that take
+        /// the address of a local; the several returns of a <c>||</c> leave a temporary, whose test folds only after
+        /// that (<see cref="Strings"/>), as this one does on .NET 8.
+        /// </summary>
+        public static bool RawOrStrings
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter)) |
+                typeof(TFormatter) == typeof(StringFormatter) | typeof(TFormatter) == typeof(Utf8StringFormatter);
+        }
+#endif
+
         /// <summary>
         /// Whether a run of this formatter's values goes through the one loop of item rows
         /// (<see cref="NinoItemRuns.ReadValues{T,TFormatter}"/>): strings, and slots of values that are items. Flat
