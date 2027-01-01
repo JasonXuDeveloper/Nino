@@ -122,8 +122,9 @@ Layout/                      raw structs, padding, the portable (canonical) layo
                              block copies at every 4 KB distance (BlockCopyTests)
 Polymorphism/                inheritance, dispatch (DispatchTests; DispatchTests.Runs.cs: runs through a base's type
                              table and bodies a run loop calls, against each value written alone, the buffer growing at
-                             every byte), the registry, generic polymorphic bases, cross-assembly subtypes,
-                             C# union cases and their wire type ids (.NET 11),
+                             every byte; refills through that table into objects of the right type and of others, from
+                             cut data and unknown ids), the registry, generic polymorphic bases, cross-assembly
+                             subtypes, C# union cases and their wire type ids (.NET 11),
                              what attributes on interface members do and explicit implementations of them
                              (InterfaceMemberAttributeTests)
 Versioning/                  version-tolerant and keyed types read across versions

@@ -4,12 +4,15 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.Core.CompilerServices;
 
 namespace Nino.UnitTests
 {
     // Runs of bases with many subtypes. With a body that is one copy of raw members among more than eight, the run goes
     // through a map (NinoDispatch.Mapped); its loop of copies hands over to the loops of mixed runs once more
-    // than one value in four has another body.
+    // than one value in four has another body. From eight such bodies on, a run read into existing objects goes through
+    // a map too (NinoDispatch.TryReadMappedRun): its loop copies each item that has its object's type, and the
+    // generated cases read the others.
     public partial class DispatchTests
     {
         // Copies of 8 to 16 bytes and two strings.
@@ -21,8 +24,21 @@ namespace Nino.UnitTests
         [NinoType] public sealed class Narrow4 : NarrowRoot { public int A, B; }
         [NinoType] public sealed class Narrow5 : NarrowRoot { public int A, B, C; }
         [NinoType] public sealed class Narrow6 : NarrowRoot { public int A; }
+        [NinoType] public sealed class Narrow7 : NarrowRoot { public int A, B; }
         [NinoType] public sealed class NarrowText0 : NarrowRoot { public string S; }
         [NinoType] public sealed class NarrowText1 : NarrowRoot { public string S; public int A; }
+
+        // Copies of one int each, and a string.
+        [NinoType] public abstract class WordRoot { }
+        [NinoType] public sealed class Word0 : WordRoot { public int A; }
+        [NinoType] public sealed class Word1 : WordRoot { public int A; }
+        [NinoType] public sealed class Word2 : WordRoot { public int A; }
+        [NinoType] public sealed class Word3 : WordRoot { public int A; }
+        [NinoType] public sealed class Word4 : WordRoot { public int A; }
+        [NinoType] public sealed class Word5 : WordRoot { public int A; }
+        [NinoType] public sealed class Word6 : WordRoot { public int A; }
+        [NinoType] public sealed class Word7 : WordRoot { public int A; }
+        [NinoType] public sealed class WordText : WordRoot { public string S; }
 
         // Copies of 5, 8, 20 and 84 bytes, and more bodies of other kinds.
         [NinoType] public abstract class MixedRoot { public int Id; }
@@ -36,7 +52,7 @@ namespace Nino.UnitTests
         [NinoType] public sealed class MixedInts : MixedRoot { public int[] A; }
         [NinoType] public class MixedOpen : MixedRoot { public string S; }
 
-        // Nothing but copies.
+        // Nothing but copies, the widest of more than two blocks of 64 bytes.
         [NinoType] public abstract class CopiedRoot { public int Id; }
         [NinoType] public sealed class Copied5 : CopiedRoot { public byte A; }
         [NinoType] public sealed class Copied6 : CopiedRoot { public short A; }
@@ -47,10 +63,15 @@ namespace Nino.UnitTests
         [NinoType] public sealed class Copied32 : CopiedRoot { public int A, B, C, D, E, F, G; }
         [NinoType] public sealed class Copied64 : CopiedRoot { public int A, B, C, D, E, F, G, H, I, J, K, L, M, N, O; }
         [NinoType] public sealed class Copied84 : CopiedRoot { public int A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T; }
+        [NinoType] public sealed class Copied132 : CopiedRoot { public int A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, A1, B1, C1, D1, E1, F1; }
 
         private static NarrowRoot[] NarrowRun(int count, int every) => CopyRun(count, every,
-            new NarrowRoot[] { new Narrow0(), new Narrow1(), new Narrow2(), new Narrow3(), new Narrow4(), new Narrow5(), new Narrow6() },
+            new NarrowRoot[] { new Narrow0(), new Narrow1(), new Narrow2(), new Narrow3(), new Narrow4(), new Narrow5(), new Narrow6(), new Narrow7() },
             static i => i % 2 == 0 ? new NarrowText0 { Id = i, S = "日本" + i } : new NarrowText1 { Id = i, S = "text " + i, A = -i });
+
+        private static WordRoot[] WordRun(int count, int every) => CopyRun(count, every,
+            new WordRoot[] { new Word0(), new Word1(), new Word2(), new Word3(), new Word4(), new Word5(), new Word6(), new Word7() },
+            static i => new WordText { S = "text " + i });
 
         private static MixedRoot[] MixedRun(int count, int every) => CopyRun(count, every,
             new MixedRoot[] { new Mixed5(), new Mixed8(), new Mixed20(), new Mixed84() }, static i => (i / 2 % 5) switch
@@ -65,7 +86,7 @@ namespace Nino.UnitTests
         private static CopiedRoot[] CopiedRun(int count) => CopyRun(count, every: 0, new CopiedRoot[]
         {
             new Copied5(), new Copied6(), new Copied8(), new Copied12(), new Copied16(), new Copied20(), new Copied32(),
-            new Copied64(), new Copied84()
+            new Copied64(), new Copied84(), new Copied132()
         }, other: null);
 
         /// <summary>
@@ -119,6 +140,99 @@ namespace Nino.UnitTests
 
                 bytes = NinoSerializer.Serialize(run.Select((value, i) => (i, value)).ToDictionary(p => p.i, p => p.value));
                 CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<Dictionary<int, T>>(bytes)));
+            }
+        }
+
+        /// <summary>Objects of the types of <paramref name="values"/> with nothing set, null for a null.</summary>
+        private static T[] Unset<T>(IEnumerable<T> values) where T : class => values
+            .Select(static value => value == null ? null : (T)Activator.CreateInstance(value.GetType())).ToArray();
+
+        [TestMethod]
+        [DataRow(0)]
+        [DataRow(2)]
+        [DataRow(5)]
+        [DataRow(12)]
+        public void MappedRefillsReadIntoTheObjectsOfTheItemsTypes(int every)
+        {
+            foreach (int count in new[] { 1, 2, 21, 64, 200 })   // 21: the null is the last
+            {
+                Check(NarrowRun(count, every));
+                Check(WordRun(count, every));
+                if (every == 0)
+                    Check(CopiedRun(count));
+            }
+
+            static void Check<T>(T[] run) where T : class
+            {
+                byte[] bytes = NinoSerializer.Serialize(run);
+                for (int seed = 0; seed < 8; seed++)
+                {
+                    // One slot in eight is empty and one holds an object of another item's type; a null finds an
+                    // object. The first is never empty: the map is only for a run that starts with an object.
+                    var random = new Random(seed);
+                    T[] target = Unset(run.Select((value, i) => random.Next(8) switch
+                    {
+                        0 when i != 0 => null,
+                        1 => run[random.Next(run.Length)] ?? run[0],
+                        _ => value ?? run[0],
+                    }));
+                    var before = (T[])target.Clone();
+                    NinoDeserializer.Deserialize(bytes, ref target);
+                    CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(target));
+                    for (int i = 0; i < run.Length; i++)
+                    {
+                        if (before[i] == null)
+                            continue;
+                        bool kept = before[i].GetType() == run[i]?.GetType();
+                        Assert.AreEqual(kept, ReferenceEquals(before[i], target[i]), $"[{i}]");
+                        // Nothing was stored into an object that had to go.
+                        if (!kept)
+                            CollectionAssert.AreEqual(NinoSerializer.Serialize(Unset(new[] { before[i] })),
+                                NinoSerializer.Serialize(new[] { before[i] }), $"[{i}]");
+                    }
+                }
+
+                // A list that grows: its objects, then empty slots.
+                List<T> list = Unset(run).Take(run.Length / 2).ToList();
+                NinoDeserializer.Deserialize(bytes, ref list);
+                CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(list));
+            }
+        }
+
+        [TestMethod]
+        public void MappedRefillsRejectCutDataAndUnknownIds()
+        {
+            Check(NarrowRun(24, every: 3));
+            Check(WordRun(24, every: 3));
+            Check(CopiedRun(24));
+
+            static void Check<T>(T[] run) where T : class
+            {
+                byte[] bytes = NinoSerializer.Serialize(run);
+                for (int length = 0; length < bytes.Length; length++)
+                    Reject(bytes.AsSpan(0, length).ToArray(), Unset(run), $"{length} bytes");
+
+                int offset = sizeof(int);
+                for (int i = 0; i < run.Length; i++)
+                {
+                    byte[] data = (byte[])bytes.Clone();
+                    BitConverter.GetBytes(int.MaxValue).CopyTo(data, offset);
+                    T[] target = Unset(run);
+                    Reject(data, target, $"[{i}]");
+                    // The items in front of it are read, its own object and those behind it are as they were.
+                    T[] expected = run.Take(i).Concat(Unset(run.Skip(i))).ToArray();
+                    CollectionAssert.AreEqual(NinoSerializer.Serialize(expected), NinoSerializer.Serialize(target), $"[{i}]");
+                    offset += NinoSerializer.Serialize(run[i]).Length;
+                }
+            }
+
+            static void Reject<T>(byte[] data, T[] target, string message) where T : class
+            {
+                var error = Assert.ThrowsExactly<NinoDataException>(
+                    () => NinoDeserializer.Deserialize(data, ref target), message);
+                // Bytes cannot tell which loop ran: with a map, not the one over the generated cases.
+                if (NinoDispatch.WriteMap.UsesObjectHeader && BitConverter.IsLittleEndian)
+                    Assert.IsFalse(error.StackTrace.Contains("NinoDispatch.ReadItems"), error.StackTrace);
             }
         }
 
