@@ -208,10 +208,13 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   configurations and Arm64 matched all direct and public checks, including same-low-byte mismatches and truncation.
   All 584 generated files and five targeted test configurations matched (`def92685`).
 - Do not look for time in string reads beyond the stores' alignment (#587, M4): 1,000 ASCII chars are the allocation
-  (176 of 272 cycles) plus one widening (a bare loop with aligned stores 261 in all, unaligned 292, CoreLib 296),
-  1,000 CJK chars the allocation plus one copy (298 against 268 with an aligned loop: `NinoUnsafe.CopyPairs` does not
-  align its stores on Arm64, `CopyVectors` does on x64). In runs of short strings allocation is 72 to 85 % of the
-  read.
+  (176 of 272 cycles) plus one widening (a bare loop with aligned stores 261 in all, unaligned 292, CoreLib 296), 1,000
+  CJK chars the allocation plus one copy (298 against 268 with an aligned loop: `CopyVectors` aligns its stores on x64,
+  `NinoUnsafe.CopyPairs` on Arm64 does not, and stays so: aligned raw copies lost 17 % on Neoverse-N2,
+  [vectors-copies.md](vectors-copies.md), "Leave the destination of raw wire copies"). In runs of short strings
+  allocation is 72 to 85 % of the read. Split again over 14 cases of one string or a collection of them: the allocation
+  and one copy or widening were 95 % or more of each, but for 1,000 CJK chars (86 %, in a case that varied by half
+  between processes) and the UTF-8 run, whose extra call is gone ("Read the two one-byte counts" below).
 - In a loop over an allocation (x64: five callee-saved registers) return the rest in a register instead of an `out`,
   take the chars' address after the allocation, and allocate text that needs a call inside that call (#587):
   the read of a string run went from 4 stores and 5 loads of the stack per string to none and from 50 to 45
@@ -324,12 +327,18 @@ Contents: [Rules](#rules), [Short reuse](#short-reuse), [Long comparison](#long-
   CoreLib's. Compare in 64 bits: with `uint`, a count of 1,431,655,766 passes for 2 bytes and allocates. Forms that
   lost: `NewAscii` and the transcoder each behind one more call 0.97 and 0.94; `NewAscii` inlined in the decoder
   0.91–0.96; the transcoder inline and `NewAscii` a call further 0.98.
-- Read the two one-byte counts directly in the UTF-8 cursor reader. Short non-ASCII strings still use the
-  strict runtime transcoder and allocate one string of the declared UTF-16 length after checking the byte count.
-  The four-unit shuffle lookup on every eligible short string added about 46% to `Utf8MixedStrings` on local
-  Arm64, and replacing the short runtime transcode with a handwritten scalar loop also lost. With direct header
-  reads and the selective vector gate, six alternating local Arm64 pairs against `8a97890c8` measured 0.830 for
-  `Utf8MixedStrings`, 0.980 for `Utf8CjkString1000`, and 0.981/1.036 for `Utf8AsciiString32/1000`.
+- Read the two one-byte counts of a UTF-8 string in the loop that reads the run (`Reader.IsShortUtf8`, inlined), move
+  the position, then call the decoder; counts that are longer, wrong or cut short go out of line (`ReadUtf8At`). Why:
+  with the counts read behind a call, every string paid some 35 instructions for that frame and for handing the
+  position back. Evidence: `Utf8MixedStrings` 369,410 -> 347,078 instructions and 45,607 -> 42,733 cycles (main 362,617
+  and 45,880; local M4, the least of three processes each); the loop grew from 208 to 404 bytes on Arm64 and from 160
+  to 294 on x64 and keeps its state in registers on both. The price is 8 more of the JIT's locals for each UTF-8 member
+  of a flat class: 18 instead of 24 fit one method (`jit.md`, the 512 locals). Short non-ASCII strings still use the
+  strict runtime transcoder and allocate one string of the declared UTF-16 length after checking the byte count. The
+  four-unit shuffle lookup on every eligible short string added about 46% to `Utf8MixedStrings` on local Arm64, and
+  replacing the short runtime transcode with a handwritten scalar loop also lost. With direct header reads and the
+  selective vector gate, six alternating local Arm64 pairs against `8a97890c8` measured 0.830 for `Utf8MixedStrings`,
+  0.980 for `Utf8CjkString1000`, and 0.981/1.036 for `Utf8AsciiString32/1000`.
 - Gate the mixed shuffle kernel on a 32-byte prefix of two-byte sequences. Full pair vectors pay for the
   dispatch, and one lookup group bridges a short change in width before returning to uniform blocks.
   Hand sustained irregular text back to the strict runtime transcoder. Uniform-looking prefixes are only a

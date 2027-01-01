@@ -3,7 +3,7 @@ name: optimize
 description: "Nino's .NET and Unity optimization techniques, measured and kept, and how to read the machine code - the JIT's inlining budget, keeping the reader and writer in registers, direct calls instead of virtual dispatch, bounds checks, vector loops on x64 AVX-512/AVX2/SSSE3 and Arm64 tbl/ldp/stp, Unity's Burst kernels and IL2CPP's generated C++, the prefetch design of every runtime, asm.py and JitDisasm; Go, Rust and TypeScript are optimize-runtimes. Use when writing or reviewing a .NET hot path, before committing a change to a read or write path, when a .NET or Unity case got slower than main (compare the listings), or when a new trick is found (record it here). Triggers: optimize, hot path, inlining, AggressiveInlining, NoInlining, bounds check, RNGCHKFAIL, Unsafe.Add, Vector128/256/512, AVX-512, spills, asm.py, JitDisasm, Tier1, listing, Rosetta, virtual dispatch, megamorphic, prefetch, Burst kernel, IL2CPP C++, 变慢, 回归, 虚调用, 优化技巧, 性能优化, 边界检查, 机器码, 汇编, 内联, 向量化."
 metadata:
   internal: true
-  triggers: "x86 机器码, x64 机器码, x64 code, x86 code, cross JIT, GetArrayDataReference, Avx2, AdvSimd, Ice Lake, vpermb, tbl, shuffle, permute, 更快, 太慢, 这么慢, 慢的, 变快, 提速, 继续优化, 优化一下, 能否进一步优化, SIMD, 批量, 建表, 逐个添加, 字典读写, 多态, 循环, 数组拷贝, CPU 型号, cpu型号, 内核, 回退原路径, 预取, bulk, slower, foreign IBufferWriter, foreign writer, external writer, NinoExternal, WriteExternal, inlining budget, exceeds budget"
+  triggers: "x86 机器码, x64 机器码, x64 code, x86 code, cross JIT, GetArrayDataReference, Avx2, AdvSimd, Ice Lake, vpermb, tbl, shuffle, permute, 更快, 太慢, 这么慢, 慢的, 变快, 提速, 继续优化, 优化一下, 能否进一步优化, SIMD, 批量, 建表, 逐个添加, 字典读写, 多态, 循环, 数组拷贝, CPU 型号, cpu型号, 内核, 回退原路径, 预取, bulk, slower, foreign IBufferWriter, foreign writer, external writer, NinoExternal, WriteExternal, inlining budget, exceeds budget, too many locals"
 ---
 # Optimization techniques
 
@@ -86,14 +86,16 @@ build`, which fails (round 105). A dump that aborts with glibc's `free(): invali
 `printf_buffer_to_file.c:86 ... assertion failed` or `invalid stdio handle` is the process exiting while the JIT
 still prints a listing, not Nino: the runtime's shutdown closes (frees) the `DOTNET_JitStdOutFile` stream under the
 background Tier1 compiles still writing to it. Make any program that exits right after warming methods under
-`DOTNET_JitDisasm` wait first until `JitInfo.GetCompiledMethodCount()` stands still, as `jitwarm` does, and catch
-such an abort with a kernel core (`ulimit -c unlimited`), not `DOTNET_DbgEnableMiniDump`, under which it never
-showed (#413: a program without Nino that called `Environment.Exit` while the JIT printed aborted in 27 of 1,081
-runs, once with `free(): invalid pointer`, under `libc_malloc_debug` with `invalid stdio handle`, and in 0 of 550
-with createdump on; 0 of 400 with the wait. Its core: two JIT threads inside `vfprintf` on the one stream at once,
-the main thread in `exit`'s handlers. Nino.Benchmark's JIT compiled another 902 methods in the 1.7 s after the
-hook's last round, the window its `Environment.Exit` fell in; the review of the unsafe cursor, entry and flat-kernel
-writes found none that reaches native memory).
+`DOTNET_JitDisasm` wait first until `JitInfo.GetCompiledMethodCount()` stands still, as `jitwarm` does, and then
+flush the C streams (`fflush(NULL)` of libSystem or libc): the JIT's stream is not flushed at the exit, so the last
+listings, often the timed method's own, are missing and nothing says so. Catch such an abort with a kernel core
+(`ulimit -c unlimited`), not `DOTNET_DbgEnableMiniDump`, under which it never showed (#413: a program without Nino
+that called `Environment.Exit` while the JIT printed aborted in 27 of 1,081 runs, once with `free(): invalid
+pointer`, under `libc_malloc_debug` with `invalid stdio handle`, and in 0 of 550 with createdump on; 0 of 400 with
+the wait. Its core: two JIT threads inside `vfprintf` on the one stream at once, the main thread in `exit`'s
+handlers. Nino.Benchmark's JIT compiled another 902 methods in the 1.7 s after the hook's last round, the window its
+`Environment.Exit` fell in; the review of the unsafe cursor, entry and flat-kernel writes found none that reaches
+native memory).
 
 ## The techniques, by topic
 
@@ -393,16 +395,19 @@ says which CPUs and cases moved.
   (`NinoKind<TFormatter>.Runs`: a polymorphic base, a flat class or struct, a pair or a tuple with a string), a row
   through `WriteRow`, entries through `WriteRun`; (4) `OutlineRow` rows and sparse runs out of line (`WriteEach`, on a
   writer of its own where the body only moves the cursor); (5) the general loop (`WriteLoop`), which stays in that
-  method. Read (`NinoRuns.Read`): (1) raw, as a
-  block copy or, for values Nino checks, `NinoChecks.CopyValues`; (2) slots; (3) a block (`ReadSize > 0`); then empty
-  returns; (4) strings, pairs holding them and flat structs through the item loop (`NinoCursor.Own`; a flat struct's run
-  shorter than `NinoItemRuns.MinRun` goes on, `ShortFlatValues`); (5) value types through `ReadEachValue`, classes
-  through `ReadClassElements`: prefetch for long runs, then the formatter's `ReadRun` (`UseReadRun`), then its loop of
-  values. Prefetch is a gated layer inside a step and never replaces an eligible run loop. Why: each test sits where
-  the measured listings put it, and moving one changes which kernel a type reaches. Reading `NinoKind<TFormatter>.Flat`
-  before the string test turned a string array's write from 4 to 29 stack accesses and a polymorphic base's from 86 to
-  234 (asm.py); the flat check placed after the local writes left sealed flat classes on the loop, and ScatteredTest's
-  write of a million items took 1.33 times the base's time.
+  method. Read (`NinoRuns.Read`): (1) raw, as a block copy or, for values Nino checks, `NinoChecks.CopyValues`; (2)
+  slots; (3) a block (`ReadSize > 0`); then empty returns; (4) strings and slots of items through the one loop of a
+  row (`NinoItemRuns.ReadValues`), then pairs holding strings and flat structs through their own (`NinoCursor.Own`; a
+  flat struct's run shorter than `NinoItemRuns.MinRun` goes on, `ShortFlatValues`); (5) value types through
+  `ReadEachValue`, classes through `ReadClassElements`: prefetch for long runs, then the formatter's `ReadRun`
+  (`UseReadRun`), then its loop of values. Lists and arrays of references open their slots themselves and enter at
+  `ReadReferences`: (4) without the pairs, a base's short run in one call, then `ReadClassElements`. Both ask for (4)
+  through the one property `NinoKind<TFormatter>.ItemRows`. Prefetch is a gated layer inside a step and never
+  replaces an eligible run loop. Why: each test sits where the measured listings put it, and moving one
+  changes which kernel a type reaches. Reading `NinoKind<TFormatter>.Flat` before the string test turned a string
+  array's write from 4 to 29 stack accesses and a polymorphic base's from 86 to 234 (asm.py); the flat check placed
+  after the local writes left sealed flat classes on the loop, and ScatteredTest's write of a million items took 1.33
+  times the base's time.
 - **Pass a run by `in` and a writer or reader by `ref`; never copy a struct by value right after storing its fields.**
   Use a local fieldwise copy inside an out-of-line reader or writer helper ([Registers](references/jit.md#registers)).
   A `NinoRun` (a ref and four ints) or a `Writer` passed or returned by value is copied with 16- to 32-byte loads just
@@ -708,6 +713,9 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   Take times from an x64 runner: Rosetta runs a translation.
   Check that the case's method is there as `(Tier1)`: on a busy Mac five seconds were not enough to get there (a
   time a hundred times the usual one says so too), and then give it 15.
+  `ReferenceTest.NinoDeserializeGraph` dies there (exit 139) while the JIT of .NET 11 prints, main's too and whatever
+  the filter names, and runs without listings: read the methods the file holds (all but the last few of the run), and
+  do not look for the fault in Nino.
   Delete `<out.asm>` before each run: `DOTNET_JitStdOutFile` appends, and a method of the build before reads as one of
   this build. Compare a loop by what it does per element (stack accesses, calls, stores a load waits for), not by the
   method's length.

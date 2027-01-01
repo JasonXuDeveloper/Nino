@@ -355,6 +355,13 @@ Rules in short:
   ([jit.md](jit.md), "Copy only the cursor"), which costs short lists nothing: local Arm64 reads of 1, 3, 32 and 1,000
   leaves in place (each with up to 24 ints) went from 0.99, 0.89, 0.81 and 0.79 of main's speed to 1.06, 1.04, 1.13
   and 1.05, and from 107 instructions a leaf to 71 (main 85).
+  Strings go the same way, and say with `fresh` that an array or a list made for the read has only empty slots
+  (`NinoKind.ItemRows`, which both entries ask). Before, a new `string[]` took a
+  `NinoRun` on the stack, a forwarder and a loop with its stride in a register, and only a list nobody could see yet
+  skipped the test of each slot. Local Arm64: 3 instructions a string less (`AsciiStrings` 121,820 to 118,762,
+  `Utf8MixedStrings` 347,073 to 345,012, `NestedStringLists` 139,222 to 138,023), the methods of a `string[]` read from
+  1,716 to 1,088 bytes, an inner `List<string>` from 410 to 271 instructions; cycles level, since four fifths of such a
+  read are the allocator's.
 - Read the new objects of a flat class in a loop of their own with the body inline (`NinoItemRuns.ReadRun` runs the one
   loop, `ReadItems`, over `Held` for slots that hold an object and over `Made` for empty ones; the loop that meets
   the other kind of slot hands over to the other). Why: one loop had the body inline only for held slots, so every new

@@ -137,10 +137,19 @@ where that is so, and its x64 sizes are listings, not throughput.
   Evidence (local M4, cycles, 100 objects): held objects of 8 and of 12 strings 10,210 -> 5,923 and 16,141 -> 8,527
   (main 9,125 and 13,421), 12 strings written 8,958 -> 7,611 (main 8,739), a keyed class with three strings among its
   8 members 26,441 -> 8,674 (main 9,388). Budget by weight, not by the number of members: a held string is worth 60-65
-  locals, a new one 41, a written one 52, a UTF-8 string 15, a nullable about 13, a raw value or block about 5, a
-  frame 13, a string property 20 more, the loop itself about 30. So held strings set the budget: 7 of them fit one
-  method (5 as properties), 10 new ones, 9 written ones, 34 UTF-8 strings. Never split a body that fits: the call
-  costs 2-6 cycles an element. The counts are the Arm64 JIT's (.NET 11); the x64 JIT's were not counted.
+  locals, a new one 41, a written one 52, a UTF-8 string 23, a nullable about 13, a raw value or block about 5, a
+  frame 13, a string property 20 more, the loop itself about 30. So held strings set the budget: 6 of them fit one
+  method (5 as properties), 10 new ones, 9 written ones, 18 UTF-8 strings. Never split a body that fits: the call
+  costs 2-6 cycles an element. The counts are the Arm64 JIT's (.NET 11). .NET 10's and the x64 JIT's refuse the first
+  inlines at the same seventh held string and the same nineteenth UTF-8 one (.NET 11's leaves two accessors of the sixth
+  string as calls, neither with the position); the other kinds were not counted there.
+  Count a member again after changing what its read inlines: build classes of 8 to 36 members of the kind against both
+  trees with the budget off (`MaxLocals` at 100,000), list each root's inlines refused with `too many locals`, and take
+  the first class whose loop over held objects has one. Evidence: `Reader.IsShortUtf8` inlined (a string's read 20
+  instructions shorter) took the UTF-8 strings that fit from 24 to 18 on .NET 10, 11 and x64 and from 14 to 10 on .NET
+  8, as properties from 17 to 14 and from 10 to 7. At the old weight of 15 a class of 19 to 28 of them (11 to 16 on
+  .NET 8) would have kept one method and left its last accessors and the position's `Settle` as calls.
+  The 20 more of a property are high for UTF-8: 9 of them go into one method (5 before .NET 10), 14 and 7 would fit.
   Count on every JIT a target runs on (`MethodJitInliningFailed`): the ones before .NET 10's make more locals of the
   same code, so there the budget is 255 units, not 430. .NET 8's took 252 and not 265, and what it refused first were
   the position's own small members, while .NET 10.0 and 11.0 refused nothing in the same assembly. Evidence (.NET 8,
@@ -751,14 +760,14 @@ where that is so, and its x64 sizes are listings, not throughput.
   1.13 on .NET 11; with the reference test first, on par. Testing `NinoCursor`'s strings by `typeof` instead of
   `NinoKind<TFormatter>.IsString` took the regular write of a `Tuple<int, List<int>>` from 1.13 to on par, and an array
   of 32 of them on .NET 8 from 403 to 265 cycles. The list's test for string elements behind such a property spent 300
-  inlines on the dead loop in a list of a class with two strings (`ListFormatter.ReadElements`). Where no type tells
-  the arms apart, write the call once and choose its arguments (`NinoPropertyAt.UnsafeRead`): a call in each arm counts
-  every method in it twice against the locals. In a path that nests, every level pays for its dead arms again: the
-  block arm of `NinoRuns.Write` behind `NinoKind.Stride<T, TFormatter>() > 0` alone, which folds only once it is
-  inlined, spent 60 to 75 inlinees a level, and the write of a `List<List<string>>` in a class ended in calls. With
-  `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan` and one level less in front of the
-  loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4); the levels that were left, a hook for each list,
-  went later (jit-collections.md, "Send a row through its elements' own loop").
+  inlines on the dead loop in a list of a class with two strings (`NinoKind.ItemRows` asks it now, below). Where no
+  type tells the arms apart, write the call once and choose its arguments (`NinoPropertyAt.UnsafeRead`): a call in each
+  arm counts every method in it twice against the locals. In a path that nests, every level pays for its dead arms
+  again: the block arm of `NinoRuns.Write` behind `NinoKind.Stride<T, TFormatter>() > 0` alone, which folds only once
+  it is inlined, spent 60 to 75 inlinees a level, and the write of a `List<List<string>>` in a class ended in calls.
+  With `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan` and one level less in front of
+  the loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4); the levels that were left, a hook for each
+  list, went later (jit-collections.md, "Send a row through its elements' own loop").
   An address the dead branch takes counts too: once a branch imported that way calls an instance method of a struct
   out of line, or passes a local by `ref`, that struct or local lives in the stack for every type. Evidence
   (`NinoReads.Next`, claude/lead-hashes, M4, .NET 11): with `NinoKind.Of<T, TFormatter>() == Slot` in front of the
@@ -804,6 +813,18 @@ where that is so, and its x64 sizes are listings, not throughput.
   `Fixed`, kept every tuple with a string in memory too. With the local (#348, local Arm64 cycles over main 94bbf9f15,
   .NET 10): `(int, string)` 0.82, `(int?, string)` 0.86, five items 0.87, with a `Guid` 0.93; the x64 listing of the
   first went from 11 to 7 stack accesses.
+- Name a type test that several methods ask in one property with a single `return` and its parts joined by `|`, and
+  write the types out in it. From .NET 10 on the JIT puts such a constant into the caller's branch as it inlines the
+  property; a `||`, or a property with one inside (`NinoKind.Strings`), leaves a temporary that folds too late. Evidence
+  (`NinoKind.ItemRows`, asked by `NinoRuns.Read` and `ReadReferences`, Arm64 Tier1): with `|` every read of arrays and
+  lists on .NET 10 and 11 kept its stack accesses and calls; with `Strings | ...`, with `Strings || ...`, and with the
+  test and its loop in one helper that returns whether it read, a `string[]` read into a held one went from 8 to 25
+  stack accesses and from 9 to 14 calls. .NET 8 folds none of them in time: there the `|` form has those 27 and 14 as
+  well, and local times of 2 and 16 strings moved no more than those of identical .NET 10 listings did.
+- Never share a path between two methods by ending the smaller in the larger where reads nest: unoptimized code (Debug,
+  and Tier0 in users' processes) keeps the larger one's whole frame at every level. Evidence: with
+  `NinoRuns.ReadReferences` ending in `Read`, a `List<SelfArrays[]>` that holds itself reached 352 levels on a 512 KB
+  stack instead of `MaxDepth`'s 512 (`SelfNestingCollectionTests`).
 
 ## Locals, listing size and arithmetic
 
