@@ -895,7 +895,10 @@ time after, above 1 where the change is faster; x64 counts are AVX2 listings wit
   time on EPYC 9V45 and 1.26 on 9V74, though 0.64 to 0.86 on four other CPUs (`PolymorphicWideFixedOrderedRefill`, run
   52997252078); why those two alone lost is not known. From 47 x64 instructions and 8 stack accesses an element to 34
   and none, in llvm-mca's Zen 4 model, which leaves out the waits for the stack, from 9.9 cycles to 6.6 (main's loop 8.0
-  to 8.5). The new figures are of a program of the loops alone: the runners have not timed the library's yet.
+  to 8.5). On the runners (run
+  53070754226, over the loop with the calls inside; EPYC 7763, 9V45 and 9V74, Xeon 6975P, Neoverse-N2), refills of
+  twelve types of several widths take 0.75 to 0.87 and refills of 65 types with one `int` 0.59 to 0.75, in a fixed
+  order and shuffled alike, and the other polymorphic reads stayed level.
   Step the count last in the `for`, so that its flags are the branch's, and let an inlined lookup return whether it
   found the entry and its offset, not a reference that is null on a miss, which every hit then tests again: 36 to 34.
 - Let a loop chosen by a run's first values hand over when the rest differs (`NinoDispatch.WriteCopyRun`: the loop of
