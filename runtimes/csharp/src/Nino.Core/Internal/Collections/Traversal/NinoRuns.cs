@@ -400,7 +400,7 @@ namespace Nino.Core.Internal
 #if NET8_0_OR_GREATER
             // Fixed-width primitives have neither a platform-dependent layout nor padding.
             if (typeof(TKey).IsPrimitive && typeof(TKey) != typeof(IntPtr) && typeof(TKey) != typeof(UIntPtr) &&
-                typeof(INinoRawFormatter).IsAssignableFrom(typeof(TKeyFormatter)))
+                RawFormatter.IsMarked<TKey, TKeyFormatter>())
                 return NinoRun.KeyAt(0, Unsafe.SizeOf<TKey>());
 #endif
             return Keys<TKey, TKeyFormatter>.Key;

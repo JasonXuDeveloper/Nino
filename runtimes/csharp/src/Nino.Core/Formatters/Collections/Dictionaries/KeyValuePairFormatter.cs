@@ -65,8 +65,8 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteFixed(ref byte destination, in KeyValuePair<TKey, TValue> value)
         {
-            NinoBlocks.WriteItem<TKey, TKeyFormatter>(value.Key, ref destination);
-            NinoBlocks.WriteItem<TValue, TValueFormatter>(value.Value, ref Unsafe.Add(ref destination, KeySize));
+            default(TKeyFormatter).WriteFixed(value.Key, ref destination);
+            default(TValueFormatter).WriteFixed(value.Value, ref Unsafe.Add(ref destination, KeySize));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -75,8 +75,8 @@ namespace Nino.Core
             // Every byte of both items is read: nothing of the old pair is kept.
             TKey key = default;
             TValue item = default;
-            NinoBlocks.ReadItem<TKey, TKeyFormatter>(ref key, ref source);
-            NinoBlocks.ReadItem<TValue, TValueFormatter>(ref item, ref Unsafe.Add(ref source, KeySize));
+            default(TKeyFormatter).ReadBlock(ref key, ref source);
+            default(TValueFormatter).ReadBlock(ref item, ref Unsafe.Add(ref source, KeySize));
             value = new KeyValuePair<TKey, TValue>(key, item);
         }
 
@@ -142,8 +142,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(KeyValuePair<TKey, TValue> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the pair.
-            if (Fixed)
+            // A block: one capacity check for the pair. Fixed's own test, written here so that it folds while the JIT
+            // imports this method: behind the property the arm of a pair with a string was imported, and its calls
+            // came out of the caller's inlining budget before the string's did.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>() && Size > 0)
             {
                 WriteFixed(ref writer.Reserve(Size), in value);
                 return;
@@ -156,7 +158,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref KeyValuePair<TKey, TValue> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>() && Size > 0)
             {
                 ReadBlock(ref reader.ReadBlock(Size), ref value);
                 return;

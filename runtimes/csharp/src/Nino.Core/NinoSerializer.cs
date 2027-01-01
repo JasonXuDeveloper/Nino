@@ -87,12 +87,6 @@ namespace Nino.Core
             return bytes;
         }
 
-        /// <summary>Writes <paramref name="value"/> with its formatter, then ends the call's reference tracking.</summary>
-        // The formatter creates the writer (NinoFormatterBase.Write): a writer created here would reach its call by address.
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void WriteFormatted<T>(T value, NinoArrayBufferWriter buffer, NinoFormatterBase<T> formatter) =>
-            formatter.Write(value, buffer);
-
         /// <summary>Writes with a formatter known only as <see cref="NinoFormatterBase{T}"/> (<see cref="NinoScratch"/>).</summary>
         internal readonly struct FormatterWriter<T> : INinoScratchWriter<T>
         {
@@ -101,7 +95,7 @@ namespace Nino.Core
             public FormatterWriter(NinoFormatterBase<T> formatter) => _formatter = formatter;
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write(T value, NinoArrayBufferWriter buffer) => WriteFormatted(value, buffer, _formatter);
+            public void Write(T value, NinoArrayBufferWriter buffer) => _formatter.Write(value, buffer);
         }
 
         /// <summary>
@@ -132,7 +126,7 @@ namespace Nino.Core
             }
             else if (bufferWriter is NinoArrayBufferWriter nino)
             {
-                WriteFormatted(value, nino, NinoTopFormatter<T>.Formatter);
+                NinoTopFormatter<T>.Formatter.Write(value, nino);
                 return;
             }
 
@@ -149,7 +143,7 @@ namespace Nino.Core
             // test because .NET 8 counts no calls of a method with one path left, and then leaves the buffer writer's
             // own methods as calls.
             if (bufferWriter is NinoArrayBufferWriter nino && !typeof(T).IsValueType)
-                WriteFormatted(value, nino, formatter);
+                formatter.Write(value, nino);
             else
                 formatter.WriteExternal(value, bufferWriter);
         }

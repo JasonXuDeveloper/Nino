@@ -97,6 +97,14 @@ namespace Nino.Core.Internal
         /// </summary>
         public static readonly bool Rejects = Check != NinoReadCheck.None;
 
+        /// <summary>
+        /// Whether a value read alone through its formatter, which writes its fields, is cleared first: a padded one,
+        /// so that every byte of the destination is written, as the vector paths write it (padding as zero). New arrays
+        /// read as blocks are allocated uninitialized (<see cref="NinoElements.CopiedWhole{T, TFormatter}"/>), and no
+        /// stale byte of the heap may show through their padding.
+        /// </summary>
+        public static readonly bool ClearsFirst = Size < Unsafe.SizeOf<T>() || Check == NinoReadCheck.Fused;
+
         /// <summary>Whether a value's memory is its block: a collection of them is one copy.</summary>
         public static readonly bool IsMemory = ComputeIsMemory();
 

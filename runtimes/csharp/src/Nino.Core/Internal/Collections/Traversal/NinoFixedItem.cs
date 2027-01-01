@@ -141,8 +141,8 @@ namespace Nino.Core.Internal
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read(ref byte source, ref TKey key, ref TValue value)
         {
-            NinoBlocks.ReadItem<TKey, TKeyFormatter>(ref key, ref source);
-            NinoBlocks.ReadItem<TValue, TValueFormatter>(ref value, ref Unsafe.Add(ref source, KeySize));
+            default(TKeyFormatter).ReadBlock(ref key, ref source);
+            default(TValueFormatter).ReadBlock(ref value, ref Unsafe.Add(ref source, KeySize));
         }
     }
 }

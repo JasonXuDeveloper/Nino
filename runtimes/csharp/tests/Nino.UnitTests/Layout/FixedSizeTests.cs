@@ -11,6 +11,22 @@ using Nino.UnitTests.Subset.Fixed;
 #nullable disable
 namespace Nino.UnitTests;
 
+[NinoType]
+public sealed class FixedGetterClass
+{
+    public int A;
+    [NinoIgnore] public bool Fails;
+    public long B { get => Fails ? throw new InvalidOperationException() : 2; set { } }
+}
+
+[NinoType]
+public struct FixedGetterStruct
+{
+    public int A;
+    [NinoIgnore] public bool Fails;
+    public long B { get => Fails ? throw new InvalidOperationException() : 2; set { } }
+}
+
 /// <summary>
 /// Exact-size serialization of fixed-size types: NinoSerializer.Serialize(T) to byte[] (and the NinoDirect.SerializeFixed
 /// call the interceptors route it to) allocates the array at its final size and writes it in place, as it does for
@@ -32,10 +48,13 @@ public class FixedSizeTests
         Id = 42, Nested = Nested(), D = 1.25, T = new DateTime(2024, 5, 6, 7, 8, 9, DateTimeKind.Utc)
     };
 
+    // Through a Writer of its own: the call that takes the buffer writes a value of fixed size without one.
     private static byte[] ViaWriter<T>(T value)
     {
         var buffer = new NinoArrayBufferWriter(1);
-        NinoSerializer.Serialize(value, buffer);
+        var writer = new Writer(buffer);
+        NinoSerializer.Serialize(value, ref writer);
+        writer.Flush();
         return buffer.WrittenSpan.ToArray();
     }
 
@@ -46,6 +65,18 @@ public class FixedSizeTests
         CollectionAssert.AreEqual(expected, NinoSerializer.Serialize(value));
         CollectionAssert.AreEqual(expected, NinoSerializer.SerializeBoxed(value, typeof(T)));
         CollectionAssert.AreEqual(expected, direct);
+
+        // Behind other bytes, with just the room for the value and with one byte less: the buffer grows.
+        for (int missing = 0; missing <= 1; missing++)
+        {
+            using var buffer = new NinoArrayBufferWriter(size);
+            int before = buffer.Capacity - size + missing;
+            buffer.GetSpan().Slice(0, before).Fill(0xCC);
+            buffer.Advance(before);
+            NinoSerializer.Serialize(value, buffer);
+            Assert.IsTrue(Array.TrueForAll(buffer.WrittenSpan.Slice(0, before).ToArray(), b => b == 0xCC));
+            CollectionAssert.AreEqual(expected, buffer.WrittenSpan.Slice(before).ToArray());
+        }
 
         var external = new ArrayBufferWriter<byte>(size + 1);
         external.GetSpan(size + 1).Slice(0, size + 1).Fill(0xCC);
@@ -115,6 +146,23 @@ public class FixedSizeTests
         CollectionAssert.AreEqual(new byte[] { 0 }, ViaWriter<FixedSealed>(null));
         Check<FixedSealed>(null, FixedDirect.Serialize((FixedSealed)null), 1);
         Assert.IsNull(NinoDeserializer.Deserialize<FixedSealed>(new byte[] { 0 }));
+    }
+
+    /// <summary>The bytes of a value count once all of them are written.</summary>
+    [TestMethod]
+    public void AMemberThatThrowsLeavesTheBufferAsItWas()
+    {
+        CheckThrowing(new FixedGetterClass { A = 1 }, new FixedGetterClass { A = 1, Fails = true });
+        CheckThrowing(new FixedGetterStruct { A = 1 }, new FixedGetterStruct { A = 1, Fails = true });
+    }
+
+    private static void CheckThrowing<T>(T value, T throwing)
+    {
+        using var buffer = new NinoArrayBufferWriter(64);
+        NinoSerializer.Serialize(value, buffer);
+        byte[] before = buffer.WrittenSpan.ToArray();
+        Assert.ThrowsExactly<InvalidOperationException>(() => NinoSerializer.Serialize(throwing, buffer));
+        CollectionAssert.AreEqual(before, buffer.WrittenSpan.ToArray());
     }
 
     /// <summary>

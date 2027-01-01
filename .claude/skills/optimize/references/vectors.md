@@ -146,7 +146,10 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
 - Bump `ref` cursors and count down (`at = ref Unsafe.Add(ref at, step)`, `while (--n != 0)`), never `(nuint)i * size`
   per iteration; take everything that does not change per iteration (masks, indices) out of the loop into locals.
   Scalar tails too: `NinoBlockCollections.WriteEach`'s per-value loop with an index scaled twice per value wrote 1,000
-  dictionary entries in 658 ns without hardware intrinsics, with cursors 393 (main's per-entry loop: 399).
+  dictionary entries in 658 ns without hardware intrinsics, with cursors 393 (main's per-entry loop: 399). Bump a cursor
+  right behind its load, not at the loop's end, and end on `--n != 0`, not on `n > 0`: Arm64 does both in the load and
+  the branch then (`ldr x3, [x0], #8`, `cbnz`), two instructions less per object of a fixed size (100 of them 3,016 ->
+  2,816, in as many cycles; `NinoBlockCollections.WriteObjects`, #638).
 - On Arm64 (and anywhere without AVX-512) `Vector512<T>` and `Vector256<T>` are structs of 16-byte vectors: passed
   into an inlined loop body they are copied through the stack every iteration. Take their `Vector128` parts out once,
   before the loop, and pass those.

@@ -36,9 +36,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1>>() && Size > 0)
             {
                 ValueTuple<T1> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -51,7 +52,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -87,13 +88,13 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+            default(TF1).WriteFixed(value.Item1, ref destination);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1> value, ref byte source)
         {
-            NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
+            default(TF1).ReadBlock(ref value.Item1, ref source);
         }
 
         // A dropped tuple recycles its items, each as its own type.
@@ -266,7 +267,7 @@ namespace Nino.Core
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+                default(TF1).WriteFixed(value.Item1, ref destination);
                 return;
             }
 
@@ -290,7 +291,7 @@ namespace Nino.Core
 
             destination = NinoWire.NotNull;
             destination = ref Unsafe.Add(ref destination, 1);
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
+            default(TF1).WriteFixed(value.Item1, ref destination);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -309,7 +310,7 @@ namespace Nino.Core
                 }
 
                 ref byte source = ref reader.ReadBlock(Size);
-                NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
+                default(TF1).ReadBlock(ref item1, ref source);
             }
             else if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
                 AtCursor)
@@ -389,9 +390,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2>>() && Size > 0)
             {
                 ValueTuple<T1, T2> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -405,7 +407,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -443,15 +445,15 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2> value, ref byte source)
         {
-            NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
-            NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
+            default(TF1).ReadBlock(ref value.Item1, ref source);
+            default(TF2).ReadBlock(ref value.Item2, ref Unsafe.Add(ref source, At2));
         }
 
         // A dropped tuple recycles its items, each as its own type.
@@ -637,8 +639,8 @@ namespace Nino.Core
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+                default(TF1).WriteFixed(value.Item1, ref destination);
+                default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
                 return;
             }
 
@@ -663,8 +665,8 @@ namespace Nino.Core
 
             destination = NinoWire.NotNull;
             destination = ref Unsafe.Add(ref destination, 1);
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -684,8 +686,8 @@ namespace Nino.Core
                 }
 
                 ref byte source = ref reader.ReadBlock(Size);
-                NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
-                NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
+                default(TF1).ReadBlock(ref item1, ref source);
+                default(TF2).ReadBlock(ref item2, ref Unsafe.Add(ref source, At2));
             }
             else if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
                 (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
@@ -773,9 +775,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -790,7 +793,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -830,17 +833,17 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3> value, ref byte source)
         {
-            NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
-            NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
-            NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
+            default(TF1).ReadBlock(ref value.Item1, ref source);
+            default(TF2).ReadBlock(ref value.Item2, ref Unsafe.Add(ref source, At2));
+            default(TF3).ReadBlock(ref value.Item3, ref Unsafe.Add(ref source, At3));
         }
 
         // A dropped tuple recycles its items, each as its own type.
@@ -1075,9 +1078,9 @@ namespace Nino.Core
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
+                default(TF1).WriteFixed(value.Item1, ref destination);
+                default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+                default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
                 return;
             }
 
@@ -1103,9 +1106,9 @@ namespace Nino.Core
 
             destination = NinoWire.NotNull;
             destination = ref Unsafe.Add(ref destination, 1);
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1126,9 +1129,9 @@ namespace Nino.Core
                 }
 
                 ref byte source = ref reader.ReadBlock(Size);
-                NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
-                NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
-                NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
+                default(TF1).ReadBlock(ref item1, ref source);
+                default(TF2).ReadBlock(ref item2, ref Unsafe.Add(ref source, At2));
+                default(TF3).ReadBlock(ref item3, ref Unsafe.Add(ref source, At3));
             }
             else if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
                 (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
@@ -1224,9 +1227,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -1242,7 +1246,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -1284,19 +1288,19 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4> value, ref byte source)
         {
-            NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
-            NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
-            NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
-            NinoBlocks.ReadItem<T4, TF4>(ref value.Item4, ref Unsafe.Add(ref source, At4));
+            default(TF1).ReadBlock(ref value.Item1, ref source);
+            default(TF2).ReadBlock(ref value.Item2, ref Unsafe.Add(ref source, At2));
+            default(TF3).ReadBlock(ref value.Item3, ref Unsafe.Add(ref source, At3));
+            default(TF4).ReadBlock(ref value.Item4, ref Unsafe.Add(ref source, At4));
         }
 
         // A dropped tuple recycles its items, each as its own type.
@@ -1559,10 +1563,10 @@ namespace Nino.Core
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
+                default(TF1).WriteFixed(value.Item1, ref destination);
+                default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+                default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+                default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
                 return;
             }
 
@@ -1589,10 +1593,10 @@ namespace Nino.Core
 
             destination = NinoWire.NotNull;
             destination = ref Unsafe.Add(ref destination, 1);
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1614,10 +1618,10 @@ namespace Nino.Core
                 }
 
                 ref byte source = ref reader.ReadBlock(Size);
-                NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
-                NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
-                NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
-                NinoBlocks.ReadItem<T4, TF4>(ref item4, ref Unsafe.Add(ref source, At4));
+                default(TF1).ReadBlock(ref item1, ref source);
+                default(TF2).ReadBlock(ref item2, ref Unsafe.Add(ref source, At2));
+                default(TF3).ReadBlock(ref item3, ref Unsafe.Add(ref source, At3));
+                default(TF4).ReadBlock(ref item4, ref Unsafe.Add(ref source, At4));
             }
             else if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
                 (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
@@ -1721,9 +1725,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4, T5> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -1740,7 +1745,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -1784,21 +1789,21 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4, T5> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4, T5> value, ref byte source)
         {
-            NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
-            NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
-            NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
-            NinoBlocks.ReadItem<T4, TF4>(ref value.Item4, ref Unsafe.Add(ref source, At4));
-            NinoBlocks.ReadItem<T5, TF5>(ref value.Item5, ref Unsafe.Add(ref source, At5));
+            default(TF1).ReadBlock(ref value.Item1, ref source);
+            default(TF2).ReadBlock(ref value.Item2, ref Unsafe.Add(ref source, At2));
+            default(TF3).ReadBlock(ref value.Item3, ref Unsafe.Add(ref source, At3));
+            default(TF4).ReadBlock(ref value.Item4, ref Unsafe.Add(ref source, At4));
+            default(TF5).ReadBlock(ref value.Item5, ref Unsafe.Add(ref source, At5));
         }
 
         // A dropped tuple recycles its items, each as its own type.
@@ -2089,11 +2094,11 @@ namespace Nino.Core
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-                NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
+                default(TF1).WriteFixed(value.Item1, ref destination);
+                default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+                default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+                default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+                default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
                 return;
             }
 
@@ -2121,11 +2126,11 @@ namespace Nino.Core
 
             destination = NinoWire.NotNull;
             destination = ref Unsafe.Add(ref destination, 1);
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2148,11 +2153,11 @@ namespace Nino.Core
                 }
 
                 ref byte source = ref reader.ReadBlock(Size);
-                NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
-                NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
-                NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
-                NinoBlocks.ReadItem<T4, TF4>(ref item4, ref Unsafe.Add(ref source, At4));
-                NinoBlocks.ReadItem<T5, TF5>(ref item5, ref Unsafe.Add(ref source, At5));
+                default(TF1).ReadBlock(ref item1, ref source);
+                default(TF2).ReadBlock(ref item2, ref Unsafe.Add(ref source, At2));
+                default(TF3).ReadBlock(ref item3, ref Unsafe.Add(ref source, At3));
+                default(TF4).ReadBlock(ref item4, ref Unsafe.Add(ref source, At4));
+                default(TF5).ReadBlock(ref item5, ref Unsafe.Add(ref source, At5));
             }
             else if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
                 (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
@@ -2264,9 +2269,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4, T5, T6> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -2284,7 +2290,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -2330,23 +2336,23 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4, T5, T6> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+            default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4, T5, T6> value, ref byte source)
         {
-            NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
-            NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
-            NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
-            NinoBlocks.ReadItem<T4, TF4>(ref value.Item4, ref Unsafe.Add(ref source, At4));
-            NinoBlocks.ReadItem<T5, TF5>(ref value.Item5, ref Unsafe.Add(ref source, At5));
-            NinoBlocks.ReadItem<T6, TF6>(ref value.Item6, ref Unsafe.Add(ref source, At6));
+            default(TF1).ReadBlock(ref value.Item1, ref source);
+            default(TF2).ReadBlock(ref value.Item2, ref Unsafe.Add(ref source, At2));
+            default(TF3).ReadBlock(ref value.Item3, ref Unsafe.Add(ref source, At3));
+            default(TF4).ReadBlock(ref value.Item4, ref Unsafe.Add(ref source, At4));
+            default(TF5).ReadBlock(ref value.Item5, ref Unsafe.Add(ref source, At5));
+            default(TF6).ReadBlock(ref value.Item6, ref Unsafe.Add(ref source, At6));
         }
 
         // A dropped tuple recycles its items, each as its own type.
@@ -2665,12 +2671,12 @@ namespace Nino.Core
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-                NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-                NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
+                default(TF1).WriteFixed(value.Item1, ref destination);
+                default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+                default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+                default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+                default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+                default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
                 return;
             }
 
@@ -2699,12 +2705,12 @@ namespace Nino.Core
 
             destination = NinoWire.NotNull;
             destination = ref Unsafe.Add(ref destination, 1);
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+            default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2728,12 +2734,12 @@ namespace Nino.Core
                 }
 
                 ref byte source = ref reader.ReadBlock(Size);
-                NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
-                NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
-                NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
-                NinoBlocks.ReadItem<T4, TF4>(ref item4, ref Unsafe.Add(ref source, At4));
-                NinoBlocks.ReadItem<T5, TF5>(ref item5, ref Unsafe.Add(ref source, At5));
-                NinoBlocks.ReadItem<T6, TF6>(ref item6, ref Unsafe.Add(ref source, At6));
+                default(TF1).ReadBlock(ref item1, ref source);
+                default(TF2).ReadBlock(ref item2, ref Unsafe.Add(ref source, At2));
+                default(TF3).ReadBlock(ref item3, ref Unsafe.Add(ref source, At3));
+                default(TF4).ReadBlock(ref item4, ref Unsafe.Add(ref source, At4));
+                default(TF5).ReadBlock(ref item5, ref Unsafe.Add(ref source, At5));
+                default(TF6).ReadBlock(ref item6, ref Unsafe.Add(ref source, At6));
             }
             else if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
                 (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
@@ -2853,9 +2859,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4, T5, T6, T7> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -2874,7 +2881,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6, T7> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -2922,25 +2929,25 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-            NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+            default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
+            default(TF7).WriteFixed(value.Item7, ref Unsafe.Add(ref destination, At7));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4, T5, T6, T7> value, ref byte source)
         {
-            NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
-            NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
-            NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
-            NinoBlocks.ReadItem<T4, TF4>(ref value.Item4, ref Unsafe.Add(ref source, At4));
-            NinoBlocks.ReadItem<T5, TF5>(ref value.Item5, ref Unsafe.Add(ref source, At5));
-            NinoBlocks.ReadItem<T6, TF6>(ref value.Item6, ref Unsafe.Add(ref source, At6));
-            NinoBlocks.ReadItem<T7, TF7>(ref value.Item7, ref Unsafe.Add(ref source, At7));
+            default(TF1).ReadBlock(ref value.Item1, ref source);
+            default(TF2).ReadBlock(ref value.Item2, ref Unsafe.Add(ref source, At2));
+            default(TF3).ReadBlock(ref value.Item3, ref Unsafe.Add(ref source, At3));
+            default(TF4).ReadBlock(ref value.Item4, ref Unsafe.Add(ref source, At4));
+            default(TF5).ReadBlock(ref value.Item5, ref Unsafe.Add(ref source, At5));
+            default(TF6).ReadBlock(ref value.Item6, ref Unsafe.Add(ref source, At6));
+            default(TF7).ReadBlock(ref value.Item7, ref Unsafe.Add(ref source, At7));
         }
 
         // A dropped tuple recycles its items, each as its own type.
@@ -3287,13 +3294,13 @@ namespace Nino.Core
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-                NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-                NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-                NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
+                default(TF1).WriteFixed(value.Item1, ref destination);
+                default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+                default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+                default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+                default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+                default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
+                default(TF7).WriteFixed(value.Item7, ref Unsafe.Add(ref destination, At7));
                 return;
             }
 
@@ -3323,13 +3330,13 @@ namespace Nino.Core
 
             destination = NinoWire.NotNull;
             destination = ref Unsafe.Add(ref destination, 1);
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-            NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+            default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
+            default(TF7).WriteFixed(value.Item7, ref Unsafe.Add(ref destination, At7));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3354,13 +3361,13 @@ namespace Nino.Core
                 }
 
                 ref byte source = ref reader.ReadBlock(Size);
-                NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
-                NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
-                NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
-                NinoBlocks.ReadItem<T4, TF4>(ref item4, ref Unsafe.Add(ref source, At4));
-                NinoBlocks.ReadItem<T5, TF5>(ref item5, ref Unsafe.Add(ref source, At5));
-                NinoBlocks.ReadItem<T6, TF6>(ref item6, ref Unsafe.Add(ref source, At6));
-                NinoBlocks.ReadItem<T7, TF7>(ref item7, ref Unsafe.Add(ref source, At7));
+                default(TF1).ReadBlock(ref item1, ref source);
+                default(TF2).ReadBlock(ref item2, ref Unsafe.Add(ref source, At2));
+                default(TF3).ReadBlock(ref item3, ref Unsafe.Add(ref source, At3));
+                default(TF4).ReadBlock(ref item4, ref Unsafe.Add(ref source, At4));
+                default(TF5).ReadBlock(ref item5, ref Unsafe.Add(ref source, At5));
+                default(TF6).ReadBlock(ref item6, ref Unsafe.Add(ref source, At6));
+                default(TF7).ReadBlock(ref item7, ref Unsafe.Add(ref source, At7));
             }
             else if ((typeof(T1).IsValueType || typeof(TF1) == typeof(StringFormatter) || typeof(TF1) == typeof(Utf8StringFormatter)) &&
                 (typeof(T2).IsValueType || typeof(TF2) == typeof(StringFormatter) || typeof(TF2) == typeof(Utf8StringFormatter)) &&
@@ -3489,9 +3496,10 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref Writer writer)
         {
-            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken
-            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.
-            if (Fixed)
+            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the
+            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would
+            // keep every caller's tuple in memory.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>() && Size > 0)
             {
                 ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> block = value;
                 WriteItems(in block, ref writer.Reserve(Size));
@@ -3511,7 +3519,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value)
         {
-            if (Fixed)
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>() && Size > 0)
             {
                 ReadItems(ref value, ref reader.ReadBlock(Size));
                 return;
@@ -3561,27 +3569,27 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void WriteItems(in ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-            NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
-            NinoBlocks.WriteItem<TRest, TF8>(value.Rest, ref Unsafe.Add(ref destination, At8));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+            default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
+            default(TF7).WriteFixed(value.Item7, ref Unsafe.Add(ref destination, At7));
+            default(TF8).WriteFixed(value.Rest, ref Unsafe.Add(ref destination, At8));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadItems(ref ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> value, ref byte source)
         {
-            NinoBlocks.ReadItem<T1, TF1>(ref value.Item1, ref source);
-            NinoBlocks.ReadItem<T2, TF2>(ref value.Item2, ref Unsafe.Add(ref source, At2));
-            NinoBlocks.ReadItem<T3, TF3>(ref value.Item3, ref Unsafe.Add(ref source, At3));
-            NinoBlocks.ReadItem<T4, TF4>(ref value.Item4, ref Unsafe.Add(ref source, At4));
-            NinoBlocks.ReadItem<T5, TF5>(ref value.Item5, ref Unsafe.Add(ref source, At5));
-            NinoBlocks.ReadItem<T6, TF6>(ref value.Item6, ref Unsafe.Add(ref source, At6));
-            NinoBlocks.ReadItem<T7, TF7>(ref value.Item7, ref Unsafe.Add(ref source, At7));
-            NinoBlocks.ReadItem<TRest, TF8>(ref value.Rest, ref Unsafe.Add(ref source, At8));
+            default(TF1).ReadBlock(ref value.Item1, ref source);
+            default(TF2).ReadBlock(ref value.Item2, ref Unsafe.Add(ref source, At2));
+            default(TF3).ReadBlock(ref value.Item3, ref Unsafe.Add(ref source, At3));
+            default(TF4).ReadBlock(ref value.Item4, ref Unsafe.Add(ref source, At4));
+            default(TF5).ReadBlock(ref value.Item5, ref Unsafe.Add(ref source, At5));
+            default(TF6).ReadBlock(ref value.Item6, ref Unsafe.Add(ref source, At6));
+            default(TF7).ReadBlock(ref value.Item7, ref Unsafe.Add(ref source, At7));
+            default(TF8).ReadBlock(ref value.Rest, ref Unsafe.Add(ref source, At8));
         }
 
         // A dropped tuple recycles its items, each as its own type.
@@ -3807,14 +3815,14 @@ namespace Nino.Core
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-                NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-                NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-                NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-                NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-                NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-                NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
-                NinoBlocks.WriteItem<TRest, TF8>(value.Rest, ref Unsafe.Add(ref destination, At8));
+                default(TF1).WriteFixed(value.Item1, ref destination);
+                default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+                default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+                default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+                default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+                default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
+                default(TF7).WriteFixed(value.Item7, ref Unsafe.Add(ref destination, At7));
+                default(TF8).WriteFixed(value.Rest, ref Unsafe.Add(ref destination, At8));
                 return;
             }
 
@@ -3845,14 +3853,14 @@ namespace Nino.Core
 
             destination = NinoWire.NotNull;
             destination = ref Unsafe.Add(ref destination, 1);
-            NinoBlocks.WriteItem<T1, TF1>(value.Item1, ref destination);
-            NinoBlocks.WriteItem<T2, TF2>(value.Item2, ref Unsafe.Add(ref destination, At2));
-            NinoBlocks.WriteItem<T3, TF3>(value.Item3, ref Unsafe.Add(ref destination, At3));
-            NinoBlocks.WriteItem<T4, TF4>(value.Item4, ref Unsafe.Add(ref destination, At4));
-            NinoBlocks.WriteItem<T5, TF5>(value.Item5, ref Unsafe.Add(ref destination, At5));
-            NinoBlocks.WriteItem<T6, TF6>(value.Item6, ref Unsafe.Add(ref destination, At6));
-            NinoBlocks.WriteItem<T7, TF7>(value.Item7, ref Unsafe.Add(ref destination, At7));
-            NinoBlocks.WriteItem<TRest, TF8>(value.Rest, ref Unsafe.Add(ref destination, At8));
+            default(TF1).WriteFixed(value.Item1, ref destination);
+            default(TF2).WriteFixed(value.Item2, ref Unsafe.Add(ref destination, At2));
+            default(TF3).WriteFixed(value.Item3, ref Unsafe.Add(ref destination, At3));
+            default(TF4).WriteFixed(value.Item4, ref Unsafe.Add(ref destination, At4));
+            default(TF5).WriteFixed(value.Item5, ref Unsafe.Add(ref destination, At5));
+            default(TF6).WriteFixed(value.Item6, ref Unsafe.Add(ref destination, At6));
+            default(TF7).WriteFixed(value.Item7, ref Unsafe.Add(ref destination, At7));
+            default(TF8).WriteFixed(value.Rest, ref Unsafe.Add(ref destination, At8));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -3878,14 +3886,14 @@ namespace Nino.Core
                 }
 
                 ref byte source = ref reader.ReadBlock(Size);
-                NinoBlocks.ReadItem<T1, TF1>(ref item1, ref source);
-                NinoBlocks.ReadItem<T2, TF2>(ref item2, ref Unsafe.Add(ref source, At2));
-                NinoBlocks.ReadItem<T3, TF3>(ref item3, ref Unsafe.Add(ref source, At3));
-                NinoBlocks.ReadItem<T4, TF4>(ref item4, ref Unsafe.Add(ref source, At4));
-                NinoBlocks.ReadItem<T5, TF5>(ref item5, ref Unsafe.Add(ref source, At5));
-                NinoBlocks.ReadItem<T6, TF6>(ref item6, ref Unsafe.Add(ref source, At6));
-                NinoBlocks.ReadItem<T7, TF7>(ref item7, ref Unsafe.Add(ref source, At7));
-                NinoBlocks.ReadItem<TRest, TF8>(ref item8, ref Unsafe.Add(ref source, At8));
+                default(TF1).ReadBlock(ref item1, ref source);
+                default(TF2).ReadBlock(ref item2, ref Unsafe.Add(ref source, At2));
+                default(TF3).ReadBlock(ref item3, ref Unsafe.Add(ref source, At3));
+                default(TF4).ReadBlock(ref item4, ref Unsafe.Add(ref source, At4));
+                default(TF5).ReadBlock(ref item5, ref Unsafe.Add(ref source, At5));
+                default(TF6).ReadBlock(ref item6, ref Unsafe.Add(ref source, At6));
+                default(TF7).ReadBlock(ref item7, ref Unsafe.Add(ref source, At7));
+                default(TF8).ReadBlock(ref item8, ref Unsafe.Add(ref source, At8));
             }
             else
             {

@@ -138,14 +138,14 @@ namespace Nino.Core
             NinoUnsafe.Write(ref destination, values == null ? NinoWire.NullLength : values.Length);
             if (values == null)
                 return;
-            ref byte cursor = ref Unsafe.Add(ref destination, NinoWire.LengthSize);
-            foreach (var value in values)
-            {
-                if (value == null)
-                    NinoThrow.ModifiedDuringWrite();
-                default(TFormatter).WriteFixed(in value, ref cursor);
-                cursor = ref Unsafe.Add(ref cursor, default(TFormatter).FixedSize);
-            }
+            destination = ref Unsafe.Add(ref destination, NinoWire.LengthSize);
+            ref T first = ref NinoUnsafe.GetArrayDataReference(values);
+            // One virtual call for them all, to the formatter it stands for.
+            if (typeof(TFormatter) == typeof(CachedFormatter<T>))
+                NinoTopFormatter<T>.Formatter.WriteBlocks(ref first, values.Length, ref destination);
+            else
+                NinoBlockCollections.WriteObjects<T, TFormatter>(ref destination, ref first, values.Length,
+                    default(TFormatter).FixedSize);
         }
     }
 }

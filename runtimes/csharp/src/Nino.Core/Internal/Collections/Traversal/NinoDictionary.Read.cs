@@ -35,10 +35,10 @@ namespace Nino.Core
             {
 #if NET8_0_OR_GREATER
                 // Flat pairs (FormatterTraits.Flat) hand on a copy: a body reads them through a local reader, which any
-                // call that takes its address keeps on the stack, even one that never runs. Written out, as the JIT
-                // folds a property's test only after it has looked for such calls.
-                if (typeof(INinoRawFormatter).IsAssignableFrom(typeof(TKeyFormatter)) &&
-                    (typeof(INinoRawFormatter).IsAssignableFrom(typeof(TValueFormatter)) ||
+                // call that takes its address keeps on the stack, even one that never runs. Tests of types, which fold
+                // before the JIT looks for such calls; the field behind FormatterTraits.Flat folds only after that.
+                if (RawFormatter.IsMarked<TKey, TKeyFormatter>() &&
+                    (RawFormatter.IsMarked<TValue, TValueFormatter>() ||
                      typeof(TValueFormatter) == typeof(StringFormatter) ||
                      typeof(TValueFormatter) == typeof(Utf8StringFormatter)))
                 {

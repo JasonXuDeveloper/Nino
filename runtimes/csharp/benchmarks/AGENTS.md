@@ -21,7 +21,8 @@ Nino.Benchmark/              the BenchmarkDotNet suite: Cases/Collections, Cases
                              (SimpleTest, PolymorphicTest, NullableTest, GenericPolymorphicTest, PooledTest,
                              PooledGraphTest, ReferenceTest, VersionTolerantTest, FixedSizeTest, CommonTypesTest,
                              CollectionsTest, NonGenericCollectionsTest (a class of its own: an A/B against a commit
-                             without their formatters keeps CollectionsTest), BclTypesTest, ScatteredTest,
+                             without their formatters keeps CollectionsTest), OtherAssemblyTest (OtherAssembly/, a
+                             project of its own, holds its models), BclTypesTest, ScatteredTest,
                              UntrustedTest, ExternalBufferTest,
                              StringsTest, RawArraysTest, AppDataTest: the other platforms' cases; Coverage*Test: .NET-only
                              values, collections, models and nullable forms), Workloads/ (WorkloadTest: 12 real-world

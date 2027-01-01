@@ -250,15 +250,21 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T> =>
             WriteBlock<T, TFormatter>(ref destination, ref MemoryMarshal.GetReference(values), values.Length);
 
+        // Each test reads the field itself, a constant while the JIT imports the caller: behind NinoKind.Of, an inlined
+        // call, the arms of the other kinds were imported too, and the caller's inlining budget paid for them. The test
+        // for references is such a call on .NET 8, so it stands by itself, not in front of an "&&". It only keeps code
+        // shared over values with references, which have no fixed size, from looking the fields up.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void WriteBlock<T, TFormatter>(ref byte destination, ref T first, int count)
             where TFormatter : struct, INinoFormatter<T>
         {
-            var kind = NinoKind.Of<T, TFormatter>();
-            if (kind == NinoElementKind.Raw)
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                return;
+
+            if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw)
                 NinoLayout<T>.CopyToWire(ref destination,
                     ref Unsafe.As<T, byte>(ref first), count);
-            else if (kind == NinoElementKind.Slot)
+            else if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Slot)
                 default(TFormatter).WriteSlots(ref destination,
                     MemoryMarshal.CreateReadOnlySpan(ref first, count));
             else

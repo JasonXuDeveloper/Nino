@@ -27,11 +27,18 @@ dotnet test runtimes/csharp/tests/Nino.UnitTests -c Release                # spl
                                                            #   --filter "FullyQualifiedName!~ShapeMatrixTests", then "~ShapeMatrixTests"
 dotnet test runtimes/csharp/tests/Nino.UnitTests -f net8.0 -p:NinoCoreTfm=netstandard2.1
 dotnet test runtimes/csharp/tests/Nino.UnitTests -f net8.0 -p:NinoRegularCalls=true        # interceptors off
+rm runtimes/csharp/tests/Nino.UnitTests/obj/*/net8.0/Nino.UnitTests.dll    # or the next line tests this build (below)
 dotnet test runtimes/csharp/tests/Nino.UnitTests -f net8.0 -p:NinoGeneratorBuild=4.8       # the .NET 8 SDK generator
 DOTNET_EnableHWIntrinsic=0 dotnet test runtimes/csharp/tests/Nino.UnitTests -c Release     # no SIMD (also AVX512=0, AVX2=0 for vector code)
 for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests; do dotnet test tests/$p; done  # one project per call (MSB1008)
 ```
 
+- Delete the tests' DLL in `obj/<configuration>/<framework>` before a run that differs from the last one only in
+  `NinoRegularCalls` or `NinoGeneratorBuild`: MSBuild sees no change in either. The first leaves out an import, the
+  second swaps an analyzer for one older than that DLL, so the build is "up to date" and the tests of the last
+  configuration pass under the name of the new one. The netstandard2.1 suite "without interceptors" ran that way: its
+  build took 0.85 s, and `LC_ALL=C grep -c InterceptsLocationAttribute <dll>` still said 1 (0 without them; #638). CI
+  builds each configuration in a fresh checkout.
 - Runtime internals on every runtime a change to `CollectionViews`, mirrors or retyping reaches (`runtime-internals`,
   `platforms`: .NET, Mono, Arm64 and Arm32 under qemu); trimmed and Native AOT publish of `runtimes/csharp/tests/Nino.AotTests`.
 - A path that a nested value runs through (a collection's, an item's, a base's or a body's read or write): also
