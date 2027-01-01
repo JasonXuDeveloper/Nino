@@ -88,6 +88,10 @@ equal).
   16-byte load that crosses a page (16 KB on a Mac, 4 KB on x64) costs about 30 cycles, and where it lies differs from
   build to build. IdleSave's dictionary of 100 entries took 104 or 135 cycles in byte-identical code, 7 % of the whole
   write; over 16 placements the builds were level (#587).
+  The path of a build's folder moves them too, for its strings lie on the same heap: give both builds paths of one
+  length. Two letters more moved source and target by 16 bytes, and five 16-byte structs were written in 17 cycles, or
+  in 43 to 79 where the bytes written crossed a page (M4, one DLL in folders of eight name lengths, the same
+  instructions).
   A long copy depends on where both of its ends lie: an `int[40,25]` written to an `ArrayBufferWriter<byte>` took 150 or
   215 cycles by the offset it was written at, on both builds, and read as 1.42 times the base's until the offset was
   varied too (#267, M4, .NET 8, a memmove of 4,000 bytes). So does a write of a few bytes at the start of an empty
@@ -112,10 +116,11 @@ equal).
   reads 1 to 8 elements first. .NET compiles what the first calls skipped as cold (`optimize`, references/jit.md, "Give
   a loop that small collections skip"), and the two can disagree about which build is faster: the same build read a
   `HashSet<double>` of 1,000 at 1.14 and at 0.80 of main's speed, and 32 events in place at 1.16 and at 0.81 (#587).
-- Time a kernel for short runs at random lengths beside the fixed ones, from a table no predictor learns (2^20
-  lengths): with a few thousand the M4 learned them, runs of 4 took 100 cycles instead of 230 to 275 and the variants
-  ranked the other way round. A branch on how many elements are left won at every fixed length and lost 20 to 30 % of a
-  short read at random ones (#587).
+- Time a kernel for short runs at random lengths beside the fixed ones, from a generator or a table no predictor learns
+  (2^20 lengths): with a few thousand the M4 learned them, runs of 4 took 100 cycles instead of 230 to 275 and the
+  variants ranked the other way round. So did 4,096 arrays of one or two 24-byte structs written in a circle: the form
+  with more branches took 25 cycles against 36, and 63 against 42 where a generator chose the array. A branch on how
+  many elements are left won at every fixed length and lost 20 to 30 % of a short read at random ones (#587).
 - **Time reads of strings with payloads that change, with one that repeats and with equal lengths before believing a
   loss**: the predictor learns one payload read again and again, and learns less of it in a loop with more branches per
   element. 1,000 `(int, string)` into a `LinkedList` read one at a time instead of through a chunk: +19 % on one
@@ -125,6 +130,9 @@ equal).
   `libSystem.dylib` gives the process's instructions and cycles without privileges (`ulong` 31 and 32 of the buffer).
   Sleep 2 ms before each query, which brings the counters up to date, and take the least of 8 to 10 stretches. Both
   repeated within 1 % at a load average of 10, where `asm/loop.sh` had main's own rounds up to 2.2 times apart (#587).
+  Divide the cycles by the nanoseconds too, and compare only runs on the same kind of core: 4.0 to 4.4 GHz is a
+  performance core of the M4, about 2.1 GHz an efficiency core, where the same 122 instructions took 40 cycles instead
+  of 17. Beside another heavy job a short process ran now on the one, now on the other.
 - Run all four suites for a polymorphic write change. Use `asm/loop.sh` with `PolymorphicTest` (wide,
   ordered, shuffled and mixed), `ScatteredTest` (HotShapes, InOrderShapes, ScatteredShapes,
   ScatteredShapeMap and ScatteredLinkedShapes at their full sizes), `GenericPolymorphicTest`

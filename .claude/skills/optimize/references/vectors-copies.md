@@ -69,7 +69,9 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
     instead of looking the flags up: a Neoverse-V1 makes two operations of every `tbl`. A round of RawNullables has the
     operations of the loop before #587 again (9 loads, 5 stores, one `and` and four times those three), in 26
     instructions against 28. Cycles in llvm-mca's N2 / V1 / V3 models: before #587 9.0 / 4.5 / 4.5, its first rounds
-    10.1 / 7.5 / 5.0, now 9.0 / 4.0 / 4.5. The M4 times them within 2 % of each other; owed a runner A/B on V3 and N2.
+    10.1 / 7.5 / 5.0, now 9.0 / 4.0 / 4.5. The M4 times them within 2 % of each other. Against the loop before #587
+    Neoverse-N2 is level (1.20 us both), as are the EPYC 7763, 9V45 and 9V74 and the Xeon 6975P (run 53070754226, which
+    drew V3 for its floor only: V3 is owed a runner A/B).
   - Spare both such vectors of a round of 32-byte elements (`StepTraits.PlainThird`): 18 instructions for 64 bytes
     instead of 22, 6.0 cycles instead of 8.0 in the N2 model and 3.0 instead of 4.0 in V3's, as before #587 (loops
     written by hand; no benchmark case has the layout).
@@ -203,7 +205,12 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
     everywhere `Guid[32]` wrote in 10.4 → 11.2 ns and `decimal[32]` in 10.6 → 11.1 on the EPYC 9V74, level on the 9V45,
     the Xeon 6975P and Neoverse-V3 (run 52979455155). There the 9V74 took a median of 10.5 ns with addresses (both cases,
     12 rounds of one machine), 11.0 with the index (36 of three) and 10.3 before #587, and half of the 12 were faster
-    than the fastest of the 36. The two forms together are owed a runner A/B.
+    than the fastest of the 36. The two forms together take the time before #587 (run 53070754226): `Guid[32]` 13.3 →
+    13.5 ns on the 7763, 10.6 → 10.6 on the 9V74, 5.0 → 5.0 on the 9V45, 5.1 → 4.9 on the 6975P and 11.1 → 10.6 on
+    Neoverse-N2, `decimal[32]` 0.95 to 1.02 of it and `bool[1000]` 0.99 to 1.03.
+  - Keep the vectors of an Arm64 round 16 bytes apart, the first on a multiple of 16: two are then stored by one `stp`.
+    What a `str` for each costs Neoverse-V3 is in [vectors-blocks.md](vectors-blocks.md), "Count three for each store
+    instruction".
   - Do not look for the 9V74's loss in counts: with the index it ran the loop before #587, instruction for instruction,
     2 of its 9 stores across a line as there, 2 taken branches against 6, 57 instructions against 59. With addresses 3
     stores lie across a line. Instructions for 512 bytes before #587 / first form / index / addresses: AVX-512 59 / 72 /
@@ -359,6 +366,17 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   11–18% at 17 elements, with no repeatable slowdown on the 16-byte or SIMD probes. `Copy` grew from 500 to 508 IL
   bytes, from 500 to 516 Arm64 scalar Tier 1 bytes and from 444 to 460 in the x64 cross listing. Dirty-padding checks
   and targeted tests passed (`4c8a1e11`).
+- Copy a masked run of up to 64 bytes by its ends where the mask is in hand, before any call of the pass
+  (`NinoMask.CopyMasked`): two words to 16 bytes, two vectors of 16 bytes to 32, two pairs of them to 64 (`CopyPairs`),
+  every load before the first store. Why: a copy this short waits for the chain of loads in front of it, and the
+  virtual call, its least length, the pass's own tables and its round were about twelve of them. Test the row alone, not
+  the pass as well. Keep 16-byte vectors on x64 too: with one of 32 bytes at each end the method ends in `vzeroupper`,
+  which its runs of 8 to 32 bytes then pay for. Write each `And(Load, Load)` as one expression: loads put in an order by
+  hand kept x64 from folding the mask into `vpand`, and Arm64 pairs them without that. Evidence (M4, .NET 11, the least
+  of four heap places, before #587 → through the pass → now): 3 structs of a `short` and a `long` 13.8 → 17.2 → 13.0
+  cycles and 115 → 119 → 95 instructions, 4 of them 14.1 → 17.1 → 12.9 and 111 → 119 → 95. `AoiUpdate`, whose lists
+  hold 1 to 5 such structs, took 1.03 of the time before #587 on Neoverse-V3 through the pass (run 53070754226); owed a
+  runner A/B on V3 and on x64, where four stores of 16 bytes took the place of two of 32.
 - Handle one to two native vectors in the masked copy with the head and, when distinct, the tail. The tail starts
   within the first mask period, so it can load the mask at that offset directly. On M4, four default-JIT pairs and a
   repeated series with an identical-binary control improved the 16- and 24-byte writes of padded 8-byte items by about
@@ -366,15 +384,15 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   IL bytes, 424 to 456 Arm64 FullOpts bytes, and 292 to 324 emulated x64 AVX2 bytes. Dirty-padding output matched in
   39 M4 cases and five emulated x64 cases, with zero steady-state allocation. The 512-bit specialization passed 57
   software checks for dirty padding and destination bounds. Native AVX-512 throughput was unmeasured.
-- Select fixed 512-, 256-, and 128-bit adapters for the managed masked copy in that order. Keep the existing 512-bit
-  CPU policy. Repeat the mask over a round of the widest eligible adapter; a run shorter than that round reads the same
-  table from its start, at the widest width it fills. The netstandard path keeps its existing native hook and
-  numeric-vector adapter. The shared copy loop passed 12,042 forced-width, stride and offset cases. All 48 public wire
-  outputs matched with zero steady allocation. An apparent two-element slowdown did not reproduce with isolated longer
-  warmup and identical-binary controls. Arm64 throughput and first use were broadly flat. Copy grew from 508 to 559 IL
-  bytes while its Arm64 listing fell from 460 to 412 bytes. The loop stayed at 761 IL and 456 Arm64 bytes. The x64 audit
-  emitted 325/318/366-byte kernels at the corresponding 128/256/512-bit ceilings. Native x64 throughput remains
-  unmeasured.
+- Select fixed 512-, 256-, and 128-bit adapters for the managed masked copy in that order. Keep the existing 512-bit CPU
+  policy. Repeat the mask over a round of the widest eligible adapter; a run shorter than that round reads the same
+  table from its start, at the widest width it fills, one of up to 64 bytes by 16-byte vectors (above). The netstandard
+  path keeps its existing native hook and numeric-vector adapter. The shared copy loop passed 12,042 forced-width,
+  stride and offset cases. All 48 public wire outputs matched with zero steady allocation. An apparent two-element
+  slowdown did not reproduce with isolated longer warmup and identical-binary controls. Arm64 throughput and first use
+  were broadly flat. Copy grew from 508 to 559 IL bytes while its Arm64 listing fell from 460 to 412 bytes. The loop
+  stayed at 761 IL and 456 Arm64 bytes. The x64 audit emitted 325/318/366-byte kernels at the corresponding
+  128/256/512-bit ceilings. Native x64 throughput remains unmeasured.
 - Copy a masked run in rounds of whole elements, every mask of a round in a register and one compare a round
   (`NinoRoundPass`; `NinoMask.CopyRounds` when it was timed), the last vector ending where the run does. A round is the
   elements' period in vectors, repeated to at least four of them, so its vectors have the same masks each time: up to

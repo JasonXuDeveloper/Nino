@@ -713,7 +713,16 @@ where that is so, and its x64 sizes are listings, not throughput.
   as present from the start. An early exit for short runs
   is such an arm too: with single values taken before `NinoBlockCollections.TryLanes` asked for its plans, a program
   that first wrote single values kept four `GET_NONGCSTATIC_BASE` calls in the caller, and two 12-byte blocks went from
-  128 to 196 cycles for eight writes (M4, #587).
+  128 to 196 cycles for eight writes (M4, #587). Two were missed then. The exit of one to four `DateTimeOffset`s: after
+  runs of 2 to 4, six of them took 212 instructions instead of 142 (the loops before 153 and 154), until its test became
+  a field of the plan's own class (`LanePlan.FewAlone`: 141 and 142). A `count >= 2` in front of the plan of a checked
+  read: after single values, six `(int, DateTimeOffset)`s took 362 instead of 281 (75 and 49 cycles), until the plan was
+  asked first. Count the instructions of a short run alone and after shorter ones in one process, 300 ms each (after 150
+  the first lengths were not at their last Tier1 code yet), and search the callers' listings for that helper: a
+  benchmark case runs one length and never shows it. With `TieredCompilation=0` such a field is a load with a class
+  check (3 of 5,080 methods of the benchmark longer). Do not put a test of an initialized class in front of it: those
+  three were as before, but `WriteAll`'s longer IL took a top-level write from 2,063 to 2,138 instructions and left a
+  call in two writes of `ImmutableArray<int>`.
 - Never let two generic classes read each other's `static readonly` fields while they initialize: the one that starts
   second sees 0 or null, without an error and depending on who came first. `LanePlan<TDirection>` reads `LanePlan<...,
   NinoMany>`, so that one asks `LanePlan<..., NinoFew>` directly (#587).

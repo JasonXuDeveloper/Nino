@@ -684,9 +684,10 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
   neither look back nor carry): with the first two stores in front of the second two loads the same 16 instructions
   wrote 1,000 `int?` in 191 → 198 ns and 1,000 `long?` in 382 → 394, about 0.17 cycles a 64-byte round at both sizes
   (N2, 1.03 to 1.04 in both runs, 52664430690 and 52863386257). llvm-mca's N2 model gives either order 6.0 cycles with
-  both vector pipes full. Stored last, both take the time before #587 on Neoverse-V3 (192 and 388 ns, run 52979455155,
-  which drew N2 for its floor only: N2 is owed a runner A/B). Leave what is checked in pairs: N2 reads both level that
-  way. On Apple, the decimal write went from 381 to 339 ns, while the `ld3`/`st3` trial took 957–975 ns.
+  both vector pipes full. Stored last, both take the time before #587 on Neoverse-V3 (192 and 388 ns, run 52979455155)
+  and less on N2 (191 → 188 and 382 → 373 ns, every round apart, run 53070754226). Leave what is checked in pairs: N2
+  reads both level that way. On Apple, the decimal write went from 381 to 339 ns, while the `ld3`/`st3` trial took
+  957–975 ns.
 - Fuse flag, padding and absent-value handling into the word copy when SIMD is disabled and the little-endian
   8-, 16- or 24-byte slot matches memory. Otherwise the fallback copies or masks the whole span before clearing
   absent values in a second pass. On Apple Arm64 with intrinsics off, the 1,000-item int and decimal writes fell
@@ -758,10 +759,12 @@ Contents: [Rules](#rules), [Layout and presence flags](#layout-and-presence-flag
     Instructions a round, before #587 / its first form / now: eight `Guid?` 52 / 39 / 31, four `decimal?` 18 / 19 / 21,
     of which on Zen 3 8 / 9 / 5 take one of the two shuffle pipes (a blend takes any of the four). Cycles a round in
     llvm-mca, Zen 3 and Skylake: `Guid?` 10.1 / 7.6 / 6.6 and 11.1 / 10.1 / 8.1, `decimal?` 5.4 / 5.1 / 3.8 and 6.1 /
-    6.1 / 5.3. Owed a runner A/B: run 52979455155 drew the EPYC 7763, the runner without AVX-512, for its floor only.
+    6.1 / 5.3. On the EPYC 7763, the runner without AVX-512, 32 and 1,000 slots take 18.2 → 14.5 and 514 → 458 ns
+    (`Guid?`), 17.0 → 14.2 and 594 → 578 (`decimal?`) against the loops before #587 (run 53070754226).
   - Start a run of fewer than ten such rounds with a round, not with a vector up to the first boundary: 32 `Guid?` (640
     bytes, rounds of 160) were that vector, three rounds and a fourth that ended with the run and loaded its ten tables
-    again, 18.3 → 21.4 ns on the EPYC 7763 (run 52863386257). Ten is an estimate, owed the same A/B.
+    again, 18.3 → 21.4 ns on the EPYC 7763 (run 52863386257). Started with a round they take 14.5 (the run above). Ten
+    is an estimate.
 - (Before #587.) Group four raw 20-byte slots into five 16-byte loads and stores. Arm64 uses a two-register table
   lookup where flags come from different vectors. Use one `vpblendd` on AVX2 or `shufps` on SSSE3
   to put both flags where one `pshufb` can reach them. A 16-byte `palignr` window cannot contain two

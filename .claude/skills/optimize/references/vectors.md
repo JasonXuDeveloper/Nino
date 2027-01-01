@@ -192,10 +192,22 @@ proof](#reusing-a-length-proof), [Vector loops](#vector-loops).
     #587 8.0 and 4.5; N2 took 0.81 and 0.75 of the time of those for 1,000 slots (run 52863386257). A write whose
     vectors share one table loads all four first and stores all four last as well, a read does not
     (`NinoRoundPass.Four`, [vectors-nullable.md](vectors-nullable.md), "On Arm64 multiply by the flag").
-  - Count a round's `mul`s and its lookups in two registers for Neoverse-V3, not llvm-mca's cycles. The times of six
-    loops of run 52979455155 fit, within 1 %, about 0.5 cycles for a vector loaded and stored, 0.2 for a `tbl` of one
-    register, 0.6 for one of two and 0.44 for a `mul` (at the 2.96 GHz a plain copy suggests). llvm-mca prices both
-    lookups alike and reads those loops 1.2 to 1.8 times too fast.
+  - Keep the windows of different lookups from lying exactly 16 bytes apart (`NinoLanes.Spread` moves one of them by a
+    byte). Why: two loads right before the lookup that takes both get registers in a row, but the JIT moves a load up
+    beside an earlier one 16 bytes before it, as for an `ldp`, even where no `ldp` can name the place, and then copies
+    registers. Packed writes are full of such pairs: a vector's last window ends with its last byte, and the next one's
+    first window begins with the byte after it. Evidence (#587, Tier1 listings): seven `KeyValuePair<int, (int, bool)>`
+    a round took 23 instructions with 5 moves in the loops before #587, 22 with 3 after, 18 with none so; the entries of
+    a `Dictionary<int, double>` lost their one. Neoverse-V3 wrote 1,000 of those pairs in 251 ns with five moves a round
+    and in 224 with three (run 53070754226); none owes its run. Of 1,874 block shapes 330 had such a pair and 3 have one
+    now, at no load more. Moving every window by a fixed rule (in `NinoLanes.Cover`) lost: it left 9 to 45 and cost 25
+    to 27 shapes a load, or 13 to 30 an `ldp`.
+  - Count a round's `mul`s and its lookups in two registers for Neoverse-V3 in the nullable loops, not llvm-mca's
+    cycles. The times of six of them in run 52979455155 fit, within 1 %, about 0.5 cycles for a vector loaded and
+    stored, 0.2 for a `tbl` of one register, 0.6 for one of two and 0.44 for a `mul` (at the 2.96 GHz a plain copy
+    suggests). llvm-mca prices both lookups alike and reads those loops 1.2 to 1.8 times too fast. Do not carry the 0.6
+    over to the block writes: two `Waypoint`s, three loads, two such lookups and an `stp`, took 0.53 ns there, by these
+    prices 0.74 (vectors-blocks.md, "Count three for each store instruction", has the prices that fit those).
 - Give an operation whose two results share their work both results at once (`out low, out high`): as two methods that
   each did both AVX2 unpacks, a pair zip relied on the JIT to join them and kept two register copies a round (14
   instructions against 12, `INinoVectors.Zip`, #587).

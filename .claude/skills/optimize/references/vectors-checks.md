@@ -75,8 +75,10 @@ ranges](#value-ranges).
   about 197 instructions a run against 175 with AVX2 and 148 operations on the vector pipes against 130 on Arm64: what
   the rounds leave takes a whole one more, cleared and gathered again, where single vectors took it before.
 - Let a checking pass write its outcome only for a run that is not valid (`NinoRoundPass.CopyMany`). Written behind the
-  last vector for every run, the caller loads it and branches on it, and that load waits for the store. Owed a runner
-  A/B: an M4 read 1,000 bools in the same cycles with and without it, 1.02 of those before #587.
+  last vector for every run, the caller loads it and branches on it, and that load waits for the store. 1,000 bools
+  read into a new array went from 1.04, 1.04 and 1.045 of the time before #587 (EPYC 7763 and 9V74, Neoverse-N2, run
+  52863386257) to 1.02, 1.03 and 1.01 (run 53070754226); an M4 took the same cycles with and without it, 1.02 of those
+  before #587.
 - Send more than two vectors that the rounds leave through the loop once more, where one mask serves them all too, and
   time a change to a pass's end on reads that allocate, not only on the copy. Ended straight with the round's first two
   and last two vectors, one vector and one join fewer, an M4 read 1,000 `int?` into a new list in 1.12 of the cycles

@@ -18,8 +18,12 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
 - Write a runtime's strided entries through the block path (runners).
 - On Arm64 move values over 8 bytes in partial lane groups on the 16-byte grid; read values over 16 bytes in groups
   that fill whole memory vectors and check their bools as those are stored (runners).
+- On Arm64 count the store instructions of a write's plan beside its loads and lookups: two vectors 16 bytes apart, the
+  first on a multiple of 16, are one `stp` (runners; the plans so chosen owe a run of their own).
+- Give a value of up to 16 bytes a vector of its own of 16 bytes, never of 32 (EPYC 7763; the plan so chosen owes a run
+  of its own).
 - Describe a new shape to the one solver as windows, lookups and stores; it gives the one loop over groups a plan at
-  every width. Never write a loop for a shape (M4; the 64-byte plans rebuilt in #587 owe their runner numbers).
+  every width. Never write a loop for a shape (runners).
 - Select the width by hardware acceleration and the permute by VBMI support. Compare the same cases
   across runners and source placements, especially the 8370C.
 - Allocate uninitialized only where every byte, padding included, is written; add nothing to `ArrayFormatter` or
@@ -54,7 +58,12 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   with 0.76 of them, 39-byte blocks of 40-byte values, which had no plan, 5,754 → 3,647. x64 listings: 12 instructions
   for four values both ways, no stack access. On Haswell eight loads before eight overlapping stores wrote
   `FiveTuples1000` in 1.41 µs against 1.51-1.57 by packed lane groups (`eba6fe25f`), and two 128-bit stores a value
-  lost on `FiveTuples32`: the runners owe the number for four loads and four stores.
+  lost on `FiveTuples32`. Four loads and four stores take the time of those eight on the EPYC 7763: 696 → 687 ns
+  written, 1,470 → 1,485 read (run 53070754226). Never by 32-byte vectors where 16 bytes hold a value: they make no
+  store fewer, and of stores 5 bytes apart 31 of 32 cross a 32-byte boundary, 15 of 32 by 16 bytes. `IdleSave`, whose
+  `Dictionary<int, byte>` of 120 is 5-byte blocks in 16-byte entries, took 308 to 325 ns so on the EPYC 7763, 228 to
+  260 by a 16-byte load, shuffle and store a value (run 53070754226). llvm-mca's znver3, which knows no such access,
+  says the opposite: 1.00 cycles a value against 1.18. The plan that is now left owes a run of its own.
 
 - Check the actual short read loop before adding an array fast path. For `FiveTuples32` on Arm64 a separate block-array
   entry regressed, passing the checked count in place of recovering the array's length gave mixed results, and inlining
@@ -70,7 +79,10 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   made of whole words where it can (`vpermd`, `vpermt2d`), of any bytes with VBMI. Evidence: `Internal/Blocks` 1,200
   lines shorter; the solver and the 64-byte rules it replaced give the same group and vector count for 583 layouts, and
   24-byte values with 12- or 20-byte blocks newly get a word plan without VBMI; on the M4 runs of 1,000 written and
-  read in 0.54 to 1.01 of the cycles; the 64-byte plans have run in software only (#587).
+  read in 0.54 to 1.01 of the cycles (#587). The 64-byte plans against the loops before, 1,000 values on EPYC 9V74 /
+  Xeon 6975P / 8370C (run 53070754226): `Waypoint` written in 0.95 / 0.99 / 0.98 of the time and read in 0.98 / 1.00 /
+  0.99, `DateTimeOffset` 0.98 / 0.94 / 1.08 and 0.64 / 1.06 / 0.85, `KeyValuePair<int, (int, bool)>` 1.00 / 1.00 / 1.03
+  and 0.79 / 0.88 / 0.85, `HashSet<int>` 1.00 / 0.98 / 0.93 and 0.99 / 1.01 / 0.94.
 - Do not align a run of lane groups below 1,024 bytes (`NinoGroupPass.AlignedRun`); from there on search for the
   step to the boundary (`PastBoundary`), never compute it from the address. Why: a store across two cache lines costs about
   a cycle, the way to the boundary 10 to 20: every load and store after a computed step waits for the writer's position
@@ -124,8 +136,9 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   lane groups 1.50-1.55, memmove of the same bytes 1.25-1.30). Evidence (M4, .NET 11, 8 placements): `FiveTuples1000`
   writes 1,625 → 1,199 cycles (1.36 times main's speed), `FiveTuples100000` 278,200 → 250,735 (1.11); 65 to 96 values
   lose or break even, 128 gain 3 to 11 %. llvm-mca, cycles a value: Neoverse-N2 2.03 → 1.50, V2 and V3 2.02 → 1.25, N1
-  3.02 → 3.19; the runners owe the numbers. Address a round from its middle: an unaligned vector access more than 255
-  bytes ahead costs a `mov`.
+  3.02 → 3.19; the runners owe the gain over lane groups (the shared loop and the hand-written one before it are level
+  on V3, 485 and 497 ns, the rounds overlapping, run 53070754226). Address a round from its middle: an unaligned vector
+  access more than 255 bytes ahead costs a `mov`.
 - Do not write `(int, long)` runs through one two-register lookup per store or as five whole vectors on Arm64 before an
   N2 runner says so: llvm-mca gives 8.65 / 4.39 / 6.52 / 4.39 and 7.22 / 4.02 / 5.22 / 4.02 cycles per 64 bytes on
   N1 / N2 / V1 / V2 against the lane groups' 8.05 / 5.64 / 6.44 / 5.64, but on the M4 1,000 pairs were level with main
@@ -152,6 +165,14 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   0.83 / 0.91 / 0.87 / 0.94 and read 0.72 / 0.77 / 0.80 / 0.85; only `(byte, short)` writes lose, 1.5 cycles a call at
   8. Dropped there: groups of eight `(byte, short)` instead of six, which cost no store more: eight took 0.91 of the
   cycles, six and seven 1.3 to 1.4 times, as they no longer filled a group and moved one at a time.
+  On Arm64 a long run is written by an open group again where that takes fewer store instructions (`(byte, int)`,
+  `DateTimeOffset`, 9-, 10- and 15-byte blocks, `(long, bool, long)`: "Count three", below), from about five values past
+  its group on, as by the loops before #587. A shorter one takes the group of the fewest values or, where that has no
+  plan, the closed group long runs had (`NinoLanes.Closed`: `Waypoint`, `(long, bool, long)`, the entry of a short and a
+  long); one at a time go only values set apart below their reach and the first four `DateTimeOffset`s, as before. On
+  the M4 the open group gives back at 32 values part of what the closed one had gained (cycles over the loops before
+  #587, closed → open: `(byte, int)` 0.94 → 1.02, a short and a long 0.88 → 0.96, 9-byte blocks 0.90 → 0.97,
+  `(long, bool, long)` 0.93 → 0.96); up to 6 values the two read alike.
 - Let a run too short for the plan of 32-byte vectors take the one of 16-byte ones, and only a run below that one's
   group go value by value (`TryLanes` asks for 64-byte groups, 32- or 16-byte ones, one 64-byte vector of few values,
   16-byte ones). Each question is a constant or one compare in the condition itself, or the paths a type never takes
@@ -173,11 +194,36 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   of their memory 0.39). Take the partial groups' windows on the 16-byte grid there (the grid pass first, kept on a
   tie): two `Waypoint`s a step from `ldp` + `ldr` at 0, 16 and 32 and two 2-register lookups, against loads anywhere
   (0, 9, 25; a 2- and a 1-register lookup) at the same `Cost`, wrote 1,000 in 0.757 of the time (430 to 325 ns, floor
-  1.002, .NET A/B run 41164356389; every other case on par). Measured and not taken (`WaypointPackProbe`, run
-  41159851472, against the old groups on Neoverse-N2): four values a step from six grid loads with a 3-register lookup
-  0.62-0.67 and the grid pair twice a step 0.61-0.66 (no clear gain over the pair's 0.66-0.70, and two groups a step
-  cost `HashSet<int>` writes before), a scalar pair of 8-byte loads with the bool put in by `bfi` 1.34, a 16-byte load
-  with the bool loaded into lane 14 (`ld1` lane) 1.20.
+  1.002, .NET A/B run 41164356389; every other case on par). A register move may have been part of that loss: 9 and 25
+  lie 16 bytes apart in two lookups (`NinoLanes.Spread`, [vectors.md](vectors.md)). Measured and not taken
+  (`WaypointPackProbe`, run 41159851472, against the old groups on Neoverse-N2): four values a step from six grid loads
+  with a 3-register lookup 0.62-0.67 and the grid pair twice a step 0.61-0.66 (no clear gain over the pair's 0.66-0.70,
+  and two groups a step cost `HashSet<int>` writes before), a scalar pair of 8-byte loads with the bool put in by `bfi`
+  1.34, a 16-byte load with the bool loaded into lane 14 (`ld1` lane) 1.20.
+- Count three for each store instruction when two plans of an Arm64 write are compared (`NinoLanes.CostOver`), and on a
+  tie take the one with fewer of them a value. Why: two vectors 16 bytes apart, the first on a multiple of 16, are
+  stored by one `stp`; a closed group, whose last store ends with its last byte, has its vectors elsewhere and takes a
+  `str` for each. llvm-mca sees a part of it: on Neoverse-V3 1.12 of the cycles for both cases below, an operation more
+  to dispatch, and nothing on N2. Evidence (V3, run 53070754226, 1,000 values, medians): `Waypoint`s by two a group and
+  the same loads and lookups took 263 ns stored at 0 and 16, 312 at 0 and 14; `DateTimeOffset`s 176 by three a group at
+  0 and 16, 242 by four at 0, 14 and 24. Seven loops of that run fit within 3 % to the larger of (lookups + register
+  moves + vectors stored) / 2, with 0.17 more for each vector stored alone, and (loads + vectors stored) / 3 cycles a
+  round at 3.8 GHz; where the two are equal (`HashSet<int>`, `IntDictionary`) a round takes 15 to 30 % more. By it the
+  1,250 block shapes that had a lookup loop before #587 are written in 0.75 of its cycles on average and 1.01 at most;
+  without the count and `Spread` it was 0.80, and up to 1.32. On N2 (the same without the 0.17) 0.77 and at most 1.07,
+  in 19 shapes, none a layout of a benchmark. The plans so chosen owe a run of their own, and so does Neoverse-N2, where
+  no run timed a closed group. What lost (by the model):
+  - the tie alone, a count of one or two: `(long, bool, long)` keeps three single stores for two values (1.45 of the
+    cycles before); four and more: 13-byte blocks of 16 bytes lose the plan of values apart (0.67 → 1.00), at six
+    29-byte ones too (1.33 → 1.75)
+  - the count in the plan of the fewest values (`Few`), which then leaves its last value open, where `LanePlan.MovesOne`
+    needs it closed, or in reads, whose stores are whole memory vectors by any plan
+  - a lookup in two registers counted as dearer than one in one: `Waypoint`s go off the 16-byte grid, which Neoverse-N2
+    refutes (the bullet above)
+- Take a benchmark type's map from its listing or its `NinoBlockPlan`, never from a tuple of its fields. Why: the
+  runtime lays a tuple out its own way, and another layout is another plan. `Waypoint` keeps its bool at 16 and has a
+  closed group of two, `(float, float, (int, short), bool)` keeps it at 8 and has none: a test and a timing of the tuple
+  passed and said nothing of the case that was slower (#587).
 - Read values over 16 bytes whose blocks never fill whole vectors in four of memory in groups that fill whole memory
   vectors (8 24-byte values in three vectors, each one `vpermt2b` of two 64-byte loads, aligned stores), and check their
   bools in the same pass (vectors-checks.md, "Bools"; the strided scan only names the bad one). Evidence (GitHub
@@ -215,7 +261,11 @@ reads](#scalar-block-reads), [Block writes](#block-writes).
   entries' data on a 64-byte boundary and 106-121 ns elsewhere, the same in base and head (the 1.2 times of #426 and
   #429; local, Emerald Rapids, pinned arrays bucketed by `address % 64`). Aligning the source first where it can be
   (address a multiple of 16) took those to 69-77 ns and `(byte, int)[]` 106-125 to 83-86, but `(int, long)[]`
-  (12-byte blocks) 74-100 to 136-146: which side to align depends on block against value size, open in #430.
+  (12-byte blocks) 74-100 to 136-146: which side to align depends on block against value size, open in #430. Every
+  round of one machine can read the same way and still say nothing of the code: 1,000 `DateTimeOffset`s wrote in 383 →
+  415 ns on one Xeon 8370C and read in 858 → 910 on one 6975P (run 53070754226), with the same loads, one `vpermb` and
+  one 64-byte store for four values on both sides, and in 0.91 to 0.98 and 0.64 to 1.00 on the other x64 CPUs. More
+  machines of that CPU decide, not more rounds.
 - Before probing kernels for a gap on one CPU, research that microarchitecture (Intel's optimization manual,
   uops.info, Agner Fog, Travis Downs, Chips and Cheese) and read the code both sides run, IL and asm, instruction by
   instruction: a probe then confirms a cost model instead of searching (the owner: "you keep guessing"). The Ice Lake

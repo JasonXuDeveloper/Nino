@@ -75,7 +75,11 @@ one, run `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main` (ab
 fix every method it lists; on a branch whose `origin/main` has moved since it started, compare its base instead
 (`git merge-base HEAD origin/main`), or the diff holds other commits' changes too (round 129). To prove the code unchanged, dump both sides with `DOTNET_TieredCompilation=0` (the
 variable around `asm.py dump [--ref REF] --runs 1 --asm FILE`) and compare the listings per method: FullOpts code
-has no profile, so it repeats exactly, while Tier1 listed 7 of 2,356 methods in code a change did not reach.
+has no profile, while Tier1 lists methods a change did not reach (7 of 2,356 once; #587: of 346 that differed on x64
+and 2,584 on Arm64, 150 and 765 had the same FullOpts code). On Arm64 add `DOTNET_JitConstCSE=1`
+([vectors.md](references/vectors.md)): without it two dumps of one build differed in 12 and in 20 of 5,080 methods,
+two of each "worse" for asm.py. It also lists a call through another register (`[rax]...:Grow` for `[rcx]...:Grow`)
+as a new one.
 `--ref REF` builds REF's own benchmarks: when the two sides' cases differ (a new case), the interceptors' numbers
 shift and the diff lists unrelated `SerializeNNN`; dump the base from a worktree holding the head's
 `runtimes/csharp/benchmarks/Nino.Benchmark`. A listing of several runs or threads can interleave two methods: compare the methods a
@@ -734,10 +738,14 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   with crossgen2 from the NuGet cache against `microsoft.netcore.app.runtime.linux-x64` (`--targetos linux --targetarch
   x64 --composite --inputbubble`, an `--instruction-set` for each width, `--codegenopt:JitDisasm=...`,
   `--codegenopt:JitStdOutFile=...`, with a colon): the instruction sequence is the real one, the counts are not, as its
-  `static readonly` fields are loads and it leaves `AggressiveOptimization` methods out. For the second, call the
+  `static readonly` fields are loads and it leaves `AggressiveOptimization` methods out (list those from a copy of the
+  DLL without that flag: `platforms`, references/emulation.md). crossgen2 also keeps a getter that compares
+  `typeof(TVector)` with a vector type as a call, with all that lives across it on the stack; the runtime's JIT inlines
+  it. List the 32-byte form both ways before you believe such a call in the 64-byte one. For the second, call the
   kernel with the wider plan from a scratch project whose assembly name is in Nino.Core's `InternalsVisibleTo`.
   Evidence (#587): the 32-byte `DateTimeOffset` read showed four stack accesses a round that x64 does not have, the
-  64-byte one had four that it does.
+  64-byte one had four that it does. In crossgen2's listings both forms called the group's `Values` ten times and had
+  their tables on the stack; the runtime's 32-byte one has neither.
 - x64: `--asm` of `runtimes/csharp/benchmarks/asm/asm.py`, once per ISA (`DOTNET_EnableAVX512=0`, `DOTNET_EnableAVX2=0`).
 - Arm64 listings of any case on an x64 machine: `Nino.Benchmark.dll` run directly with `DOTNET_STARTUP_HOOKS` set to
   `asm/jitwarm`'s build, `NINO_JIT_FILTER` to the case, `DOTNET_AltJit='*'`, `DOTNET_AltJitName` the name
