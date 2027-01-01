@@ -157,6 +157,12 @@ the runtime it targets.
   passed, since they run Debug builds and a few calls. Keep such a check in a method that is never inlined, clear the
   slot before it throws, and test it in optimized code (`SiblingInAMiddleSlotIsRejectedInOptimizedCode`; the whole
   suite with `-c Release` and `DOTNET_TieredCompilation=0`, which one CI job runs).
+- **Check what the data names before the read, not the object after it**: a read stores a new object before its members,
+  so data that ends inside the body throws on the way and a check behind the read never runs. A slot declared as a
+  class below the root, which forwards to the root's dispatch, kept a sibling that way (#495); the id is now looked up
+  in the slot's own registry first, which also took less time than the check that is never inlined. Test such a slot
+  with the data cut at every length (`SiblingCutInsideItsBodyIsNotLeftInAMiddleSlot`), and with a class that
+  forwards: one with a switch of its own (`DispatchMid`) never had the hole, so its tests did not show it.
 
 ## Proof
 
