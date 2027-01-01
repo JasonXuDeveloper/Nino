@@ -97,8 +97,9 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              FlatTests.CalledParts.cs: bodies longer than one run loop has
                              locals for, whose parts are called; FlatTests.Cached.cs: runs reached through
                              CachedFormatter (another assembly's types) take the kernels and the run loop, the same
-                             bytes, every cut; Untrusted mode in UntrustedModeTests), the prefetch of long top-level
-                             arrays
+                             bytes, every cut; FlatTests.Getters.cs: every getter called once for each value written,
+                             in every format, kind of type and collection (#481); Untrusted mode in
+                             UntrustedModeTests), the prefetch of long top-level arrays
                              and lists of scattered objects and the
                              interceptors that route them there (PrefetchTests), the gather of collections that are not
                              one run across its chunks, SortedList and PriorityQueue read into their storage for any pair,
@@ -126,8 +127,9 @@ Layout/                      raw structs, padding, the vector copies that clear 
                              of every short size, over their own source and at every 4 KB distance (BlockCopyTests)
 Polymorphism/                inheritance, dispatch (DispatchTests; DispatchTests.Runs.cs: runs through a base's type
                              table and bodies a run loop calls, against each value written alone, the buffer growing at
-                             every byte), the registry, generic polymorphic bases, cross-assembly subtypes,
-                             C# union cases and their wire type ids (.NET 11),
+                             every byte; refills through that table into objects of the right type and of others, from
+                             cut data and unknown ids), the registry, generic polymorphic bases, cross-assembly
+                             subtypes, C# union cases and their wire type ids (.NET 11),
                              what attributes on interface members do and explicit implementations of them
                              (InterfaceMemberAttributeTests)
 Versioning/                  version-tolerant and keyed types read across versions
@@ -143,7 +145,9 @@ Generator/                   the generator, the analyzer and the code fixes: inc
                              (IncrementalGeneratorTests), the runtimes/csharp/tools/CodeGen output checks (*FormattersGenerationTests)
   Analyzer/                  AnalyzerTests (every rule; the AnalyzerReleases files), a partial file per group of rules
                              (Types, Construction, Members, Utf8, InterfaceMembers, Vectors, Features, Pooling,
-                             Registrations, RepeatedFields, Unions: C# 15, net11.0); the callbacks' rules and fixes (CallbackAnalyzerTests: NINO038-NINO044)
+                             Registrations, RepeatedFields, HashKeys: against this runtime's hash codes of the structs
+                             in KeyShapes.cs, Unions: C# 15, net11.0); the callbacks' rules and fixes
+                             (CallbackAnalyzerTests: NINO038-NINO044)
   CodeFixes/                 CodeFixTests, a partial file per group of fixes (Types, Members, Annotations, Utf8,
                              InterfaceMembers, WeakTolerance, Features, Pooling)
   LayoutBaseline/            the layout baseline: LayoutRulesTests (its rules and TOML on the shared sources, linked),

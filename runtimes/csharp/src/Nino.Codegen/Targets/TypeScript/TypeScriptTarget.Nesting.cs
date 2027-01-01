@@ -6,9 +6,6 @@ namespace Nino.Codegen.Targets
 {
     public sealed partial class TypeScriptTarget
     {
-        /// <summary><see cref="CodegenModel.Nests"/>, among the types written.</summary>
-        internal bool Nests(TypeModel type) => _model.Nests(type, _supported.Contains);
-
         private readonly HashSet<TypeModel> _warnedDeferrable = new();
 
         /// <summary>

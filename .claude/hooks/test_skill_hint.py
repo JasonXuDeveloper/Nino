@@ -39,6 +39,8 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "为什么还会慢？为什么路径还会错？没看明白": "debug",
     "the conformance job crashes with SIGBUS on arm64": "debug",
     "three Rust cases of cargo bench got slower on the runners": "optimize-runtimes",
+    "The nesting count and the small calls in Rust, Go and TypeScript: free where they can be": "optimize-runtimes",
+    "Reader::enter_struct counts up and down in memory, give it the writer's form": "optimize-runtimes",
     "加个新功能，支持这种集合": "feature",
     "远程分支也研究一下看看哪些可以删就删了呗": "housekeeping",
     "tmp下的实验目录看看哪些能删": "housekeeping",

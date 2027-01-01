@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { deserializeExact, deserializeInto, NinoError, serialize, type NinoNullable, type NullableSlot } from "../src/nino.ts";
 import { Grid, GridCodec } from "./generated/Nino.Conformance.ts";
+import { Collections, CollectionsCodec } from "./generated/Nino.Conformance.TypedArrays.ts";
 import {
-  Assorted, AssortedHolder, AssortedHolderCodec, Box, Checklist, Flags, Gappy, HoldsNinoNullable, HoldsWideNinoNullable,
+  Assorted, AssortedHolder, AssortedHolderCodec, Box, Checklist, DateKeys, DateKeysCodec, Flags, FloatBits, FloatBitsCodec, Gappy, HoldsNinoNullable, HoldsWideNinoNullable,
   LongFields, LongFieldsCodec, Measure, MeasureCodec, NinoNullableArgs, NinoNullableArgsCodec, NinoNullableRaw, NinoNullableRawCodec, NinoNullableRawWide, NinoNullableRawWideCodec,
   NullableGrids, NullableGridsCodec, NullableSlots, NullableSlotsCodec, Shapes_Left_Mark, Shapes_Left_Suit, Shapes_Right_Mark,
   Shapes_Right_Suit, Strides, StridesCodec, TupleCell, TupleInside,
@@ -225,6 +226,75 @@ describe("Shapes", () => {
     assert.deepEqual(deserializeExact(LongFieldsCodec, data), value);
     // A bool of 2 in the last value of each field.
     for (const at of [720, 804, 884]) assert.throws(() => deserializeExact(LongFieldsCodec, data.slice().fill(2, at, at + 1)), NinoError, `byte ${at}`);
+  });
+
+  describe("keeps the bits of NaNs in arrays of float and double", () => {
+    // Signalling and quiet, of both signs, with the payload in the lowest and in the highest bytes of its field.
+    const singles = [0x7f800001, 0xff800001, 0x7fa00000, 0xffbfffff, 0x7fc00000, 0xffc12345];
+    const doubles = [0x7ff0000000000001n, 0xfff0000000000001n, 0x7ff4000000000000n, 0xfff7ffffffffffffn,
+      0x7ff8000000000000n, 0xfff8000000012345n];
+    /** `count` elements of `size` bytes: a NaN's bits every other one, from the second, and numbers between. */
+    const elements = (count: number, size: 4 | 8): Uint8Array => {
+      const view = new DataView(new ArrayBuffer(count * size)), numbers = [1.5, -0, Infinity, -2.25];
+      for (let i = 0; i < count; i++) {
+        if (i % 2 === 0) size === 4 ? view.setFloat32(4 * i, numbers[i / 2 % 4], true) : view.setFloat64(8 * i, numbers[i / 2 % 4], true);
+        else if (size === 4) view.setUint32(4 * i, singles[(i >> 1) % singles.length], true);
+        else view.setBigUint64(8 * i, doubles[(i >> 1) % doubles.length], true);
+      }
+      return new Uint8Array(view.buffer);
+    };
+    const int32 = (v: number): Uint8Array => new Uint8Array(new Uint32Array([v]).buffer);
+    const join = (...parts: Uint8Array[]): Uint8Array => Uint8Array.from(parts.flatMap((p) => [...p]));
+
+    // Up to 64 bytes element by element, longer ones in one block.
+    for (const [floats, count] of [[[4, 4], [2, 4]], [[4, 5], [3, 3]], [[1, 2], [1, 2]]] as const)
+      it(`in grids of ${floats.join(" x ")} and ${count.join(" x ")} and in fields of so many`, () => {
+        const data = join(Uint8Array.of(1), elements(40, 4), elements(3, 4), new Uint8Array(4), elements(2, 8),
+          int32(floats[0]), int32(floats[1]), elements(floats[0] * floats[1], 4),
+          int32(count[0]), int32(count[1]), elements(count[0] * count[1], 8));
+        const value = deserializeExact(FloatBitsCodec, data)!;
+        assert.equal(hex(serialize(FloatBitsCodec, value)), hex(data));
+        assert.equal(hex(serialize(FloatBitsCodec, deserializeInto(FloatBitsCodec, data, new FloatBits()))), hex(data));
+      });
+
+    for (const length of [1, 2, 8, 9, 2000])
+      it(`in a typed array of ${length}`, () => {
+        const bytes = elements(length, 8), value = new Collections();
+        value.Doubles = new Float64Array(bytes.buffer);
+        const data = serialize(CollectionsCodec, value);
+        assert.ok(hex(data).includes(hex(join(int32(length), bytes))));
+        const read = deserializeExact(CollectionsCodec, data)!.Doubles!;
+        assert.equal(hex(new Uint8Array(read.buffer, read.byteOffset, read.byteLength)), hex(bytes));
+      });
+  });
+
+  it("compares DateTime keys by their ticks, without the kind, as .NET does", () => {
+    const noon = 638448048000000000n, utc = 1n << 62n, local = 1n << 63n;
+    const int32 = (v: number): number[] => [...new Uint8Array(new Int32Array([v]).buffer)];
+    const ticks = (t: bigint): number[] => [...new Uint8Array(new BigUint64Array([t]).buffer)];
+    const none = int32(-1);
+    // Each member with the given keys and the others null: a null string after the key where the map's values are
+    // strings, which makes its entries' size vary.
+    const fields: [string, (keys: bigint[]) => number[]][] = [
+      ["names", (keys) => [1, ...int32(keys.length), ...keys.flatMap((k) => [...ticks(k), 0]), ...none, ...none, ...none]],
+      ["maybeNames", (keys) => [1, ...none, ...int32(keys.length), ...keys.flatMap((k) => [1, ...ticks(k), 0]), ...none, ...none]],
+      ["counts", (keys) => [1, ...none, ...none, ...int32(keys.length), ...keys.flatMap((k) => [...ticks(k), ...int32(7)]), ...none]],
+      ["maybe", (keys) => [1, ...none, ...none, ...none, ...int32(keys.length), ...keys.flatMap((k) => [1, 0, 0, 0, 0, 0, 0, 0, ...ticks(k)])]],
+    ];
+    for (const [name, bytes] of fields) {
+      const read = (...keys: bigint[]): Map<Date, unknown> | Set<Date> => {
+        const data = Uint8Array.from(bytes(keys));
+        const into = deserializeInto(DateKeysCodec, data, Object.assign(new DateKeys(), { [name]: name === "maybe" ? new Set() : new Map() }));
+        const value = deserializeExact(DateKeysCodec, data);
+        assert.deepEqual(into, value, name);
+        return value![name as keyof DateKeys] as Map<Date, unknown> | Set<Date>;
+      };
+      for (const [first, second] of [[noon, noon], [noon, noon | utc], [noon | utc, noon | local], [0n, utc]])
+        assert.throws(() => read(first, noon + 5n, second), /repeated in a map or set/, name);
+      // Two ticks of one millisecond are two keys, which a Date alone does not tell apart.
+      assert.equal(read(noon, noon + 1n).size, 2, name);
+      assert.equal(read(...Array.from({ length: 200 }, (_, i) => noon + BigInt(i) | utc)).size, 200, name);
+    }
   });
 
   it("reads and writes NinoNullable<T> inside a raw struct, its memory there too", () => {

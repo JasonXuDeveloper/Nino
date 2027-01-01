@@ -11,6 +11,11 @@ namespace Nino.Generator.Generation;
 /// <summary>Which values are written as their raw bytes, memoized for one compilation.</summary>
 internal sealed class RawRules
 {
+    // The types one search for a vector may meet. A generic type that holds a larger one of itself (struct Grows<T> {
+    // Grows<Grows<T>> Next; }), which no runtime loads but the IDE sees while it is typed, meets a new one at every
+    // step.
+    internal const int MaxSearched = 512;
+
     private readonly ConcurrentDictionary<ISymbol, bool> _rawStructs = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<ITypeSymbol, ITypeSymbol?> _vectors = new(SymbolEqualityComparer.Default);
     private readonly Func<ISymbol, bool> _computeRawStruct;
@@ -153,13 +158,14 @@ internal sealed class RawRules
     /// or a type two others hold) is not searched again: it is being searched further up, or was searched without a
     /// vector, since a vector found ends the query. Each type is searched once per query: searching a type again on
     /// every path to it was exponential (a ring of 18 collection classes each derived from a list of the next took
-    /// two minutes, three times longer per class).
+    /// two minutes, three times longer per class). Past <see cref="MaxSearched"/> types the query finds none.
     /// </summary>
     private ITypeSymbol? HostSizedVectorIn(ITypeSymbol parent, ITypeSymbol child, ref HashSet<ITypeSymbol>? searched)
     {
         if (_vectors.TryGetValue(child, out var found))
             return found;
-        if (!(searched ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default) { parent }).Add(child))
+        searched ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default) { parent };
+        if (searched.Count > MaxSearched || !searched.Add(child))
             return null;
         found = ComputeHostSizedVector(child, ref searched);
         // Every type on the way to a vector holds it.

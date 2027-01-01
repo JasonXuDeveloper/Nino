@@ -19,7 +19,7 @@ namespace Nino.Codegen.Inspect
                 case ValueKind.Primitive:
                 {
                     var (text, json) = Scalars.Primitive(data, at, v.Primitive);
-                    node.Set(text, json);
+                    node.Set(text, json, Scalars.Key(data, at, v.Primitive, text));
                     break;
                 }
                 case ValueKind.Enum:

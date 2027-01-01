@@ -99,7 +99,10 @@ equal).
   26 to 34, and 24 against 25 at offsets 8, 64 and 200, with a sixth fewer instructions (x64 code under Rosetta).
 - Where one build is slower at the same instructions in every placement of its data, rebuild the harness, or compile
   other methods of the class first, before reading its code: the addresses of the code decide which random branches
-  the predictor tells apart. `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
+  the predictor tells apart. In Go, build both sides four times, with none to three `//go:noinline` functions that
+  something calls in a file whose name sorts first: each moves the code behind it by 16 bytes. Main's own write of a
+  text of 200 chars took 55.6 to 63.9 ns over the four, the change blamed for 7 % of it 59.6 to 63.7 (Apple M4). In
+  .NET, `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
   place, with one build of the harness and in 28,800 with the next, for the same builds of Nino and in 13 loading
   orders (Apple M4).
 - Time a short loop from more than one calling loop and at other lengths of its data before you look in its code for a
@@ -133,6 +136,11 @@ equal).
   Divide the cycles by the nanoseconds too, and compare only runs on the same kind of core: 4.0 to 4.4 GHz is a
   performance core of the M4, about 2.1 GHz an efficiency core, where the same 122 instructions took 40 cycles instead
   of 17. Beside another heavy job a short process ran now on the one, now on the other.
+- Count Go's reads with its collector off (`debug.SetGCPercent(-1)`) and each case in a process of its own. With the
+  collector on, the same machine code read in 20 % fewer to 47 % more instructions; in one process a pooled reader keeps
+  what an earlier case left on it, and every small read ran 4 to 11 % more instructions after `SelfTree`. Where a set or
+  a map's keys are checked, compare the least of six processes or more: the table's seed is drawn per process, and one
+  build read `IntDictionary` in 27,835 to 72,050 instructions.
 - Run all four suites for a polymorphic write change. Use `asm/loop.sh` with `PolymorphicTest` (wide,
   ordered, shuffled and mixed), `ScatteredTest` (HotShapes, InOrderShapes, ScatteredShapes,
   ScatteredShapeMap and ScatteredLinkedShapes at their full sizes), `GenericPolymorphicTest`

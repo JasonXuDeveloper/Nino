@@ -101,8 +101,8 @@ Generated files: `tests/generated/*` is rewritten by `NINO_UPDATE_GENERATED=1 do
   input byte plus 4 KiB) stops nested collections each pre-allocating against the same bytes (the fuzz found that).
   Check a count against the bytes left (`length(min_size)`) before reading elements.
 - Depth: class bodies recurse up to `INLINE_DEPTH` and are deferred past it, as .NET does; structs that can
-  hold themselves count toward the limit through `enter_struct`/`exit_struct`, in the reader and the writer, and
-  collections of themselves on write through `write_self_collection` (nino-gen:
+  hold themselves count toward the limit through `enter_struct`, in the reader and the writer, and collections of
+  themselves through `read_self_collection` and `write_self_collection` (nino-gen:
   `CodegenModel.Counted`; the derive cannot see what a member's type holds, so it counts every struct that is not of a
   fixed size). Never add a recursive path that skips them.
 - Stricter than .NET, never looser: reject what .NET never writes (bools other than 0/1, out-of-range dates, decimal
@@ -116,7 +116,11 @@ Generated files: `tests/generated/*` is rewritten by `NINO_UPDATE_GENERATED=1 do
   write the same for every type of a kind (a sealed class's forwarders, a raw struct's impls) is a `macro_rules!` in
   `lib.rs` that both call, and a doc comment generated code would repeat on every type is written once in such a macro
   (`type_consts!`); anything the
-  wire format cannot express is a compile error naming the field, with a case in `tests/compile_fail/`. Give a new
+  wire format cannot express is a compile error naming the field, with a case in `tests/compile_fail/`. A struct may be
+  written by a user's `macro_rules!`: look at a field's type only after `ungroup` (a `$t:ty` is wrapped in an invisible
+  group, in which `String`, `Box<T>` or a primitive was not recognized, and the size check against a layout was skipped
+  without a word), and give code that names `self`, `r` or `w` at a type's place the span `at(ty)`, never `ty.span()`
+  (they do not exist in the span of a macro's argument). Give a new
   attribute a corpus or derive test.
 - Before committing: `cargo fmt --all --check`, `rustfmt --edition 2021 --check src/impls/*.rs` for the included
   fragments, `cargo clippy --workspace --all-features --all-targets -- -D warnings`,

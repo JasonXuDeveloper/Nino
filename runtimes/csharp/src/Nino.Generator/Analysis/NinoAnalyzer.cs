@@ -79,7 +79,8 @@ public sealed partial class NinoAnalyzer : DiagnosticAnalyzer
     /// A call whose value is or holds <c>Vector&lt;T&gt;</c> (NINO029): a top-level <c>NinoSerializer</c> /
     /// <c>NinoDeserializer</c> call, for which the generator registers and intercepts nothing, or a generic method of
     /// <c>Writer</c>, <c>Reader</c> or <c>NinoDirect</c> used by hand; each throws. Or a top-level call whose value is or
-    /// holds an inline array of managed values without a formatter (NINO047).
+    /// holds an inline array of managed values without a formatter (NINO047), or one that reads a hash table whose keys
+    /// hash one field (NINO048).
     /// </summary>
     private static void AnalyzeCall(OperationAnalysisContext context, NinoSymbols symbols)
     {
@@ -106,6 +107,17 @@ public sealed partial class NinoAnalyzer : DiagnosticAnalyzer
                 Facts(context, invocation).Resolver.Resolve(type, false) == null)
                 context.ReportDiagnostic(Diagnostic.Create(NinoDiagnostics.UnwrittenElements,
                     invocation.Syntax.GetLocation(), CallOf(method), NinoDiagnostics.ManagedElements(array)));
+            // A call that returns nothing reads into a table of the caller's, and keeps its comparer.
+            if (vector == null && type != null && !method.ReturnsVoid &&
+                SymbolEqualityComparer.Default.Equals(owner, symbols.Deserializer))
+            {
+                var search = new CollectionSearch(Facts(context, invocation), context.CancellationToken);
+                search.In(type, false);
+                if (search.PoorKeys is var (table, key, field))
+                    context.ReportDiagnostic(Diagnostic.Create(NinoDiagnostics.PoorKeyHash,
+                        invocation.Syntax.GetLocation(), CallOf(method), table.ToDisplayString(),
+                        key.ToDisplayString(), field));
+            }
         }
         else if (method.IsGenericMethod && (SymbolEqualityComparer.Default.Equals(owner, symbols.Writer) ||
                                             SymbolEqualityComparer.Default.Equals(owner, symbols.Reader) ||

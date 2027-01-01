@@ -131,6 +131,17 @@ func seeds() []seed {
 		})
 		add("Conformance.Targets.MaybeIntSet", b, err)
 	}
+	// Keys .NET has equal with other bits: both zeros of Half?, and a tick of two kinds.
+	b, err = nino.Serialize([]nino.NullableSlot[nino.Half]{nino.NullableSlotOf[nino.Half](0), nino.NullableSlotOf[nino.Half](0x8000)}, func(w *nino.Writer, v []nino.NullableSlot[nino.Half]) {
+		w.Present(true)
+		nino.WriteNullableSlots(w, v)
+	})
+	add("Conformance.Targets.MaybeHalfSet", b, err)
+	b, err = nino.Serialize([]nino.DateTime{1, 1 | 1<<62}, func(w *nino.Writer, v []nino.DateTime) {
+		w.Present(true)
+		nino.WritePrimitives(w, v)
+	})
+	add("Conformance.Targets.DateTimeSet", b, err)
 	return out
 }
 

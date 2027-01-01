@@ -33,8 +33,9 @@ public class Plain
     public KeyValuePair<int, string> Pair;
 }
 
+// A record struct, for the hash code of Holder.StructKey's keys.
 [NinoType]
-public struct Point
+public record struct Point
 {
     public float X;
     public float Y;

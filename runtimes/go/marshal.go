@@ -50,7 +50,6 @@ func marshal(dst []byte, t reflect.Type, rv reflect.Value) ([]byte, error) {
 	}
 	w := writers.Get().(*Writer)
 	own := w.buf
-	w.Reset()
 	w.buf = dst
 	c.write(w, tmp)
 	out, werr := w.buf, w.Err()
@@ -82,7 +81,7 @@ func unmarshal(data []byte, v any, exact bool) error {
 	}
 	tmp := reflect.New(t).Elem()
 	r := readers.Get().(*Reader)
-	r.Reset(data)
+	r.start(data)
 	c.read(r, tmp)
 	if exact && r.err == nil && len(r.buf) != 0 {
 		r.Fail(CodeInvalidData, "bytes after the value")

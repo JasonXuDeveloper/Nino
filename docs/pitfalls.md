@@ -66,6 +66,64 @@ same objects with updated values. If a constructor or callback tries to edit the
 edit throws before changing the collection. Only derived collections and runtimes on which Nino cannot raise the
 events itself keep the per-element notifications.
 
+## Struct keys of dictionaries and sets
+
+A read throws when a key finds more than `NinoSettings.MaxHashCollisions` (100) others in its hash bucket, because keys
+built to collide would make it take time quadratic in the data. Keys with a poor hash code fail the same check, and the
+one a struct inherits is often poor: of many structs .NET hashes a single field. A program can then write a table that
+it cannot read back.
+
+```csharp
+public struct Cell                // a byte, three bytes of padding, an int: .NET hashes Layer alone
+{
+    public byte Layer;
+    public int Index;
+}
+
+[NinoType]
+public class Board
+{
+    public HashSet<Cell> Cells;   // NINO048: 1,000 cells of one layer are written, but reading them throws
+}
+```
+
+Give the struct a hash code of all its fields: make it a `record struct`, or override `GetHashCode` and `Equals(object)`
+(implement `IEquatable<T>` too, or the table boxes the keys it compares). The data holds no hash codes, so the bytes
+stay the same, and data written before reads back.
+
+For a struct that is not yours, such as `KeyValuePair<int, string>`, use a comparer. A read keeps the one of the table
+that it fills: start the member, a field or a property with `set`, with
+`new HashSet<KeyValuePair<int, string>>(comparer)`, or read into such a table with
+`NinoDeserializer.Deserialize(data, ref set)`. An `ImmutableHashSet` or `ImmutableDictionary` is built anew, with the
+default comparer.
+
+### What .NET hashes of a struct
+
+A struct that does not override `GetHashCode` inherits `ValueType`'s. That hashes every byte when it can compare two
+values as memory, which takes all of these:
+
+- The struct does not override `Equals(object)` either.
+- It has no padding, and no field lies over another.
+- No field is a reference, a `float` or a `double` (`-0.0` equals `0.0`).
+- No field's type overrides either method, as `Guid`, `decimal`, `DateTime`, `TimeSpan`, `T?`, tuples and record structs
+  do.
+- No field is itself a struct of more than one byte, not even one that meets all of this.
+
+Of any other struct it hashes the first field that is not null and nothing else: by that field's own hash code, by these
+rules again if it is a struct that inherits one, or by its first element if it is a fixed-size buffer or an inline
+array. A struct of one field, such as `struct Id { public Guid Value; }`, loses nothing by that. NINO048 reports the
+keys of which .NET 10 and 11 leave something out.
+
+.NET 8 leaves out more. NINO048 does not report it, because .NET 10 and 11 hash these keys whole:
+
+- It hashes in words of four bytes and drops the rest. All keys of fewer bytes have one hash code, and so have all keys
+  of which it hashes only a field of fewer (`Layer` above).
+- If the field it hashes is a struct, it takes that struct's first field, whatever the struct overrides: of
+  `struct Price { public decimal Value; }` the sign and the scale, but no digit.
+
+A tuple or a record struct combines the hash codes of its fields, so a struct that hashes poorly still does inside one,
+and NINO048 does not look there. Mono hashes every field of a struct, so NINO048 is not reported in Unity projects.
+
 ## Wire format and memory layout
 
 Nino copies unmanaged values as raw memory wherever it can. That is only correct when every runtime that

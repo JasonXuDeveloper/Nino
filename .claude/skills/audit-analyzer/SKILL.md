@@ -49,11 +49,29 @@ read is `docs/diagnostics.md` and the site's analyzers page. nino-gen's NINOGEN 
   that names neither cause nor fix; a base without a vector (`class Ints : List<int>`) fires neither
   (`NINO029_InBaseTypesAndCollections`, `NINO029_NotForBaseTypesWithoutVectors`).
 - **Any walk over symbols guards types that hold themselves** (`struct Node { List<Node> C; }`, `class Tree :
-  List<Tree>`): without the guard the first predicate overflowed the stack and took the compiler down.
+  List<Tree>`): without the guard the first predicate overflowed the stack and took the compiler down. A set of the
+  types met does not stop a generic that holds a larger one of itself (`struct Grows<T> { Grows<Grows<T>> A, B; }`), as
+  no type comes twice, and a depth bound alone leaves 2^depth ways down: bound the walk by how many types it met
+  (`RawRules.MaxSearched`), or by depth where what it answers there ends it in every type above too
+  (`NinoLayoutCore.MaxNesting`, `SplitLayouts.MaxNesting`). No compiler accepts such a struct, but an IDE runs the
+  analyzer and the generator over it as it is typed, so test both (`NINO048_StructsThatHoldThemselves`,
+  `TheGeneratorEndsOnStructsThatHoldThemselves`): once the layout's walk ended, a search of 2^32 steps began (#644).
 - **Search each type once per query, never once per path**: keep a set of every type met to the end; a vector found
   returns through every step, so a type met again is null. Forgetting nulls found under a cut made a ring of
   collection classes (`C0 : List<C1>` ... `Cn : List<C0>`) exponential, 18 classes two minutes in the IDE
   (`NINO029_TypesHoldingEachOtherAreSearchedOnce`, round 104).
+- **A rule about what a member's collections hold is a test in `CollectionSearch`**, the one walk down the formatters
+  the generator binds (NINO046, NINO048), not a walk of its own. A formatter registered by another assembly has no
+  `Elements`: search its type's arguments when it is known to write them all, as `Nino.Immutable`'s are (NINO046 missed
+  a dictionary's `Values` in an `ImmutableList`: `NINO046_InsideInterfacesAndImmutableCollections`, #644).
+- **NINO048 fires exactly where .NET 10 and 11 hash one field of a key** (`RawLayout.OnlyHashedField`), not wherever a
+  struct lacks a `GetHashCode`: docs/pitfalls.md has the rule ("What .NET hashes of a struct"), as read in the runtime's
+  `InitializeFieldDescs`. What only .NET 8 leaves out is not reported, nor anything in Unity, whose Mono hashes every
+  field (IL2CPP's native half was not read). Add a shape to `KeyShapes` before changing the rule, and run
+  `NINO048_KeyHashesAsTheRuntimeDoes`, which holds it to the running runtime byte by byte, on every .NET (#644).
+- **Read a partial member in its other part.** A partial property's declaration without a body says nothing of what it
+  returns, and a partial constructor's `: base(...)` and body are in `IMethodSymbol.PartialImplementationPart`:
+  NINO048, which is silent for a table that may have a comparer, fired on both (`NINO048_InitializersSinceCSharp12`).
 - Decide what a closed generic `[NinoType]` writes from its definition, never by building its closed member types
   and never by "the parameter appears in a member type": `WrittenParameters` computes, per definition, what its
   formatter writes of each type argument (a serialized member from `MemberCache`, not one a `[NinoMemberFormatter]`
@@ -212,11 +230,15 @@ locations as markup, `{|#0:Name|}` and `.WithLocation(0)`, never line and column
 - a refactoring or fix that reads what the generator publishes (`[NinoTypeLayout]`) is tested in an `AdhocWorkspace`
   with the generator's output added as documents, as the IDE's compilation has it (`LayoutAnalyzerTests.Refactor`);
   the analyzer tests' compilations have no generator output;
-- a rule about a declaration only a newer C# parses has no test until the tests' Roslyn parses it: the analyzer
-  tests and `ShapeMatrixTests` compile with the `Microsoft.CodeAnalysis.CSharp` package of `runtimes/csharp/Directory.Packages.props`
-  (4.3.0, the generator's oldest build), which cannot parse C# 15's `union`, so NINO045 and a union dimension of the
-  shape matrix wait for a newer test package (issue #313); C# unions are tested by compiling them with the SDK
-  (`runtimes/csharp/tests/Nino.UnitTests/Polymorphism/UnionTests.cs` on net11.0, the corpus's and nino-gen's samples);
+- a rule about a declaration only a newer C# parses is tested as any other: the tests compile with the .NET 11 SDK's
+  Roslyn (`NinoTestRoslynVersion`), not with those the generator's builds are pinned to. `AnalyzerTests.Unions.cs` sets
+  `LanguageVersion.Preview` and declares the types the reference assemblies lack (else the test is under an `#if`);
+- a rule that reads the private fields of the framework's own structs is tested on net10.0 or later: below it the tests
+  compile against reference assemblies, which hold placeholder fields (`TestReferences`);
+- a test of another rule declares only members that every build of Nino.Core formats, or is under the build's `#if`:
+  with `-p:NinoCoreTfm=netstandard2.1` a `FrozenSet` gets NINO007 instead (`NINO048_InitializersSinceCSharp12`, #644);
+- with a new rule, build the whole solution: CI and `Nino.AotTests` make every warning an error, and the unit-test
+  runs build neither that project nor the benchmarks (NINO048 reported a key in it, #644);
 - a rule that depends on a preprocessor symbol sets it with a solution transform
   (`WithProjectParseOptions(...WithPreprocessorSymbols(...))`, `CodeFixTests.WeakToleranceTest`); one about a type
   from another assembly references a built one (`Nino.UnitTests.Subset`) through `AdditionalReferences`.

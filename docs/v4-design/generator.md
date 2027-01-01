@@ -58,9 +58,11 @@ CompilationProvider.Select(ProjectFacts)  ────────────�
   rules are written once; model builds skip those checks. `ConstructionPlanner` picks constructors,
   `FormatterResolver` names formatters (from the `[assembly: NinoFormatter]` registrations, `FormatterRules`),
   `ModelBuilder` assembles the `TypeModel`, and the emitters (`Generation/Emit`) only read models: none of them reports diagnostics except through a `DiagnosticSink`.
-* Each type is emitted into its own file. Editing a member of `Foo` re-emits only `Foo.g.cs`.
-* The registry stage consumes only formatter names, so it only re-runs when types are added, removed or
-  renamed.
+* Each type is emitted into its own file. Editing a member of `Foo` can also change dependent models and the
+  inputs to `NinoGen.Usages.g.cs`, `NinoGen.Nesting.g.cs`, `NinoGen.Interceptors.g.cs`,
+  `NinoGen.Dispatch.g.cs` and `NinoGen.UnionWrites.g.cs`.
+* The registry stage consumes registration entries, project options and function pointer fields. A change to
+  any of them can re-emit `NinoGen.Registry.g.cs`.
 * A separate syntax provider finds `NinoSerializer`/`NinoDeserializer` calls that name a type (the type
   argument of `Serialize`, `Deserialize` and `GetFixedSize<T>`, the `typeof` argument of `SerializeBoxed`,
   `DeserializeBoxed` and `IsSupported`) and registers the closed formatters and generic `[NinoType]`s it

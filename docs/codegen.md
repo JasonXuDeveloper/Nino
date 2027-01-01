@@ -88,7 +88,7 @@ The generated API of each language is on the site; these are the decisions behin
   - the shape is the one `runtimes/rust/tests/conformance/gen.py` proved on the whole corpus (and which the derive
     generates), so the performance and safety rules of runtimes/rust hold: one bounds check per run of fixed-size
     members, collections reserve through `r.capacity`, structs that can hold themselves count depth through
-    `enter_struct`/`exit_struct` (`CodegenModel.Counted`, one answer for the three languages and the rule .NET's
+    `enter_struct` (`CodegenModel.Counted`, one answer for the three languages and the rule .NET's
     generator follows, spec §9.9; a derive, which sees one type at a time, counts every struct that is not of a fixed
     size), a slot such a struct can fill reads each type in a frame of its own (`Reader::read_boxed_apart`), raw structs
     check padding, and a struct whose members are all of fixed size has a `FIXED_SIZE` (`nino::sum_fixed_sizes` of
@@ -132,8 +132,10 @@ type with a formatter of its own in another assembly, a class Nino.Core cannot c
 A class that is a collection of itself (`class Tree : List<Tree>`) needs no `[NinoType]` and is published as
 `seq(type(Tree))`. The IR gives it a name (`ValueKind.Named`, `CodegenModel.NamedCollections`) and each language declares
 it: TypeScript `type Tree = (Tree | null)[]`, Go `type Tree []Tree`, Rust `struct Tree(pub Vec<Option<Tree>>)`. No class
-body bounds its nesting, so its reader and writer count each level, as .NET does (spec §9.9). One with a type parameter
-of its own is left out.
+body bounds its nesting, so its reader and writer count each level, as .NET does (spec §9.9). All items of one collection
+sit at one level, so TypeScript and Go's writer count it once around the loop over them, wherever nothing else is counted
+between the loop and the item (`CodegenModel.CountedLoop`); everywhere else, and in Go's reader and in Rust, each item
+counts itself. One with a type parameter of its own is left out.
 
 ### Generic types
 

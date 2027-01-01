@@ -1,4 +1,5 @@
 import { NinoError } from "./error.ts";
+import type { NinoReader } from "./reader.ts";
 
 /**
  * The most keys a key read from the data may find in its bucket of the `Map` or `Set` it goes into, as
@@ -162,4 +163,30 @@ export function guardKey<K>(guard: NinoKeyGuard, key: K): K {
   else if (typeof key === "bigint") guard.bigint(key);
   else if (typeof key === "string") guard.string(key);
   return key;
+}
+
+/**
+ * The `DateTime` keys of a map or set being read, which .NET compares by their ticks without the kind. A `Date` is
+ * an object, which `Map` and `Set` compare by identity, and holds milliseconds, so the ticks are compared as they
+ * stand in the data.
+ */
+export class NinoDateTimeKeys {
+  private readonly ticks = new Set<bigint>();
+  private readonly reader: NinoReader;
+  private readonly guard: NinoKeyGuard | null;
+
+  constructor(reader: NinoReader, guard: NinoKeyGuard | null) {
+    this.reader = reader;
+    this.guard = guard;
+  }
+
+  /** `key`, whose ticks are the 8 bytes before `end`; null (a nullable key) is left to the map or set. */
+  key<K extends Date | null>(key: K, end: number): K {
+    if (key === null) return key;
+    const ticks = this.reader.view.getBigUint64(end - 8, true) & 0x3FFFFFFFFFFFFFFFn;
+    this.guard?.bigint(ticks);
+    if (this.ticks.has(ticks)) throw this.reader.duplicateKey();
+    this.ticks.add(ticks);
+    return key;
+  }
 }

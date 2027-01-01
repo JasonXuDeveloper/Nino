@@ -31,10 +31,11 @@ pub struct Reader<'d> {
     end: usize,
     /// Open class bodies (see `docs/spec/wire-format.md`, 7.10).
     pub(crate) depth: u32,
-    /// Open regions.
-    pub(crate) regions: u32,
-    /// Open bodies of structs that can hold themselves ([`Reader::enter_struct`]).
-    pub(crate) structs: u32,
+    /// The open bodies counted with [`Reader::enter_struct`], at most `MAX_DEPTH`. It shares a word with `regions`, as
+    /// in [`Writer`](crate::Writer): every call sets a reader up.
+    structs: u16,
+    /// Open regions, bounded as the writer's are.
+    pub(crate) regions: u16,
     /// Deferred bodies, created on the first deferral.
     pub(crate) defer: Option<Box<ReadDeferrals>>,
     /// Bytes of memory collections may still allocate before reading their elements ([`Reader::capacity`]).
@@ -60,6 +61,7 @@ pub struct Region<'d> {
 
 impl<'d> Reader<'d> {
     /// A reader over `data`, at its start.
+    #[inline]
     pub fn new(data: &'d [u8]) -> Self {
         let budget = data.len().saturating_mul(PREALLOCATION).saturating_add(4096);
         Self { rest: data, end: data.len(), depth: 0, regions: 0, structs: 0, defer: None, budget }
@@ -492,13 +494,10 @@ impl<'d> Reader<'d> {
         let depth = self.depth;
         if T::DEFERRABLE {
             let position = self.position();
-            let regions = self.regions;
-            self.deferrals().defer::<T>(position, regions);
+            self.deferrals().defer::<T>(position);
             return Ok(T::default());
         }
-        if depth.saturating_add(self.structs) >= MAX_DEPTH {
-            return Err(Error::of(ErrorKind::TooDeep));
-        }
+        self.check_depth()?;
         self.read_body_at(depth)
     }
 
@@ -656,22 +655,78 @@ impl<'d> Reader<'d> {
         }
     }
 
-    /// Generated code: opens the body of a struct that can hold itself (through a collection, an option, a
-    /// polymorphic slot or a class). Such nesting is counted with the class bodies, up to 512. Call
-    /// [`Reader::exit_struct`] after the body.
+    /// Fails when no other body fits in the open ones.
     #[inline]
-    pub fn enter_struct(&mut self) -> Result<()> {
-        self.structs = self.structs.saturating_add(1);
-        if self.structs.saturating_add(self.depth) > MAX_DEPTH {
+    pub(crate) fn check_depth(&self) -> Result<()> {
+        // Neither count passes the limit, so the sum does not wrap.
+        if self.depth.wrapping_add(u32::from(self.structs)) >= MAX_DEPTH {
             return Err(Error::of(ErrorKind::TooDeep));
         }
         Ok(())
     }
 
-    /// Closes a body opened by [`Reader::enter_struct`].
+    /// Generated code: opens the body of a struct that can hold itself (through a collection, an option, a
+    /// polymorphic slot or a class). Such nesting is counted with the class bodies, up to 512. Returns what
+    /// [`Reader::leave_struct`] takes after the body.
+    #[inline]
+    pub fn enter_struct(&mut self) -> Result<u16> {
+        self.check_depth()?;
+        let outer = self.structs;
+        // Under the limit, as just checked: no wrap.
+        self.structs = outer.wrapping_add(1);
+        Ok(outer)
+    }
+
+    /// Closes the body [`Reader::enter_struct`] returned `outer` for: the count is put back, not counted down, for the
+    /// reason [`Writer::exit_struct`](crate::Writer::exit_struct) gives.
+    #[inline]
+    pub fn leave_struct(&mut self, outer: u16) {
+        self.structs = outer;
+    }
+
+    /// Closes the last body opened by [`Reader::enter_struct`], for code that did not keep what it returned (what
+    /// nino-gen wrote until 4.0.0-rc.10).
     #[inline]
     pub fn exit_struct(&mut self) {
-        self.structs = self.structs.saturating_sub(1);
+        self.leave_struct(self.structs.saturating_sub(1));
+    }
+
+    /// Generated code: reads a collection that can hold itself, which counts as a struct's body does; `step` leads from
+    /// the type that wraps it to the collection ([`field!`](crate::field)), for the bodies deferred in it. An empty one
+    /// and a null are checked against the limit too, as .NET counts them before it has their length; nothing nests in
+    /// them, so they are read here, with no call and nothing to put back.
+    #[inline]
+    pub fn read_self_collection<T: NinoRead + Default>(
+        &mut self,
+        step: fn(&mut dyn Any) -> Option<&mut dyn Any>,
+    ) -> Result<Option<T>> {
+        self.check_depth()?;
+        match self.rest.split_first_chunk::<4>() {
+            Some(([0, 0, 0, 0], rest)) => {
+                self.rest = rest;
+                Ok(Some(T::default()))
+            }
+            Some(([0xff, 0xff, 0xff, 0xff], rest)) => {
+                self.rest = rest;
+                Ok(None)
+            }
+            _ => self.read_self_items(step),
+        }
+    }
+
+    /// A collection with items (or a length that is not one: the collection's own read says why). Out of line, so that
+    /// the recursion is cut here and the loop over the items reads the empty ones and nulls among them in place, as
+    /// `Writer::write_self_items` is.
+    #[inline(never)]
+    fn read_self_items<T: NinoRead>(&mut self, step: fn(&mut dyn Any) -> Option<&mut dyn Any>) -> Result<Option<T>> {
+        let outer = self.enter_struct()?;
+        let mark = if T::MAY_DEFER { self.defer_mark() } else { 0 };
+        let items = T::read_option(self);
+        if T::MAY_DEFER {
+            self.defer_trail(mark, Step::Field(step));
+        }
+        self.leave_struct(outer);
+        items
     }
 
     pub(crate) fn deferrals(&mut self) -> &mut ReadDeferrals {
@@ -715,7 +770,8 @@ impl<'d> Reader<'d> {
             pending_start: self.defer_mark(),
             log_start: self.defer.as_ref().map_or(0, |d| d.log_len()),
         };
-        self.regions = self.regions.saturating_add(1);
+        // Bounded as the field says: no wrap.
+        self.regions = self.regions.wrapping_add(1);
         self.rest = members;
         self.end = at.saturating_add(members.len());
         Ok(region)
@@ -727,7 +783,8 @@ impl<'d> Reader<'d> {
     pub fn end_region<O: Any>(&mut self, region: Region<'d>, owner: &mut O) -> Result<()> {
         self.rest = region.after;
         self.end = region.after_end;
-        self.regions = self.regions.saturating_sub(1);
+        // `region` is open: no wrap.
+        self.regions = self.regions.wrapping_sub(1);
         if self.regions == 0 && self.defer.is_some() {
             crate::defer::end_outer_region(self, region, owner)?;
         }

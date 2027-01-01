@@ -39,6 +39,11 @@ The owner reads every failure email: CI stays green, and a red run is fixed at o
   finds a passing run on main) and fuzz.yml (the nightly run fuzzes main) use it; runtimes.yml runs again (only main
   saves the Rust caches pull requests restore) and codeql.yml too (code scanning shows main's alerts from main's own
   analyses). A merge of a branch that was behind main runs as before.
+- **An integration branch (`feat/**`) is in the `pull_request` branches of every workflow whose jobs its pull requests
+  need**, and before a merge the list of runs is read for the ones that should be there, not only for red ones: a
+  workflow that never started looks like a green one. `runtimes.yml` lacked it, so #637, which changed the Go, Rust and
+  TypeScript runtimes, was merged into feat/storage-layer without its jobs (386, Arm32, s390x, Windows, Miri), and #642
+  showed three green runs without one of them.
 - **Green**: never push a change whose workflow was not run locally in its parts (`verify`); `actionlint` (1.7.12 or newer: 1.7.7 and 1.7.8
   reject the YAML anchors of the path filters with "must be sequence node but got alias node"; `go install
   github.com/rhysd/actionlint/cmd/actionlint@latest`) with `.github/actionlint.yaml` after any workflow edit; a step that pipes a command keeps its failure (`bash -eo

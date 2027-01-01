@@ -27,38 +27,35 @@ where that is so, and its x64 sizes are listings, not throughput.
   writes, per root, every inline the JIT gave up with its own reason, from the release runtime's
   `MethodJitInliningFailed` events (`runtimes/csharp/benchmarks/README.md`, "What a change did to the code"); with
   `DOTNET_TieredCompilation=0` the FullOpts ones. Why: "the budget ran out" in a listing is often the local limit, and
-  the fixes differ; a fix for the wrong reason changes nothing. The reasons that matter: | reason | limit | fix |
-  |---|---|---| | `inline exceeds budget` | `60 + 3 × root IL bytes`, times 10 on .NET 8 and times 22 on .NET 10 and
-  11, the root's own estimate taken off first. An inline costs `2 × IL bytes - 14`: its whole IL on .NET 8, only the
-  IL the JIT read on .NET 10 and 11 (what stands behind an intrinsic that folds is free there), and nothing where
-  every caller up to the root is `AggressiveInlining` | move work out of line, or start a new root (a `NoInlining`
-  entry with a local cursor); take IL out of inlinees | | `too many locals` | the root's local count, inlinee
-  temporaries included (`MAX_LV_NUM_COUNT_FOR_INLINING`, 512 in the JIT sources, unverified) | fewer temporaries per
-  inlinee (struct arguments, `ref` locals), or split the root; a larger root or smaller IL does not help; a branch the
-  importer cannot fold (a test inside a `bool` helper such as `NinoCursor.Own`) imports both arms' inlines and spends
-  their locals: test `typeof` in the method itself | | `too deep` | inline depth | flatten forwarders (`default(F).X`
-  → `X`), use an intrinsic instead of a property around one | | `too many il bytes` | a callee without
-  `AggressiveInlining` over the size limit | mostly throw helpers and BCL: fine | | `unprofitable inline` | the
-  heuristic said no, and says it to more callees the more locals the root has (below) | a small Nino helper lacks
-  `AggressiveInlining`, or sits in a branch not folded at import (costs a candidate, not budget); a BCL or user method
-  in a hot loop: give the loop a root of its own | `DOTNET_JitInlineBudget` is a debug-JIT knob: the release JIT
-  ignores it (20, 400 and the default gave identical listings), so the only knobs are the IL's shape. Evidence (#434,
-  .NET 11, x64, local listings): Nino roots over the suite gave up, at Tier1, `too many locals` 44 times (distinct
-  root and inlinee), `inline exceeds budget` 18 and `too deep` 25; at FullOpts 64, 0 and 24 (`too many basic blocks`
-  19). A deep tree of `AggressiveInlining` helpers stopped at `too many locals`, and padding the root with folded dead
-  IL to raise its budget inlined nothing more. Give a keyed body one copy of each member's read, reached in order and
-  out of order (`BodyEmitter.Keyed`: a key that is not the next one is looked up once and jumps to that member's read,
-  and the reads go on in order from there). A loop of its own for data in another order holds every read a second
-  time, spends the body's locals on both and leaves the later ones calls: ProfileV2's `ReadBody` gave up 19 inlines
-  (`ReadBool`, `ReadChecked`, `UnsafeRead`, the nullable reads), and ProfileCache, which reads V1 bytes, took 1.34
-  times main's time; with one copy 0.90 (local M4). Data in another order does not pay for it: 8 members reversed 113
-  -> 114 cycles (main 113), a member in front of them 116 -> 97 (main 118), 100 structs of three members reversed
-  6,365 -> 4,256 (main 4,027). See which arm the JIT imports in an inline-order trace (a startup hook recording
-  `MethodJitInliningSucceeded` and `Failed` in order): it showed a test inside `NinoCursor.Own` importing the arm it
-  should have removed, `NinoKind.Of` 18 times in one root. `PolymorphicClassFormatter.ReadBody` (6.6 KB) was at the
-  local limit (FooD's 20-subtype read switch inlined, then `FooZFormatter.ReadBody`, `Create` and even
-  `get_BodyTraits` left calls; fixed by cases holding only the body, dispatch.md), `CustomerEventFormatter.Serialize`
-  is a budget case (the last subtype's `WriteExactShallow` a shared `__Canon` call), and `NinoUnsafe.Is64Bit` through
+  the fixes differ; a fix for the wrong reason changes nothing. The reasons that matter:
+
+  | reason | limit | fix |
+  |---|---|---|
+  | `inline exceeds budget` | `60 + 3 × root IL bytes`, times 10 on .NET 8 and times 22 on .NET 10 and 11, the root's own estimate taken off first. An inline costs `2 × IL bytes - 14`: its whole IL on .NET 8, only the IL the JIT read on .NET 10 and 11 (what stands behind an intrinsic that folds is free there), and nothing where every caller up to the root is `AggressiveInlining` | move work out of line, or start a new root (a `NoInlining` entry with a local cursor); take IL out of inlinees |
+  | `too many locals` | the root's local count, inlinee temporaries included (`MAX_LV_NUM_COUNT_FOR_INLINING`, 512 in the JIT sources, unverified) | fewer temporaries per inlinee (struct arguments, `ref` locals), or split the root; a larger root or smaller IL does not help; a branch the importer cannot fold (a test inside a `bool` helper such as `NinoCursor.Own`) imports both arms' inlines and spends their locals: test `typeof` in the method itself |
+  | `too deep` | inline depth | flatten forwarders (`default(F).X` → `X`), use an intrinsic instead of a property around one |
+  | `too many il bytes` | a callee without `AggressiveInlining` over the size limit | BCL: fine. A throw helper must stay below the limit, its text built in a method of its own: above it the JIT does not read the body, no longer knows that the call never returns (what `NinoThrow.Cold` is for), and every caller keeps its values across the call. Measured on .NET 8, 10 and 11: a helper of 124 IL bytes is known not to return (`brk` after the call in an Arm64 listing), one of 137 is not, and its caller, one checked array read, saved three registers before the read |
+  | `unprofitable inline` | the heuristic said no, and says it to more callees the more locals the root has (below) | a small Nino helper lacks `AggressiveInlining`, or sits in a branch not folded at import (costs a candidate, not budget); a BCL or user method in a hot loop: give the loop a root of its own |
+
+  `DOTNET_JitInlineBudget` is a debug-JIT knob: the release JIT ignores it (20, 400 and the default gave identical
+  listings), so the only knobs are the IL's shape. Evidence (#434, .NET 11, x64, local listings): Nino roots over the
+  suite gave up, at Tier1, `too many locals` 44 times (distinct root and inlinee), `inline exceeds budget` 18 and `too
+  deep` 25; at FullOpts 64, 0 and 24 (`too many basic blocks` 19). A deep tree of `AggressiveInlining` helpers
+  stopped at `too many locals`, and padding the root with folded dead IL to raise its budget inlined nothing more.
+  Give a keyed body one copy of each member's read, reached in order and out of order (`BodyEmitter.Keyed`: a key that
+  is not the next one is looked up once and jumps to that member's read, and the reads go on in order from there). A
+  loop of its own for data in another order holds every read a second time, spends the body's locals on both and
+  leaves the later ones calls: ProfileV2's `ReadBody` gave up 19 inlines (`ReadBool`, `ReadChecked`, `UnsafeRead`, the
+  nullable reads), and ProfileCache, which reads V1 bytes, took 1.34 times main's time; with one copy 0.90 (local M4).
+  Data in another order does not pay for it: 8 members reversed 113 -> 114 cycles (main 113), a member in front of them
+  116 -> 97 (main 118), 100 structs of three members reversed 6,365 -> 4,256 (main 4,027).
+  See which arm the JIT imports in an inline-order trace (a startup hook recording `MethodJitInliningSucceeded` and
+  `Failed` in order): it showed a test inside `NinoCursor.Own` importing the arm it should have removed, `NinoKind.Of`
+  18 times in one root.
+  `PolymorphicClassFormatter.ReadBody` (6.6 KB) was at the local limit (FooD's 20-subtype read switch inlined, then
+  `FooZFormatter.ReadBody`, `Create` and even `get_BodyTraits` left calls; fixed by cases holding only the body,
+  dispatch.md), `CustomerEventFormatter.Serialize` is a
+  budget case (the last subtype's `WriteExactShallow` a shared `__Canon` call), and `NinoUnsafe.Is64Bit` through
   `IntPtr.Size` was `too deep` in top-level writes and left `call IntPtr.get_Size` before 4-byte stores: one level
   fewer through `Unsafe.SizeOf<IntPtr>()` (same IL size) removed it, no other method changed at FullOpts. The same fix
   closed #355's: every Tier1 `too deep` (13 on main, 34 on the storage layer: AppData `Lookups` and `Events` and their
@@ -423,7 +420,8 @@ where that is so, and its x64 sizes are listings, not throughput.
   growth removed all seven stack-reference instructions in the dense loop, including the save and reload of first
   around the 4–7-character pack. Keep these loops behind the established caller boundary: inlining the old driver
   into AppData's Lookups grew stack accesses from 117 to 301. What that leaves the walk of a collection of nodes:
-  [nodes.md](nodes.md), "Writes".
+  [nodes.md](nodes.md), "Writes". A call few elements make goes behind the loop, in a second one around it:
+  [dispatch.md](dispatch.md), "Write a hot loop without any call".
   Keep the room check inline and only the growth out of line (`NinoWriteCursor.Room`, `Writer.GrowAt`). Evidence:
   when each run's room was reserved in a call, the Arm64 Quick `MediaContent` write (two strings) took 1.09 times the
   baseline's time, 28.40 and 27.45 ns against 26.84 and 26.79; with that sizing inline 26.71 and 26.70 against 26.58
