@@ -33,14 +33,56 @@ use syn::{
 #[proc_macro_derive(NinoRead, attributes(nino))]
 pub fn derive_read(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    expand(&input, Side::Read).unwrap_or_else(Error::into_compile_error).into()
+    derive(input, Side::Read)
 }
 
 /// `#[derive(NinoWrite)]`: writing the type in Nino's wire format.
 #[proc_macro_derive(NinoWrite, attributes(nino))]
 pub fn derive_write(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    expand(&input, Side::Write).unwrap_or_else(Error::into_compile_error).into()
+    derive(input, Side::Write)
+}
+
+fn derive(mut input: DeriveInput, side: Side) -> TokenStream {
+    match &mut input.data {
+        Data::Struct(s) => s.fields.iter_mut().for_each(|f| ungroup(&mut f.ty)),
+        Data::Enum(e) => e.variants.iter_mut().flat_map(|v| &mut v.fields).for_each(|f| ungroup(&mut f.ty)),
+        Data::Union(_) => {}
+    }
+    expand(&input, side).unwrap_or_else(Error::into_compile_error).into()
+}
+
+/// Takes `ty` and the types in it out of the groups around them: a `$t:ty` of a `macro_rules!` arrives in an invisible
+/// one ([`Type::Group`]), and parentheses say nothing either. Done once, before anything looks at a type: a `String`
+/// left in one is no `String` to [`segment`], and a check that does not know a type passes it.
+fn ungroup(ty: &mut Type) {
+    while let Type::Group(syn::TypeGroup { elem, .. }) | Type::Paren(syn::TypeParen { elem, .. }) = ty {
+        *ty = std::mem::replace(elem, Type::Verbatim(Tokens::new()));
+    }
+    match ty {
+        Type::Array(a) => ungroup(&mut a.elem),
+        Type::Tuple(t) => t.elems.iter_mut().for_each(ungroup),
+        Type::Path(p) => {
+            for seg in &mut p.path.segments {
+                if let PathArguments::AngleBracketed(a) = &mut seg.arguments {
+                    for arg in &mut a.args {
+                        if let GenericArgument::Type(t) = arg {
+                            ungroup(t);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Where the code that reads or writes a member of type `ty` reports its errors: at the type, but with the names of
+/// the derive's own code. A type that comes from elsewhere than the struct (an argument of the `macro_rules!` that
+/// writes the struct, say) has a span in which the `self`, `r` and `w` of the method around that code do not exist.
+/// Constant code names none of these and keeps the type's own span, for a shorter message.
+fn at(ty: &Type) -> Span {
+    ty.span().resolved_at(Span::call_site())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -261,8 +303,6 @@ fn check_type(ty: &Type, field: &syn::Ident) -> syn::Result<()> {
         Type::Slice(_) => bad("use Vec<T> for a sequence"),
         Type::Array(a) => check_type(&a.elem, field),
         Type::Tuple(t) => t.elems.iter().try_for_each(|e| check_type(e, field)),
-        Type::Paren(p) => check_type(&p.elem, field),
-        Type::Group(g) => check_type(&g.elem, field),
         Type::Path(p) => {
             if let Some(seg) = p.path.segments.last() {
                 match seg.ident.to_string().as_str() {
@@ -941,8 +981,6 @@ impl<'a> Own<'a> {
     fn may_defer_at(&self, ty: &Type, held: bool, krate: &syn::Path) -> Tokens {
         let exact = quote!(<#ty as #krate::NinoRead>::MAY_DEFER);
         match ty {
-            Type::Paren(p) => return self.may_defer_at(&p.elem, held, krate),
-            Type::Group(g) => return self.may_defer_at(&g.elem, held, krate),
             Type::Tuple(t) => {
                 let items = t.elems.iter().map(|e| self.may_defer_at(e, held, krate));
                 return quote!((false #(|| #items)*));
@@ -1005,7 +1043,7 @@ fn read_member(m: &Member, krate: &syn::Path) -> Tokens {
             quote!(self.#field = r.utf8()?.ok_or_else(|| #krate::Error::of(#krate::ErrorKind::UnexpectedNull))?;)
         };
     }
-    quote_spanned! {ty.span()=>
+    quote_spanned! {at(ty)=>
         r.read_member_into::<#ty>(&mut self.#field, |p: &mut dyn ::core::any::Any| -> ::core::option::Option<&mut dyn ::core::any::Any> {
             ::core::option::Option::Some(&mut p.downcast_mut::<Self>()?.#field as &mut dyn ::core::any::Any)
         })?;
@@ -1023,7 +1061,7 @@ fn write_member(m: &Member) -> Tokens {
             quote!(w.utf8(::core::option::Option::Some(&self.#field))?;)
         };
     }
-    quote_spanned!(ty.span()=> w.write(&self.#field)?;)
+    quote_spanned!(at(ty)=> w.write(&self.#field)?;)
 }
 
 fn read_body(members: &[Member], keys: &[(i32, Vec<i32>)], format: Format, krate: &syn::Path) -> Tokens {
