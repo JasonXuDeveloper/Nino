@@ -161,9 +161,9 @@ says which CPUs and cases moved.
   sets and dictionaries) read each item's size as `NinoBlocks.ItemSize` (raw by the layout check, else a block's
   `NinoBlockPlan.Size`, else -1) into `static readonly` fields, behind `IsReferenceOrContainsReferences` of the
   composite so shared code reads none; `FixedSize` is their sum or -1, `WriteFixed`/`ReadBlock` move each item at the
-  summed offsets through `NinoBlocks.WriteItem`/`ReadItem`, `Serialize` reserves once when fixed, and `BlockMap` is
-  `NinoBlockMap.Item` per item with this runtime's memory offsets (`Offset`/`Find`), so whether the block is its
-  memory is `NinoBlockPlan.IsMemory` on each runtime, never assumed; a block whose own map is empty
+  summed offsets through its own formatter's `WriteFixed`/`ReadBlock`, `Serialize` reserves once when fixed, and
+  `BlockMap` is `NinoBlockMap.Item` per item with this runtime's memory offsets (`Offset`/`Find`), so whether the block
+  is its memory is `NinoBlockPlan.IsMemory` on each runtime, never assumed; a block whose own map is empty
   (`DateTimeOffset`: a read checks the range and widens the minutes) leaves the composite moved value by value. Why:
   `(int, DateTimeOffset)` and `KeyValuePair<int, BlockStruct>` were written element by element because each composite
   tested `RawFormatter.Is` per item and `DateTimeOffset` was a `typeof` in four places. Write every loop over
@@ -717,7 +717,11 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   the filter names, and runs without listings: read the methods the file holds (all but the last few of the run), and
   do not look for the fault in Nino.
   Delete `<out.asm>` before each run: `DOTNET_JitStdOutFile` appends, and a method of the build before reads as one of
-  this build. Compare a loop by what it does per element (stack accesses, calls, stores a load waits for), not by the
+  this build. In a program of your own that is built against two versions of Nino.Core, build each outside the
+  project's folder, delete `obj` between them and `cmp` the two DLLs before believing "no difference": MSBuild takes a
+  DLL of that name inside the folder, such as the last build's output, before the `HintPath` (#644: two "identical"
+  listings came from one DLL).
+  Compare a loop by what it does per element (stack accesses, calls, stores a load waits for), not by the
   method's length.
 - Do not read Zen 5's cycles from llvm-mca: `-mcpu=znver5` is its Zen 4 model (LLVM 23.1.2 prints the same for both),
   which stores one 8-byte word a cycle where Zen 5 stores two. It gave three loops 5.01 cycles an element that took

@@ -56,9 +56,10 @@ public struct UntrustedKeyed
 
 /// <summary>
 /// Bools inside 8-byte lanes next to unchecked fields (Valid joins the DateTime's pass) and on a lane's top byte (Last
-/// keeps a pass of bytes): 24 bytes, as the Untrusted benchmark's struct.
+/// keeps a pass of bytes): 24 bytes, as the Untrusted benchmark's struct. A record struct, for the hash code of a set's
+/// elements.
 /// </summary>
-public struct UntrustedLaned
+public record struct UntrustedLaned
 {
     public DateTime When;
     public double Value;

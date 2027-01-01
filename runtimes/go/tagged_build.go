@@ -15,6 +15,27 @@ type builder struct {
 	fast     bool
 	building map[codecKey]*codec // codecs of this build, complete or in progress
 	plans    map[reflect.Type]*plan
+	checks   []memberCheck // fields to check against their layouts once every codec is complete
+}
+
+// memberCheck is a field whose codec has to write what the encoding of its layout member says.
+type memberCheck struct {
+	field *TagError // the field, for the error
+	name  string
+	enc   *encoding
+	c     *codec
+}
+
+// checkLayouts checks the fields against their layouts. It runs after the build: a type that reaches itself meets its
+// own codec before that one knows its kind, and a check there refused the layouts .NET publishes for such structs.
+func (b *builder) checkLayouts() error {
+	for _, m := range b.checks {
+		if err := checkEncoding(m.c, m.enc); err != nil {
+			m.field.Detail = fmt.Sprintf("layout member %s is %s: %v", m.name, m.enc.text, err)
+			return m.field
+		}
+	}
+	return nil
 }
 
 var (
@@ -377,15 +398,11 @@ func (b *builder) pointer(c *codec, variant uint8) error {
 		}
 		return nil
 	case et.Kind() == reflect.Struct && !isNinoValue(et):
-		if declaredHeader(et) != headerNone {
-			c.kind = kClass // for a member that holds this class again: its plan checks the kind
-		}
 		p, err := b.plan(et)
 		if err != nil {
 			return err
 		}
 		if p.header == headerNone {
-			c.kind = 0
 			return b.nullable(c)
 		}
 		return b.class(c, p)
@@ -393,20 +410,6 @@ func (b *builder) pointer(c *codec, variant uint8) error {
 		return typeErr(t, "a pointer to a %s has no encoding: use the %s itself (nil is null)", et.Kind(), et.Kind())
 	}
 	return b.nullable(c)
-}
-
-// declaredHeader returns the header t's layout declares (headerAuto without one, or for a bad one: the plan
-// reports it).
-func declaredHeader(t reflect.Type) int {
-	s, ok := layoutOf(t)
-	if !ok {
-		return headerAuto
-	}
-	d, err := parseLayout(s)
-	if err != nil {
-		return headerAuto
-	}
-	return d.header
 }
 
 func isNinoValue(t reflect.Type) bool {

@@ -40,6 +40,24 @@ function writeChecklist(w: NinoWriter, at: number, v: Checklist): void {
   write$0(w, at, v.done);
 }
 
+/** `Shapes.Checkpoint`, copied as raw memory (32 bytes). */
+export class Checkpoint {
+  at: Float32Array = new Float32Array(3);
+  speed: Float64Array = new Float64Array(2);
+}
+
+function readCheckpoint(r: NinoReader, at: number): Checkpoint {
+  const v = new Checkpoint();
+  v.at = read$1(r, at, v.at);
+  v.speed = read$2(r, at + 16, v.speed);
+  return v;
+}
+
+function writeCheckpoint(w: NinoWriter, at: number, v: Checkpoint): void {
+  write$1(w, at, v.at);
+  write$2(w, at + 16, v.speed);
+}
+
 /** `Shapes.Forty<System.DateTime>`, copied as raw memory (320 bytes). */
 export class Forty_DateTime {
   item: Date[] = Array.from({ length: 40 }, () => new Date(-62135596800000));
@@ -47,12 +65,12 @@ export class Forty_DateTime {
 
 function readForty_DateTime(r: NinoReader, at: number): Forty_DateTime {
   const v = new Forty_DateTime();
-  v.item = read$1(r, at, v.item);
+  v.item = read$3(r, at, v.item);
   return v;
 }
 
 function writeForty_DateTime(w: NinoWriter, at: number, v: Forty_DateTime): void {
-  write$1(w, at, v.item);
+  write$3(w, at, v.item);
 }
 
 /** `Shapes.Forty<Shapes.Gappy>`, copied as raw memory (320 bytes). */
@@ -62,12 +80,27 @@ export class Forty_Gappy {
 
 function readForty_Gappy(r: NinoReader, at: number): Forty_Gappy {
   const v = new Forty_Gappy();
-  v.item = read$2(r, at, v.item);
+  v.item = read$4(r, at, v.item);
   return v;
 }
 
 function writeForty_Gappy(w: NinoWriter, at: number, v: Forty_Gappy): void {
-  write$2(w, at, v.item);
+  write$4(w, at, v.item);
+}
+
+/** `Shapes.Forty<System.Single>`, copied as raw memory (160 bytes). */
+export class Forty_Single {
+  item: Float32Array = new Float32Array(40);
+}
+
+function readForty_Single(r: NinoReader, at: number): Forty_Single {
+  const v = new Forty_Single();
+  v.item = read$5(r, at, v.item);
+  return v;
+}
+
+function writeForty_Single(w: NinoWriter, at: number, v: Forty_Single): void {
+  write$5(w, at, v.item);
 }
 
 /** `Shapes.Gappy`, copied as raw memory (8 bytes). */
@@ -325,11 +358,11 @@ function writeAssortedHolder(w: NinoWriter, v: AssortedHolder): void {
 }
 
 function readBody$AssortedHolder(r: NinoReader, v: AssortedHolder): void {
-  v.items = (v.items == null ? read$3(r) : readInto$3(r, v.items));
+  v.items = (v.items == null ? read$6(r) : readInto$6(r, v.items));
 }
 
 function writeBody$AssortedHolder(w: NinoWriter, v: AssortedHolder): void {
-  write$3(w, v.items);
+  write$6(w, v.items);
 }
 
 /** `Shapes.Generic.Bag<T>`. */
@@ -365,24 +398,24 @@ function writeBag<T>(w: NinoWriter, v: Bag<T>, c: Bag$Codecs<T>): void {
 
 function readBody$Bag<T>(r: NinoReader, v: Bag<T>, c: Bag$Codecs<T>): void {
   const end = r.beginRegion();
-  if (r.pos < end) v.items = (v.items == null ? read$4(r, c) : readInto$4(r, c, v.items));
-  if (r.pos < end) v.byName = (v.byName == null ? read$5(r, c) : readInto$5(r, c, v.byName));
-  if (r.pos < end) v.array = (v.array == null ? read$4(r, c) : readInto$4(r, c, v.array));
+  if (r.pos < end) v.items = (v.items == null ? read$7(r, c) : readInto$7(r, c, v.items));
+  if (r.pos < end) v.byName = (v.byName == null ? read$8(r, c) : readInto$8(r, c, v.byName));
+  if (r.pos < end) v.array = (v.array == null ? read$7(r, c) : readInto$7(r, c, v.array));
   if (r.pos < end) v.inner = (v.inner == null ? c.d0.read(r) : r.into(c.d0, v.inner));
   if (r.pos < end) v.pair = (v.pair == null ? c.d1.read(r) : r.into(c.d1, v.pair));
-  if (r.pos < end) v.boxes = (v.boxes == null ? read$6(r, c) : readInto$6(r, c, v.boxes));
+  if (r.pos < end) v.boxes = (v.boxes == null ? read$9(r, c) : readInto$9(r, c, v.boxes));
   if (r.pos < end) v.tuple = [r.i32(), c.p0.read(r)];
   r.endRegion(end);
 }
 
 function writeBody$Bag<T>(w: NinoWriter, v: Bag<T>, c: Bag$Codecs<T>): void {
   const start = w.beginRegion();
-  write$4(w, v.items, c);
-  write$5(w, v.byName, c);
-  write$4(w, v.array, c);
+  write$7(w, v.items, c);
+  write$8(w, v.byName, c);
+  write$7(w, v.array, c);
   c.d0.write(w, v.inner);
   c.d1.write(w, v.pair);
-  write$6(w, v.boxes, c);
+  write$9(w, v.boxes, c);
   w.i32(v.tuple[0]); c.p0.write(w, v.tuple[1]);
   w.endRegion(start);
 }
@@ -429,6 +462,39 @@ function writeBody$Box<T>(w: NinoWriter, v: Box<T>, c: Box$Codecs<T>): void {
   c.p0.write(w, v.value);
 }
 
+/** `Shapes.DateKeys`. */
+export class DateKeys {
+  names: Map<Date, string | null> | null = null;
+  maybeNames: Map<Date | null, string | null> | null = null;
+  counts: Map<Date, number> | null = null;
+  maybe: Set<NullableSlot<Date>> | null = null;
+}
+
+function readDateKeys(r: NinoReader, v: DateKeys = new DateKeys()): DateKeys {
+  if (r.depth >= 128) return r.defer(v, readBody$DateKeys);
+  readBody$DateKeys(r, v);
+  return v;
+}
+
+function writeDateKeys(w: NinoWriter, v: DateKeys): void {
+  if (w.depth >= 128) w.defer(v, writeBody$DateKeys);
+  else writeBody$DateKeys(w, v);
+}
+
+function readBody$DateKeys(r: NinoReader, v: DateKeys): void {
+  v.names = (v.names == null ? read$10(r) : readInto$10(r, v.names));
+  v.maybeNames = (v.maybeNames == null ? read$11(r) : readInto$11(r, v.maybeNames));
+  v.counts = (v.counts == null ? read$12(r) : readInto$12(r, v.counts));
+  v.maybe = (v.maybe == null ? read$13(r) : readInto$13(r, v.maybe));
+}
+
+function writeBody$DateKeys(w: NinoWriter, v: DateKeys): void {
+  write$10(w, v.names);
+  write$11(w, v.maybeNames);
+  write$12(w, v.counts);
+  write$13(w, v.maybe);
+}
+
 /** `Shapes.Empty`. */
 export class Empty {
 }
@@ -450,6 +516,41 @@ function readBody$Empty(_r: NinoReader, _v: Empty): void {
 function writeBody$Empty(_w: NinoWriter, _v: Empty): void {
 }
 
+/** `Shapes.FloatBits`. */
+export class FloatBits {
+  long: Forty_Single = new Forty_Single();
+  short: Checkpoint = new Checkpoint();
+  floats: NinoGrid$<Float32Array> | null = null;
+  doubles: NinoGrid$<Float64Array> | null = null;
+}
+
+function readFloatBits(r: NinoReader, v: FloatBits = new FloatBits()): FloatBits {
+  if (r.depth >= 128) return r.defer(v, readBody$FloatBits);
+  readBody$FloatBits(r, v);
+  return v;
+}
+
+function writeFloatBits(w: NinoWriter, v: FloatBits): void {
+  if (w.depth >= 128) w.defer(v, writeBody$FloatBits);
+  else writeBody$FloatBits(w, v);
+}
+
+function readBody$FloatBits(r: NinoReader, v: FloatBits): void {
+  const at = r.take(192);
+  v.long = readForty_Single(r, at);
+  v.short = readCheckpoint(r, at + 160);
+  v.floats = read$14(r);
+  v.doubles = read$15(r);
+}
+
+function writeBody$FloatBits(w: NinoWriter, v: FloatBits): void {
+  const at = w.raw(192);
+  writeForty_Single(w, at, v.long);
+  writeCheckpoint(w, at + 160, v.short);
+  write$14(w, v.floats);
+  write$15(w, v.doubles);
+}
+
 /** `Shapes.FloatKeys`. */
 export class FloatKeys {
   map: Map<number, number> | null = null;
@@ -467,11 +568,11 @@ function writeFloatKeys(w: NinoWriter, v: FloatKeys): void {
 }
 
 function readBody$FloatKeys(r: NinoReader, v: FloatKeys): void {
-  v.map = (v.map == null ? read$7(r) : readInto$7(r, v.map));
+  v.map = (v.map == null ? read$16(r) : readInto$16(r, v.map));
 }
 
 function writeBody$FloatKeys(w: NinoWriter, v: FloatKeys): void {
-  write$7(w, v.map);
+  write$16(w, v.map);
 }
 
 /** `Shapes.ForestHolder`. */
@@ -500,11 +601,11 @@ function writeForestHolder(w: NinoWriter, v: ForestHolder): void {
 }
 
 function readBody$ForestHolder(r: NinoReader, v: ForestHolder): void {
-  v.forest = (v.forest == null ? read$8(r) : readInto$8(r, v.forest));
+  v.forest = (v.forest == null ? read$17(r) : readInto$17(r, v.forest));
 }
 
 function writeBody$ForestHolder(w: NinoWriter, v: ForestHolder): void {
-  write$8(w, v.forest);
+  write$17(w, v.forest);
 }
 
 /** `Shapes.Holder`. */
@@ -548,16 +649,16 @@ function writeHolder(w: NinoWriter, v: Holder): void {
 
 function readBody$Holder(r: NinoReader, v: Holder): void {
   v.thing = (v.thing == null ? IThingCodec.read(r) : r.into(IThingCodec, v.thing));
-  v.things = (v.things == null ? read$9(r) : readInto$9(r, v.things));
+  v.things = (v.things == null ? read$18(r) : readInto$18(r, v.things));
   v.tree = readRecursive(r, v.tree);
   v.inner = (r.present() ? (v.inner == null ? readOuter_Inner(r) : readOuter_Inner(r, v.inner!)) : null);
   v.leftItem = (r.present() ? (v.leftItem == null ? readShapes_Left_Item(r) : readShapes_Left_Item(r, v.leftItem!)) : null);
   v.rightItem = (r.present() ? (v.rightItem == null ? readShapes_Right_Item(r) : readShapes_Right_Item(r, v.rightItem!)) : null);
   v.flags = r.i64() as Flags;
-  v.gaps = (v.gaps == null ? read$10(r) : readInto$10(r, v.gaps));
-  v.names = (v.names == null ? read$11(r) : readInto$11(r, v.names));
-  v.tags = (v.tags == null ? read$12(r) : readInto$12(r, v.tags));
-  v.utf8Tags = (v.utf8Tags == null ? read$13(r) : readInto$13(r, v.utf8Tags));
+  v.gaps = (v.gaps == null ? read$19(r) : readInto$19(r, v.gaps));
+  v.names = (v.names == null ? read$20(r) : readInto$20(r, v.names));
+  v.tags = (v.tags == null ? read$21(r) : readInto$21(r, v.tags));
+  v.utf8Tags = (v.utf8Tags == null ? read$22(r) : readInto$22(r, v.utf8Tags));
   v.pair = [r.i32(), r.string()];
   v.entry = [r.string(), r.i32()];
   v.maybe = (r.present() ? r.i32() : null);
@@ -566,16 +667,16 @@ function readBody$Holder(r: NinoReader, v: Holder): void {
 
 function writeBody$Holder(w: NinoWriter, v: Holder): void {
   IThingCodec.write(w, v.thing);
-  write$9(w, v.things);
+  write$18(w, v.things);
   writeRecursive(w, v.tree);
   if (v.inner === null || v.inner === undefined) w.u8(0); else { w.u8(1); writeOuter_Inner(w, v.inner); }
   if (v.leftItem === null || v.leftItem === undefined) w.u8(0); else { w.u8(1); writeShapes_Left_Item(w, v.leftItem); }
   if (v.rightItem === null || v.rightItem === undefined) w.u8(0); else { w.u8(1); writeShapes_Right_Item(w, v.rightItem); }
   w.i64(v.flags);
-  write$10(w, v.gaps);
-  write$11(w, v.names);
-  write$12(w, v.tags);
-  write$13(w, v.utf8Tags);
+  write$19(w, v.gaps);
+  write$20(w, v.names);
+  write$21(w, v.tags);
+  write$22(w, v.utf8Tags);
   w.i32(v.pair[0]); w.string(v.pair[1]);
   w.string(v.entry[0]); w.i32(v.entry[1]);
   if (v.maybe === null || v.maybe === undefined) w.u8(0); else { w.u8(1); w.i32(v.maybe); }
@@ -601,12 +702,12 @@ function writeHostHolder(w: NinoWriter, v: HostHolder): void {
 
 function readBody$HostHolder(r: NinoReader, v: HostHolder): void {
   v.leaves = readHostLeaves(r, r.take(64));
-  v.gaps = (v.gaps == null ? read$14(r) : readInto$14(r, v.gaps));
+  v.gaps = (v.gaps == null ? read$23(r) : readInto$23(r, v.gaps));
 }
 
 function writeBody$HostHolder(w: NinoWriter, v: HostHolder): void {
   writeHostLeaves(w, w.raw(64), v.leaves);
-  write$14(w, v.gaps);
+  write$23(w, v.gaps);
 }
 
 /** `Shapes.Generic.Keys<T>`. */
@@ -636,13 +737,13 @@ function writeKeys<T>(w: NinoWriter, v: Keys<T>, c: Keys$Codecs<T>): void {
 }
 
 function readBody$Keys<T>(r: NinoReader, v: Keys<T>, c: Keys$Codecs<T>): void {
-  v.set = (v.set == null ? read$15(r, c) : readInto$15(r, c, v.set));
-  v.byKey = (v.byKey == null ? read$16(r, c) : readInto$16(r, c, v.byKey));
+  v.set = (v.set == null ? read$24(r, c) : readInto$24(r, c, v.set));
+  v.byKey = (v.byKey == null ? read$25(r, c) : readInto$25(r, c, v.byKey));
 }
 
 function writeBody$Keys<T>(w: NinoWriter, v: Keys<T>, c: Keys$Codecs<T>): void {
-  write$15(w, v.set, c);
-  write$16(w, v.byKey, c);
+  write$24(w, v.set, c);
+  write$25(w, v.byKey, c);
 }
 
 /** `Shapes.Keywords`. */
@@ -748,7 +849,7 @@ function readBody$LongFields(r: NinoReader, v: LongFields): void {
   v.gaps = readForty_Gappy(r, at);
   v.dates = readForty_DateTime(r, at + 320);
   v.checklist = readChecklist(r, at + 640);
-  v.checklists = (v.checklists == null ? read$17(r) : readInto$17(r, v.checklists));
+  v.checklists = (v.checklists == null ? read$26(r) : readInto$26(r, v.checklists));
 }
 
 function writeBody$LongFields(w: NinoWriter, v: LongFields): void {
@@ -756,7 +857,7 @@ function writeBody$LongFields(w: NinoWriter, v: LongFields): void {
   writeForty_Gappy(w, at, v.gaps);
   writeForty_DateTime(w, at + 320, v.dates);
   writeChecklist(w, at + 640, v.checklist);
-  write$17(w, v.checklists);
+  write$26(w, v.checklists);
 }
 
 /** `Shapes.NinoGrid`. */
@@ -818,29 +919,29 @@ function writeNinoNullableArgs(w: NinoWriter, v: NinoNullableArgs): void {
 }
 
 function readBody$NinoNullableArgs(r: NinoReader, v: NinoNullableArgs): void {
-  v.enum = read$18(r);
-  v.enums = (v.enums == null ? read$19(r) : readInto$19(r, v.enums));
-  v.cell = read$20(r);
+  v.enum = read$27(r);
+  v.enums = (v.enums == null ? read$28(r) : readInto$28(r, v.enums));
+  v.cell = read$29(r);
   v.one = (v.one == null ? codec$5.read(r) : r.into(codec$5, v.one));
   v.wide = (v.wide == null ? codec$6.read(r) : r.into(codec$6, v.wide));
   v.array = (v.array == null ? codec$7.read(r) : r.into(codec$7, v.array));
   v.list = (v.list == null ? codec$8.read(r) : r.into(codec$8, v.list));
-  v.set = (v.set == null ? read$21(r) : readInto$21(r, v.set));
-  v.map = (v.map == null ? read$22(r) : readInto$22(r, v.map));
-  v.tuple = read$23(r);
+  v.set = (v.set == null ? read$30(r) : readInto$30(r, v.set));
+  v.map = (v.map == null ? read$31(r) : readInto$31(r, v.map));
+  v.tuple = read$32(r);
 }
 
 function writeBody$NinoNullableArgs(w: NinoWriter, v: NinoNullableArgs): void {
-  write$18(w, v.enum);
-  write$19(w, v.enums);
-  write$20(w, v.cell);
+  write$27(w, v.enum);
+  write$28(w, v.enums);
+  write$29(w, v.cell);
   codec$5.write(w, v.one);
   codec$6.write(w, v.wide);
   codec$7.write(w, v.array);
   codec$8.write(w, v.list);
-  write$21(w, v.set);
-  write$22(w, v.map);
-  write$23(w, v.tuple);
+  write$30(w, v.set);
+  write$31(w, v.map);
+  write$32(w, v.tuple);
 }
 
 /** `Shapes.NinoNullableRaw`. */
@@ -862,12 +963,12 @@ function writeNinoNullableRaw(w: NinoWriter, v: NinoNullableRaw): void {
 
 function readBody$NinoNullableRaw(r: NinoReader, v: NinoNullableRaw): void {
   v.one = readHoldsNinoNullable(r, r.take(12));
-  v.many = (v.many == null ? read$24(r) : readInto$24(r, v.many));
+  v.many = (v.many == null ? read$33(r) : readInto$33(r, v.many));
 }
 
 function writeBody$NinoNullableRaw(w: NinoWriter, v: NinoNullableRaw): void {
   writeHoldsNinoNullable(w, w.raw(12), v.one);
-  write$24(w, v.many);
+  write$33(w, v.many);
 }
 
 /** `Shapes.NinoNullableRawWide`. */
@@ -889,12 +990,12 @@ function writeNinoNullableRawWide(w: NinoWriter, v: NinoNullableRawWide): void {
 
 function readBody$NinoNullableRawWide(r: NinoReader, v: NinoNullableRawWide): void {
   v.one = readHoldsWideNinoNullable(r, r.take(40));
-  v.many = (v.many == null ? read$25(r) : readInto$25(r, v.many));
+  v.many = (v.many == null ? read$34(r) : readInto$34(r, v.many));
 }
 
 function writeBody$NinoNullableRawWide(w: NinoWriter, v: NinoNullableRawWide): void {
   writeHoldsWideNinoNullable(w, w.raw(40), v.one);
-  write$25(w, v.many);
+  write$34(w, v.many);
 }
 
 /** `Shapes.Generic.Node<T>`. */
@@ -974,15 +1075,15 @@ function writeNullableGrids(w: NinoWriter, v: NullableGrids): void {
 }
 
 function readBody$NullableGrids(r: NinoReader, v: NullableGrids): void {
-  v.grid = read$26(r, v.grid);
-  v.cube = read$27(r, v.cube);
-  v.cells = read$28(r, v.cells);
+  v.grid = read$35(r, v.grid);
+  v.cube = read$36(r, v.cube);
+  v.cells = read$37(r, v.cells);
 }
 
 function writeBody$NullableGrids(w: NinoWriter, v: NullableGrids): void {
-  write$26(w, v.grid);
-  write$27(w, v.cube);
-  write$28(w, v.cells);
+  write$35(w, v.grid);
+  write$36(w, v.cube);
+  write$37(w, v.cells);
 }
 
 /** `Shapes.NullableSlots`. */
@@ -1021,31 +1122,31 @@ function writeNullableSlots(w: NinoWriter, v: NullableSlots): void {
 }
 
 function readBody$NullableSlots(r: NinoReader, v: NullableSlots): void {
-  v.queue = (v.queue == null ? read$29(r) : readInto$29(r, v.queue));
-  v.stack = (v.stack == null ? read$30(r) : readInto$30(r, v.stack));
-  v.linked = (v.linked == null ? read$31(r) : readInto$31(r, v.linked));
-  v.sorted = (v.sorted == null ? read$32(r) : readInto$32(r, v.sorted));
-  v.readOnly = (v.readOnly == null ? read$33(r) : readInto$33(r, v.readOnly));
-  v.nested = (v.nested == null ? read$34(r) : readInto$34(r, v.nested));
+  v.queue = (v.queue == null ? read$38(r) : readInto$38(r, v.queue));
+  v.stack = (v.stack == null ? read$39(r) : readInto$39(r, v.stack));
+  v.linked = (v.linked == null ? read$40(r) : readInto$40(r, v.linked));
+  v.sorted = (v.sorted == null ? read$41(r) : readInto$41(r, v.sorted));
+  v.readOnly = (v.readOnly == null ? read$42(r) : readInto$42(r, v.readOnly));
+  v.nested = (v.nested == null ? read$43(r) : readInto$43(r, v.nested));
   v.boxedSet = (v.boxedSet == null ? codec$2.read(r) : r.into(codec$2, v.boxedSet));
   v.boxedNested = (v.boxedNested == null ? codec$3.read(r) : r.into(codec$3, v.boxedNested));
-  v.map = (v.map == null ? read$35(r) : readInto$35(r, v.map));
+  v.map = (v.map == null ? read$44(r) : readInto$44(r, v.map));
   v.boxedMap = (v.boxedMap == null ? codec$4.read(r) : r.into(codec$4, v.boxedMap));
-  v.tuples = (v.tuples == null ? read$36(r) : readInto$36(r, v.tuples));
+  v.tuples = (v.tuples == null ? read$45(r) : readInto$45(r, v.tuples));
 }
 
 function writeBody$NullableSlots(w: NinoWriter, v: NullableSlots): void {
-  write$29(w, v.queue);
-  write$30(w, v.stack);
-  write$31(w, v.linked);
-  write$32(w, v.sorted);
-  write$33(w, v.readOnly);
-  write$34(w, v.nested);
+  write$38(w, v.queue);
+  write$39(w, v.stack);
+  write$40(w, v.linked);
+  write$41(w, v.sorted);
+  write$42(w, v.readOnly);
+  write$43(w, v.nested);
   codec$2.write(w, v.boxedSet);
   codec$3.write(w, v.boxedNested);
-  write$35(w, v.map);
+  write$44(w, v.map);
   codec$4.write(w, v.boxedMap);
-  write$36(w, v.tuples);
+  write$45(w, v.tuples);
 }
 
 /** `Shapes.Generic.Open<T>`. */
@@ -1113,12 +1214,12 @@ function writeOpenHolder<T>(w: NinoWriter, v: OpenHolder<T>, c: OpenHolder$Codec
 
 function readBody$OpenHolder<T>(r: NinoReader, v: OpenHolder<T>, c: OpenHolder$Codecs<T>): void {
   v.inner = (v.inner == null ? c.s0.read(r) : r.into(c.s0, v.inner));
-  v.all = (v.all == null ? read$37(r, c) : readInto$37(r, c, v.all));
+  v.all = (v.all == null ? read$46(r, c) : readInto$46(r, c, v.all));
 }
 
 function writeBody$OpenHolder<T>(w: NinoWriter, v: OpenHolder<T>, c: OpenHolder$Codecs<T>): void {
   c.s0.write(w, v.inner);
-  write$37(w, v.all, c);
+  write$46(w, v.all, c);
 }
 
 /** `Shapes.Generic.OpenHolderUse`. */
@@ -1211,6 +1312,39 @@ function writeBody$OpenUse(w: NinoWriter, v: OpenUse): void {
   slot$0.write(w, v.open);
 }
 
+/** `Shapes.OrchardHolder`. */
+export class OrchardHolder {
+  orchard: ([Orchard | null, number])[] | null = null;
+}
+
+function readOrchardHolder(r: NinoReader, v: OrchardHolder = new OrchardHolder()): OrchardHolder {
+  const depth = r.depth;
+  if (depth >= 128) return r.defer(v, readBody$OrchardHolder);
+  r.depth = depth + 1;
+  readBody$OrchardHolder(r, v);
+  r.exitBody(depth);
+  return v;
+}
+
+function writeOrchardHolder(w: NinoWriter, v: OrchardHolder): void {
+  const depth = w.depth;
+  if (depth >= 128) {
+    w.defer(v, writeBody$OrchardHolder);
+    return;
+  }
+  w.depth = depth + 1;
+  writeBody$OrchardHolder(w, v);
+  w.exitBody(depth);
+}
+
+function readBody$OrchardHolder(r: NinoReader, v: OrchardHolder): void {
+  v.orchard = (v.orchard == null ? read$47(r) : readInto$47(r, v.orchard));
+}
+
+function writeBody$OrchardHolder(w: NinoWriter, v: OrchardHolder): void {
+  write$47(w, v.orchard);
+}
+
 /** `Shapes.Outer+Inner`. */
 export class Outer_Inner {
   value: number = 0;
@@ -1266,18 +1400,18 @@ function writePicks(w: NinoWriter, v: Picks): void {
 
 function readBody$Picks(r: NinoReader, v: Picks): void {
   v.pick = readPick(r);
-  v.many = (v.many == null ? read$38(r) : readInto$38(r, v.many));
+  v.many = (v.many == null ? read$48(r) : readInto$48(r, v.many));
   v.measure = readMeasure(r);
-  v.byNumber = (v.byNumber == null ? read$39(r) : readInto$39(r, v.byNumber));
-  v.grid = read$40(r, v.grid);
+  v.byNumber = (v.byNumber == null ? read$49(r) : readInto$49(r, v.byNumber));
+  v.grid = read$50(r, v.grid);
 }
 
 function writeBody$Picks(w: NinoWriter, v: Picks): void {
   writePick(w, v.pick);
-  write$38(w, v.many);
+  write$48(w, v.many);
   writeMeasure(w, v.measure);
-  write$39(w, v.byNumber);
-  write$40(w, v.grid);
+  write$49(w, v.byNumber);
+  write$50(w, v.grid);
 }
 
 /** `Shapes.Renamed`. */
@@ -1513,12 +1647,12 @@ function writeStrides(w: NinoWriter, v: Strides): void {
 }
 
 function readBody$Strides(r: NinoReader, v: Strides): void {
-  v.cells = (v.cells == null ? read$33(r) : readInto$33(r, v.cells));
+  v.cells = (v.cells == null ? read$42(r) : readInto$42(r, v.cells));
   v.boxed = (v.boxed == null ? codec$1.read(r) : r.into(codec$1, v.boxed));
 }
 
 function writeBody$Strides(w: NinoWriter, v: Strides): void {
-  write$33(w, v.cells);
+  write$42(w, v.cells);
   codec$1.write(w, v.boxed);
 }
 
@@ -1668,13 +1802,13 @@ function readBody$Uses(r: NinoReader, v: Uses): void {
   v.pair = (v.pair == null ? codec$13.read(r) : r.into(codec$13, v.pair));
   v.nested = (v.nested == null ? codec$14.read(r) : r.into(codec$14, v.nested));
   v.mixed = (v.mixed == null ? codec$16.read(r) : r.into(codec$16, v.mixed));
-  v.boxes = (v.boxes == null ? read$41(r) : readInto$41(r, v.boxes));
+  v.boxes = (v.boxes == null ? read$51(r) : readInto$51(r, v.boxes));
   v.bag = (v.bag == null ? codec$17.read(r) : r.into(codec$17, v.bag));
   v.chain = (v.chain == null ? codec$18.read(r) : r.into(codec$18, v.chain));
   v.thing = (v.thing == null ? codec$19.read(r) : r.into(codec$19, v.thing));
   v.array = (v.array == null ? codec$20.read(r) : r.into(codec$20, v.array));
   v.complex = (v.complex == null ? codec$21.read(r) : r.into(codec$21, v.complex));
-  v.pairs = (v.pairs == null ? read$42(r) : readInto$42(r, v.pairs));
+  v.pairs = (v.pairs == null ? read$52(r) : readInto$52(r, v.pairs));
   v.raw = (v.raw == null ? codec$23.read(r) : r.into(codec$23, v.raw));
   v.tuple = (v.tuple == null ? codec$24.read(r) : r.into(codec$24, v.tuple));
   v.maybe = (v.maybe == null ? codec$25.read(r) : r.into(codec$25, v.maybe));
@@ -1690,13 +1824,13 @@ function writeBody$Uses(w: NinoWriter, v: Uses): void {
   codec$13.write(w, v.pair);
   codec$14.write(w, v.nested);
   codec$16.write(w, v.mixed);
-  write$41(w, v.boxes);
+  write$51(w, v.boxes);
   codec$17.write(w, v.bag);
   codec$18.write(w, v.chain);
   codec$19.write(w, v.thing);
   codec$20.write(w, v.array);
   codec$21.write(w, v.complex);
-  write$42(w, v.pairs);
+  write$52(w, v.pairs);
   codec$23.write(w, v.raw);
   codec$24.write(w, v.tuple);
   codec$25.write(w, v.maybe);
@@ -1728,18 +1862,18 @@ function readAssorted(r: NinoReader): Assorted | null {
   if (id === 0) return null;
   switch (id) {
     case -1027350720: {
-      return read$43(r);
+      return read$53(r);
     }
     case -619680033: {
       return readShapes_Left_Mark(r, r.take(2));
     }
     case -777101702: {
-      const value = read$44(r);
+      const value = read$54(r);
       if (value === null) throw r.invalidCase(id);
       return { case: "MarkArray", value };
     }
     case 1676983964: {
-      return { case: "KeyValuePairByteSuit", value: read$45(r) };
+      return { case: "KeyValuePairByteSuit", value: read$55(r) };
     }
     case -65934901: {
       const value = r.string();
@@ -1774,7 +1908,7 @@ function writeAssorted(w: NinoWriter, v: Assorted | null): void {
     switch (v.case) {
       case "MarkArray": {
         w.i32(-777101702);
-        write$44(w, v.value);
+        write$54(w, v.value);
         break;
       }
       case "KeyValuePairByteSuit": {
@@ -1858,12 +1992,12 @@ function readMeasure(r: NinoReader): Measure | null {
       return { case: "Double", value: r.f64() };
     }
     case -217079013: {
-      const value = read$46(r);
+      const value = read$56(r);
       if (value === null) throw r.invalidCase(id);
       return value;
     }
     case -1803246716: {
-      const value = read$47(r);
+      const value = read$57(r);
       if (value === null) throw r.invalidCase(id);
       return { case: "ListString", value };
     }
@@ -1884,7 +2018,7 @@ function writeMeasure(w: NinoWriter, v: Measure | null): void {
   }
   else if (Array.isArray(v)) {
     w.i32(-217079013);
-    write$46(w, v);
+    write$56(w, v);
   }
   else {
     switch (v.case) {
@@ -1896,7 +2030,7 @@ function writeMeasure(w: NinoWriter, v: Measure | null): void {
       }
       case "ListString": {
         w.i32(-1803246716);
-        write$47(w, v.value);
+        write$57(w, v.value);
         break;
       }
       default:
@@ -2053,7 +2187,7 @@ export class Recursive {
 function readRecursive(r: NinoReader, v: Recursive = new Recursive()): Recursive {
   r.enterStruct();
   v.value = r.i32();
-  v.children = (v.children == null ? read$48(r) : readInto$48(r, v.children));
+  v.children = (v.children == null ? read$58(r) : readInto$58(r, v.children));
   r.exitStruct();
   return v;
 }
@@ -2061,7 +2195,7 @@ function readRecursive(r: NinoReader, v: Recursive = new Recursive()): Recursive
 function writeRecursive(w: NinoWriter, v: Recursive): void {
   w.enterStruct();
   w.i32(v.value);
-  write$48(w, v.children);
+  write$58(w, v.children);
   w.exitStruct();
 }
 
@@ -2116,7 +2250,7 @@ function readRingCase(r: NinoReader): RingCase | null {
       return value;
     }
     case 1932389882: {
-      const value = read$49(r);
+      const value = read$59(r);
       if (value === null) throw r.invalidCase(id);
       return value;
     }
@@ -2142,7 +2276,7 @@ function writeRingCase(w: NinoWriter, v: RingCase | null): void {
   }
   else if (Array.isArray(v)) {
     w.i32(1932389882);
-    write$49(w, v);
+    write$59(w, v);
   }
   else if (typeof v === "string") {
     w.i32(-65934901);
@@ -2242,22 +2376,14 @@ function writeUnsealedSlot(w: NinoWriter, v: UnsealedSlot): void {
 /** `Shapes.Forest`, a collection of itself: no class body counts its nesting, so each level is counted. */
 export type Forest = (Forest | null)[];
 
-function readForest(r: NinoReader): Forest | null {
-  r.enterStruct();
-  const v = read$8(r);
-  r.exitStruct();
-  return v;
-}
-
-function writeForest(w: NinoWriter, v: Forest | null): void {
-  w.enterStruct();
-  write$8(w, v);
-  w.exitStruct();
-}
+/** `Shapes.Orchard`, a collection of itself: no class body counts its nesting, so each level is counted. */
+export type Orchard = ([Orchard | null, number])[];
 
 types.add(-106962546, AssortedHolder, readAssortedHolder, writeAssortedHolder);
 types.add(-272415718, BasedInt, readBasedInt, writeBasedInt);
+types.add(1882180631, DateKeys, readDateKeys, writeDateKeys);
 types.add(334101194, Empty, readEmpty, writeEmpty);
+types.add(343604555, FloatBits, readFloatBits, writeFloatBits);
 types.add(-324129149, FloatKeys, readFloatKeys, writeFloatKeys);
 types.add(-1501847810, ForestHolder, readForestHolder, writeForestHolder);
 types.add(-2101740608, Gappy, (r) => readGappy(r, r.take(8)), (w, v) => writeGappy(w, w.raw(8), v));
@@ -2276,6 +2402,7 @@ types.add(988871401, NullableSlots, readNullableSlots, writeNullableSlots);
 types.add(-1638490777, OpenHolderUse, readOpenHolderUse, writeOpenHolderUse);
 types.add(-1491772685, OpenLink, readOpenLink, writeOpenLink);
 types.add(-91676345, OpenUse, readOpenUse, writeOpenUse);
+types.add(-1908801034, OrchardHolder, readOrchardHolder, writeOrchardHolder);
 types.add(1480308595, Outer_Inner, readOuter_Inner, writeOuter_Inner);
 types.add(-2134742284, PickPair, (r) => readPickPair(r, r.take(8)), (w, v) => writePickPair(w, w.reserve(8), v));
 types.add(60581597, Picks, readPicks, writePicks);
@@ -2326,12 +2453,26 @@ export const BasedIntCodec: NinoCodec<BasedInt | null> = {
   },
   readInto: (r, v) => (r.present() ? (v == null ? readBasedInt(r) : readBasedInt(r, v!)) : null),
 };
+export const DateKeysCodec: NinoCodec<DateKeys | null> = {
+  read: (r) => (r.present() ? readDateKeys(r) : null),
+  write: (w, v) => {
+    if (v === null || v === undefined) w.u8(0); else { w.u8(1); writeDateKeys(w, v); }
+  },
+  readInto: (r, v) => (r.present() ? (v == null ? readDateKeys(r) : readDateKeys(r, v!)) : null),
+};
 export const EmptyCodec: NinoCodec<Empty | null> = {
   read: (r) => (r.present() ? readEmpty(r) : null),
   write: (w, v) => {
     if (v === null || v === undefined) w.u8(0); else { w.u8(1); writeEmpty(w, v); }
   },
   readInto: (r, v) => (r.present() ? (v == null ? readEmpty(r) : readEmpty(r, v!)) : null),
+};
+export const FloatBitsCodec: NinoCodec<FloatBits | null> = {
+  read: (r) => (r.present() ? readFloatBits(r) : null),
+  write: (w, v) => {
+    if (v === null || v === undefined) w.u8(0); else { w.u8(1); writeFloatBits(w, v); }
+  },
+  readInto: (r, v) => (r.present() ? (v == null ? readFloatBits(r) : readFloatBits(r, v!)) : null),
 };
 export const FloatKeysCodec: NinoCodec<FloatKeys | null> = {
   read: (r) => (r.present() ? readFloatKeys(r) : null),
@@ -2524,6 +2665,13 @@ export const OpenUseCodec: NinoCodec<OpenUse | null> = {
     if (v === null || v === undefined) w.u8(0); else { w.u8(1); writeOpenUse(w, v); }
   },
   readInto: (r, v) => (r.present() ? (v == null ? readOpenUse(r) : readOpenUse(r, v!)) : null),
+};
+export const OrchardHolderCodec: NinoCodec<OrchardHolder | null> = {
+  read: (r) => (r.present() ? readOrchardHolder(r) : null),
+  write: (w, v) => {
+    if (v === null || v === undefined) w.u8(0); else { w.u8(1); writeOrchardHolder(w, v); }
+  },
+  readInto: (r, v) => (r.present() ? (v == null ? readOrchardHolder(r) : readOrchardHolder(r, v!)) : null),
 };
 export const Outer_InnerCodec: NinoCodec<Outer_Inner | null> = {
   read: (r) => (r.present() ? readOuter_Inner(r) : null),
@@ -2937,14 +3085,14 @@ const slot$1: NinoCodec<Open<bigint> | null> = {
 };
 
 const codec$0 = LabelledCodec<number>({ read: (r) => r.i32(), write: (w, v) => { w.i32(v); } });
-const codec$1 = BoxCodec<NullableSlot<TupleCell>[] | null>({ read: (r) => read$33(r), write: (w, v) => { write$33(w, v); } });
-const codec$2 = BoxCodec<Set<NullableSlot<number>> | null>({ read: (r) => read$32(r), write: (w, v) => { write$32(w, v); } });
-const codec$3 = BoxCodec<(Set<NullableSlot<bigint>> | null)[] | null>({ read: (r) => read$51(r), write: (w, v) => { write$51(w, v); } });
-const codec$4 = BoxCodec<Map<number, bigint | null> | null>({ read: (r) => read$35(r), write: (w, v) => { write$35(w, v); } });
-const codec$5 = BoxCodec<NinoNullable<number>>({ read: (r) => read$52(r), write: (w, v) => { write$52(w, v); } });
-const codec$6 = BoxCodec<NinoNullable<string>>({ read: (r) => read$53(r), write: (w, v) => { write$53(w, v); } });
-const codec$7 = BoxCodec<NinoNullable<TupleCell>[] | null>({ read: (r) => read$54(r), write: (w, v) => { write$54(w, v); } });
-const codec$8 = BoxCodec<NinoNullable<bigint>[] | null>({ read: (r) => read$55(r), write: (w, v) => { write$55(w, v); } });
+const codec$1 = BoxCodec<NullableSlot<TupleCell>[] | null>({ read: (r) => read$42(r), write: (w, v) => { write$42(w, v); } });
+const codec$2 = BoxCodec<Set<NullableSlot<number>> | null>({ read: (r) => read$41(r), write: (w, v) => { write$41(w, v); } });
+const codec$3 = BoxCodec<(Set<NullableSlot<bigint>> | null)[] | null>({ read: (r) => read$61(r), write: (w, v) => { write$61(w, v); } });
+const codec$4 = BoxCodec<Map<number, bigint | null> | null>({ read: (r) => read$44(r), write: (w, v) => { write$44(w, v); } });
+const codec$5 = BoxCodec<NinoNullable<number>>({ read: (r) => read$62(r), write: (w, v) => { write$62(w, v); } });
+const codec$6 = BoxCodec<NinoNullable<string>>({ read: (r) => read$63(r), write: (w, v) => { write$63(w, v); } });
+const codec$7 = BoxCodec<NinoNullable<TupleCell>[] | null>({ read: (r) => read$64(r), write: (w, v) => { write$64(w, v); } });
+const codec$8 = BoxCodec<NinoNullable<bigint>[] | null>({ read: (r) => read$65(r), write: (w, v) => { write$65(w, v); } });
 const codec$9 = BoxCodec<bigint>({ read: (r) => r.i64(), write: (w, v) => { w.i64(v); } });
 const codec$10 = KeysCodec<Box<bigint> | null>(codec$9);
 const codec$11 = BoxCodec<number>({ read: (r) => r.i32(), write: (w, v) => { w.i32(v); } });
@@ -2956,13 +3104,13 @@ const codec$16 = BoxCodec<Pair<string | null, Gappy>>(codec$15);
 const codec$17 = BagCodec<Box<bigint> | null>(codec$9);
 const codec$18 = NodeCodec<string | null>({ read: (r) => r.string(), write: (w, v) => { w.string(v); } });
 const codec$19 = BoxCodec<IThing | null>({ read: (r) => IThingCodec.read(r), write: (w, v) => { IThingCodec.write(w, v); } });
-const codec$20 = BoxCodec<number[] | null>({ read: (r) => read$46(r), write: (w, v) => { write$46(w, v); } });
-const codec$21 = PairCodec<Box<number> | null, Map<number, string | null> | null>(codec$11, { read: (r) => read$11(r), write: (w, v) => { write$11(w, v); } });
+const codec$20 = BoxCodec<number[] | null>({ read: (r) => read$56(r), write: (w, v) => { write$56(w, v); } });
+const codec$21 = PairCodec<Box<number> | null, Map<number, string | null> | null>(codec$11, { read: (r) => read$20(r), write: (w, v) => { write$20(w, v); } });
 const codec$22 = PairCodec<number, number>({ read: (r) => r.i32(), write: (w, v) => { w.i32(v); } }, { read: (r) => r.i32(), write: (w, v) => { w.i32(v); } });
 const codec$23 = RawPairCodec<number>({ read: (r) => r.i32(), write: (w, v) => { w.i32(v); } });
 const codec$24 = BoxCodec<[number, string | null]>({ read: (r) => [r.i32(), r.string()], write: (w, v) => { w.i32(v[0]); w.string(v[1]); } });
 const codec$25 = BoxCodec<number | null>({ read: (r) => (r.present() ? r.i32() : null), write: (w, v) => { if (v === null || v === undefined) w.u8(0); else { w.u8(1); w.i32(v); } } });
-const codec$26 = BoxCodec<Set<string | null> | null>({ read: (r) => read$12(r), write: (w, v) => { write$12(w, v); } });
+const codec$26 = BoxCodec<Set<string | null> | null>({ read: (r) => read$21(r), write: (w, v) => { write$21(w, v); } });
 const codec$27 = KeysCodec<number>({ read: (r) => r.i32(), write: (w, v) => { w.i32(v); } });
 const codec$28 = KeysCodec<string | null>({ read: (r) => r.string(), write: (w, v) => { w.string(v); } });
 const codec$29 = OpenHolderCodec<bigint>({ read: (r) => r.i64(), write: (w, v) => { w.i64(v); } }, slot$1);
@@ -2985,7 +3133,9 @@ export function ninoCodecOf(name: string): NinoCodec<unknown> | undefined {
     case "Shapes.Assorted": return AssortedCodec;
     case "Shapes.AssortedHolder": return AssortedHolderCodec;
     case "Shapes.Generic.BasedInt": return BasedIntCodec;
+    case "Shapes.DateKeys": return DateKeysCodec;
     case "Shapes.Empty": return EmptyCodec;
+    case "Shapes.FloatBits": return FloatBitsCodec;
     case "Shapes.FloatKeys": return FloatKeysCodec;
     case "Shapes.ForestHolder": return ForestHolderCodec;
     case "Shapes.Gappy": return GappyCodec;
@@ -3006,6 +3156,7 @@ export function ninoCodecOf(name: string): NinoCodec<unknown> | undefined {
     case "Shapes.Generic.OpenHolderUse": return OpenHolderUseCodec;
     case "Shapes.OpenLink": return OpenLinkCodec;
     case "Shapes.Generic.OpenUse": return OpenUseCodec;
+    case "Shapes.OrchardHolder": return OrchardHolderCodec;
     case "Shapes.Outer+Inner": return Outer_InnerCodec;
     case "Shapes.Pick": return PickCodec;
     case "Shapes.PickPair": return PickPairCodec;
@@ -3048,13 +3199,59 @@ function write$0(w: NinoWriter, at: number, values: readonly boolean[]): void {
   }
 }
 
-function read$1(r: NinoReader, at: number, values: Date[]): Date[] {
+function read$1(r: NinoReader, at: number, values: Float32Array): Float32Array {
+  if (values?.length !== 3) values = new Float32Array(3);
+  let nan = 0;
+  for (let i = 0; i < 3; i++, at += 4) {
+    const value = r.view.getFloat32(at, true);
+    values[i] = value;
+    nan += value - value;
+  }
+  if (nan !== 0) r.numbersAt(at - values.byteLength, values);
+  return values;
+}
+
+function read$2(r: NinoReader, at: number, values: Float64Array): Float64Array {
+  if (values?.length !== 2) values = new Float64Array(2);
+  let nan = 0;
+  for (let i = 0; i < 2; i++, at += 8) {
+    const value = r.view.getFloat64(at, true);
+    values[i] = value;
+    nan += value - value;
+  }
+  if (nan !== 0) r.numbersAt(at - values.byteLength, values);
+  return values;
+}
+
+function write$1(w: NinoWriter, at: number, values: Float32Array): void {
+  if (values.length !== 3) throw w.wrongLength(values.length, 3);
+  let nan = 0;
+  for (let i = 0; i < 3; i++, at += 4) {
+    const value = values[i];
+    nan += value - value;
+    w.view.setFloat32(at, value, true);
+  }
+  if (nan !== 0) w.numbersAt(at - values.byteLength, values);
+}
+
+function write$2(w: NinoWriter, at: number, values: Float64Array): void {
+  if (values.length !== 2) throw w.wrongLength(values.length, 2);
+  let nan = 0;
+  for (let i = 0; i < 2; i++, at += 8) {
+    const value = values[i];
+    nan += value - value;
+    w.view.setFloat64(at, value, true);
+  }
+  if (nan !== 0) w.numbersAt(at - values.byteLength, values);
+}
+
+function read$3(r: NinoReader, at: number, values: Date[]): Date[] {
   if (values?.length !== 40) values = new Array<Date>(40);
   for (let i = 0; i < 40; i++, at += 8) values[i] = r.dateTimeAt(at);
   return values;
 }
 
-function write$1(w: NinoWriter, at: number, values: readonly Date[]): void {
+function write$3(w: NinoWriter, at: number, values: readonly Date[]): void {
   if (values.length !== 40) throw w.wrongLength(values.length, 40);
   for (let i = 0; i < 40; i++, at += 8) {
     const value = values[i];
@@ -3062,13 +3259,13 @@ function write$1(w: NinoWriter, at: number, values: readonly Date[]): void {
   }
 }
 
-function read$2(r: NinoReader, at: number, values: Gappy[]): Gappy[] {
+function read$4(r: NinoReader, at: number, values: Gappy[]): Gappy[] {
   if (values?.length !== 40) values = new Array<Gappy>(40);
   for (let i = 0; i < 40; i++, at += 8) values[i] = readGappy(r, at);
   return values;
 }
 
-function write$2(w: NinoWriter, at: number, values: readonly Gappy[]): void {
+function write$4(w: NinoWriter, at: number, values: readonly Gappy[]): void {
   if (values.length !== 40) throw w.wrongLength(values.length, 40);
   for (let i = 0; i < 40; i++, at += 8) {
     const value = values[i];
@@ -3076,7 +3273,18 @@ function write$2(w: NinoWriter, at: number, values: readonly Gappy[]): void {
   }
 }
 
-function read$3(r: NinoReader): (Assorted | null)[] | null {
+function read$5(r: NinoReader, at: number, values: Float32Array): Float32Array {
+  if (values?.length !== 40) values = new Float32Array(40);
+  r.numbersAt(at, values);
+  return values;
+}
+
+function write$5(w: NinoWriter, at: number, values: Float32Array): void {
+  if (values.length !== 40) throw w.wrongLength(values.length, 40);
+  w.numbersAt(at, values);
+}
+
+function read$6(r: NinoReader): (Assorted | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Assorted | null>(r.capacity(length));
@@ -3084,7 +3292,7 @@ function read$3(r: NinoReader): (Assorted | null)[] | null {
   return values;
 }
 
-function readInto$3(r: NinoReader, cur: (Assorted | null)[]): (Assorted | null)[] | null {
+function readInto$6(r: NinoReader, cur: (Assorted | null)[]): (Assorted | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3093,7 +3301,7 @@ function readInto$3(r: NinoReader, cur: (Assorted | null)[]): (Assorted | null)[
   return values;
 }
 
-function write$3(w: NinoWriter, values: readonly (Assorted | null)[] | null): void {
+function write$6(w: NinoWriter, values: readonly (Assorted | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3105,7 +3313,7 @@ function write$3(w: NinoWriter, values: readonly (Assorted | null)[] | null): vo
   }
 }
 
-function read$4<T>(r: NinoReader, c: Bag$Codecs<T>): T[] | null {
+function read$7<T>(r: NinoReader, c: Bag$Codecs<T>): T[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<T>(r.capacity(length));
@@ -3113,7 +3321,7 @@ function read$4<T>(r: NinoReader, c: Bag$Codecs<T>): T[] | null {
   return values;
 }
 
-function readInto$4<T>(r: NinoReader, c: Bag$Codecs<T>, cur: T[]): T[] | null {
+function readInto$7<T>(r: NinoReader, c: Bag$Codecs<T>, cur: T[]): T[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3122,7 +3330,7 @@ function readInto$4<T>(r: NinoReader, c: Bag$Codecs<T>, cur: T[]): T[] | null {
   return values;
 }
 
-function read$5<T>(r: NinoReader, c: Bag$Codecs<T>): Map<string | null, T> | null {
+function read$8<T>(r: NinoReader, c: Bag$Codecs<T>): Map<string | null, T> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<string | null, T>();
@@ -3135,7 +3343,7 @@ function read$5<T>(r: NinoReader, c: Bag$Codecs<T>): Map<string | null, T> | nul
   return map;
 }
 
-function readInto$5<T>(r: NinoReader, c: Bag$Codecs<T>, cur: Map<string | null, T>): Map<string | null, T> | null {
+function readInto$8<T>(r: NinoReader, c: Bag$Codecs<T>, cur: Map<string | null, T>): Map<string | null, T> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -3149,7 +3357,7 @@ function readInto$5<T>(r: NinoReader, c: Bag$Codecs<T>, cur: Map<string | null, 
   return map;
 }
 
-function read$6<T>(r: NinoReader, c: Bag$Codecs<T>): (Box<T> | null)[] | null {
+function read$9<T>(r: NinoReader, c: Bag$Codecs<T>): (Box<T> | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Box<T> | null>(r.capacity(length));
@@ -3157,7 +3365,7 @@ function read$6<T>(r: NinoReader, c: Bag$Codecs<T>): (Box<T> | null)[] | null {
   return values;
 }
 
-function readInto$6<T>(r: NinoReader, c: Bag$Codecs<T>, cur: (Box<T> | null)[]): (Box<T> | null)[] | null {
+function readInto$9<T>(r: NinoReader, c: Bag$Codecs<T>, cur: (Box<T> | null)[]): (Box<T> | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3166,7 +3374,7 @@ function readInto$6<T>(r: NinoReader, c: Bag$Codecs<T>, cur: (Box<T> | null)[]):
   return values;
 }
 
-function write$4<T>(w: NinoWriter, values: readonly T[] | null, c: Bag$Codecs<T>): void {
+function write$7<T>(w: NinoWriter, values: readonly T[] | null, c: Bag$Codecs<T>): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3178,7 +3386,7 @@ function write$4<T>(w: NinoWriter, values: readonly T[] | null, c: Bag$Codecs<T>
   }
 }
 
-function write$5<T>(w: NinoWriter, map: ReadonlyMap<string | null, T> | null, c: Bag$Codecs<T>): void {
+function write$8<T>(w: NinoWriter, map: ReadonlyMap<string | null, T> | null, c: Bag$Codecs<T>): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -3191,7 +3399,7 @@ function write$5<T>(w: NinoWriter, map: ReadonlyMap<string | null, T> | null, c:
   }
 }
 
-function write$6<T>(w: NinoWriter, values: readonly (Box<T> | null)[] | null, c: Bag$Codecs<T>): void {
+function write$9<T>(w: NinoWriter, values: readonly (Box<T> | null)[] | null, c: Bag$Codecs<T>): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3203,7 +3411,223 @@ function write$6<T>(w: NinoWriter, values: readonly (Box<T> | null)[] | null, c:
   }
 }
 
-function read$7(r: NinoReader): Map<number, number> | null {
+function read$10(r: NinoReader): Map<Date, string | null> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const map = new Map<Date, string | null>();
+  const guard = r.dateTimeKeys(length);
+  for (let i = 0; i < length; i++) {
+    const key = r.dateTime();
+    map.set(guard.key(key, r.pos), r.string());
+  }
+  if (map.size !== length) throw r.duplicateKey();
+  return map;
+}
+
+function readInto$10(r: NinoReader, cur: Map<Date, string | null>): Map<Date, string | null> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const map = cur;
+  map.clear();
+  const guard = r.dateTimeKeys(length);
+  for (let i = 0; i < length; i++) {
+    const key = r.dateTime();
+    map.set(guard.key(key, r.pos), r.string());
+  }
+  if (map.size !== length) throw r.duplicateKey();
+  return map;
+}
+
+function read$11(r: NinoReader): Map<Date | null, string | null> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const map = new Map<Date | null, string | null>();
+  const guard = r.dateTimeKeys(length);
+  for (let i = 0; i < length; i++) {
+    const key = (r.present() ? r.dateTime() : null);
+    map.set(guard.key(key, r.pos), r.string());
+  }
+  if (map.size !== length) throw r.duplicateKey();
+  return map;
+}
+
+function readInto$11(r: NinoReader, cur: Map<Date | null, string | null>): Map<Date | null, string | null> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const map = cur;
+  map.clear();
+  const guard = r.dateTimeKeys(length);
+  for (let i = 0; i < length; i++) {
+    const key = (r.present() ? r.dateTime() : null);
+    map.set(guard.key(key, r.pos), r.string());
+  }
+  if (map.size !== length) throw r.duplicateKey();
+  return map;
+}
+
+function read$12(r: NinoReader): Map<Date, number> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const map = new Map<Date, number>();
+  const guard = r.dateTimeKeys(length);
+  for (let i = 0, at = r.take(length * 12); i < length; i++, at += 12) map.set(guard.key(r.dateTimeAt(at), at + 8), r.view.getInt32(at + 8, true));
+  if (map.size !== length) throw r.duplicateKey();
+  return map;
+}
+
+function readInto$12(r: NinoReader, cur: Map<Date, number>): Map<Date, number> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const map = cur;
+  map.clear();
+  const guard = r.dateTimeKeys(length);
+  for (let i = 0, at = r.take(length * 12); i < length; i++, at += 12) map.set(guard.key(r.dateTimeAt(at), at + 8), r.view.getInt32(at + 8, true));
+  if (map.size !== length) throw r.duplicateKey();
+  return map;
+}
+
+function read$13(r: NinoReader): Set<NullableSlot<Date>> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const values = new Set<NullableSlot<Date>>();
+  const guard = r.dateTimeKeys(length);
+  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values.add(guard.key((r.nullableSlotAt(at, 8, 16) ? r.dateTimeAt(at + 8) : null), at + 16));
+  if (values.size !== length) throw r.duplicateKey();
+  return values;
+}
+
+function readInto$13(r: NinoReader, cur: Set<NullableSlot<Date>>): Set<NullableSlot<Date>> | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const values = cur;
+  values.clear();
+  const guard = r.dateTimeKeys(length);
+  for (let i = 0, at = r.take(length * 16); i < length; i++, at += 16) values.add(guard.key((r.nullableSlotAt(at, 8, 16) ? r.dateTimeAt(at + 8) : null), at + 16));
+  if (values.size !== length) throw r.duplicateKey();
+  return values;
+}
+
+function write$10(w: NinoWriter, map: ReadonlyMap<Date, string | null> | null): void {
+  if (map === null || map === undefined) {
+    w.i32(-1);
+    return;
+  }
+  w.i32(map.size);
+  for (let keys = map.keys(), values = map.values(), i = map.size; i > 0; i--) {
+    const key = keys.next().value as Date, value = values.next().value as string | null;
+    w.dateTime(key);
+    w.string(value);
+  }
+}
+
+function write$11(w: NinoWriter, map: ReadonlyMap<Date | null, string | null> | null): void {
+  if (map === null || map === undefined) {
+    w.i32(-1);
+    return;
+  }
+  w.i32(map.size);
+  for (let keys = map.keys(), values = map.values(), i = map.size; i > 0; i--) {
+    const key = keys.next().value as Date | null, value = values.next().value as string | null;
+    if (key === null || key === undefined) w.u8(0); else { w.u8(1); w.dateTime(key); }
+    w.string(value);
+  }
+}
+
+function write$12(w: NinoWriter, map: ReadonlyMap<Date, number> | null): void {
+  if (map === null || map === undefined) {
+    w.i32(-1);
+    return;
+  }
+  w.i32(map.size);
+  let at = w.reserve(map.size * 12);
+  for (let keys = map.keys(), values = map.values(), i = map.size; i > 0; i--) {
+    const key = keys.next().value as Date, value = values.next().value as number;
+    w.dateTimeAt(at, key);
+    w.view.setInt32(at + 8, value, true);
+    at += 12;
+  }
+}
+
+function write$13(w: NinoWriter, values: ReadonlySet<NullableSlot<Date>> | null): void {
+  if (values === null || values === undefined) {
+    w.i32(-1);
+    return;
+  }
+  w.i32(values.size);
+  let at = w.raw(values.size * 16);
+  for (const value of values) {
+    if (value !== null && value !== undefined) { w.view.setUint8(at, 1); w.dateTimeAt(at + 8, value); }
+    at += 16;
+  }
+}
+
+function read$14(r: NinoReader): NinoGrid$<Float32Array> | null {
+  const shape = r.gridShape(2, 4);
+  if (shape === null) return null;
+  const { lengths, count } = shape;
+  if (count > 16) return { lengths, data: r.numbers(Float32Array, count)! };
+  const values = new Float32Array(count);
+  let at = r.take(count * 4);
+  let nan = 0;
+  for (let i = 0; i < count; i++, at += 4) {
+    const value = r.view.getFloat32(at, true);
+    values[i] = value;
+    nan += value - value;
+  }
+  if (nan !== 0) r.numbersAt(at - values.byteLength, values);
+  return { lengths, data: values };
+}
+
+function read$15(r: NinoReader): NinoGrid$<Float64Array> | null {
+  const shape = r.gridShape(2, 8);
+  if (shape === null) return null;
+  const { lengths, count } = shape;
+  if (count > 8) return { lengths, data: r.numbers(Float64Array, count)! };
+  const values = new Float64Array(count);
+  let at = r.take(count * 8);
+  let nan = 0;
+  for (let i = 0; i < count; i++, at += 8) {
+    const value = r.view.getFloat64(at, true);
+    values[i] = value;
+    nan += value - value;
+  }
+  if (nan !== 0) r.numbersAt(at - values.byteLength, values);
+  return { lengths, data: values };
+}
+
+function write$14(w: NinoWriter, grid: NinoGrid$<Float32Array> | null): void {
+  if (grid == null) { w.i32(-1); return; }
+  const values = grid.data;
+  w.gridShape(2, grid.lengths, values.length);
+  if (values.length > 16) { w.numberBlock(values); return; }
+  let at = w.reserve(values.length * 4);
+  let nan = 0;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    nan += value - value;
+    w.view.setFloat32(at, value, true);
+    at += 4;
+  }
+  if (nan !== 0) w.numbersAt(at - values.byteLength, values);
+}
+
+function write$15(w: NinoWriter, grid: NinoGrid$<Float64Array> | null): void {
+  if (grid == null) { w.i32(-1); return; }
+  const values = grid.data;
+  w.gridShape(2, grid.lengths, values.length);
+  if (values.length > 8) { w.numberBlock(values); return; }
+  let at = w.reserve(values.length * 8);
+  let nan = 0;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    nan += value - value;
+    w.view.setFloat64(at, value, true);
+    at += 8;
+  }
+  if (nan !== 0) w.numbersAt(at - values.byteLength, values);
+}
+
+function read$16(r: NinoReader): Map<number, number> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<number, number>();
@@ -3213,7 +3637,7 @@ function read$7(r: NinoReader): Map<number, number> | null {
   return map;
 }
 
-function readInto$7(r: NinoReader, cur: Map<number, number>): Map<number, number> | null {
+function readInto$16(r: NinoReader, cur: Map<number, number>): Map<number, number> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -3224,7 +3648,7 @@ function readInto$7(r: NinoReader, cur: Map<number, number>): Map<number, number
   return map;
 }
 
-function write$7(w: NinoWriter, map: ReadonlyMap<number, number> | null): void {
+function write$16(w: NinoWriter, map: ReadonlyMap<number, number> | null): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -3239,36 +3663,48 @@ function write$7(w: NinoWriter, map: ReadonlyMap<number, number> | null): void {
   }
 }
 
-function read$8(r: NinoReader): (Forest | null)[] | null {
+function read$17(r: NinoReader): (Forest | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Forest | null>(r.capacity(length));
-  for (let i = 0; i < length; i++) values[i] = readForest(r);
+  if (length !== 0) {
+    r.enterStruct();
+    for (let i = 0; i < length; i++) values[i] = read$17(r);
+    r.exitStruct();
+  }
   return values;
 }
 
-function readInto$8(r: NinoReader, cur: (Forest | null)[]): (Forest | null)[] | null {
+function readInto$17(r: NinoReader, cur: (Forest | null)[]): (Forest | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
-  for (let i = 0; i < length; i++) values[i] = readForest(r);
+  if (length !== 0) {
+    r.enterStruct();
+    for (let i = 0; i < length; i++) values[i] = read$17(r);
+    r.exitStruct();
+  }
   if (values.length !== length) values.length = length;
   return values;
 }
 
-function write$8(w: NinoWriter, values: readonly (Forest | null)[] | null): void {
+function write$17(w: NinoWriter, values: readonly (Forest | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
   }
   w.i32(values.length);
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i];
-    writeForest(w, value);
+  if (values.length !== 0) {
+    w.enterStruct();
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i];
+      write$17(w, value);
+    }
+    w.exitStruct();
   }
 }
 
-function read$9(r: NinoReader): (IThing | null)[] | null {
+function read$18(r: NinoReader): (IThing | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<IThing | null>(r.capacity(length));
@@ -3276,7 +3712,7 @@ function read$9(r: NinoReader): (IThing | null)[] | null {
   return values;
 }
 
-function readInto$9(r: NinoReader, cur: (IThing | null)[]): (IThing | null)[] | null {
+function readInto$18(r: NinoReader, cur: (IThing | null)[]): (IThing | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3285,7 +3721,7 @@ function readInto$9(r: NinoReader, cur: (IThing | null)[]): (IThing | null)[] | 
   return values;
 }
 
-function read$10(r: NinoReader): Gappy[] | null {
+function read$19(r: NinoReader): Gappy[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Gappy>(r.capacity(length));
@@ -3293,7 +3729,7 @@ function read$10(r: NinoReader): Gappy[] | null {
   return values;
 }
 
-function readInto$10(r: NinoReader, cur: Gappy[]): Gappy[] | null {
+function readInto$19(r: NinoReader, cur: Gappy[]): Gappy[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3302,7 +3738,7 @@ function readInto$10(r: NinoReader, cur: Gappy[]): Gappy[] | null {
   return values;
 }
 
-function read$11(r: NinoReader): Map<number, string | null> | null {
+function read$20(r: NinoReader): Map<number, string | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<number, string | null>();
@@ -3315,7 +3751,7 @@ function read$11(r: NinoReader): Map<number, string | null> | null {
   return map;
 }
 
-function readInto$11(r: NinoReader, cur: Map<number, string | null>): Map<number, string | null> | null {
+function readInto$20(r: NinoReader, cur: Map<number, string | null>): Map<number, string | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -3329,7 +3765,7 @@ function readInto$11(r: NinoReader, cur: Map<number, string | null>): Map<number
   return map;
 }
 
-function read$12(r: NinoReader): Set<string | null> | null {
+function read$21(r: NinoReader): Set<string | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Set<string | null>();
@@ -3339,7 +3775,7 @@ function read$12(r: NinoReader): Set<string | null> | null {
   return values;
 }
 
-function readInto$12(r: NinoReader, cur: Set<string | null>): Set<string | null> | null {
+function readInto$21(r: NinoReader, cur: Set<string | null>): Set<string | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3350,7 +3786,7 @@ function readInto$12(r: NinoReader, cur: Set<string | null>): Set<string | null>
   return values;
 }
 
-function read$13(r: NinoReader): Set<string | null> | null {
+function read$22(r: NinoReader): Set<string | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Set<string | null>();
@@ -3360,7 +3796,7 @@ function read$13(r: NinoReader): Set<string | null> | null {
   return values;
 }
 
-function readInto$13(r: NinoReader, cur: Set<string | null>): Set<string | null> | null {
+function readInto$22(r: NinoReader, cur: Set<string | null>): Set<string | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3371,7 +3807,7 @@ function readInto$13(r: NinoReader, cur: Set<string | null>): Set<string | null>
   return values;
 }
 
-function write$9(w: NinoWriter, values: readonly (IThing | null)[] | null): void {
+function write$18(w: NinoWriter, values: readonly (IThing | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3383,7 +3819,7 @@ function write$9(w: NinoWriter, values: readonly (IThing | null)[] | null): void
   }
 }
 
-function write$10(w: NinoWriter, values: readonly Gappy[] | null): void {
+function write$19(w: NinoWriter, values: readonly Gappy[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3397,7 +3833,7 @@ function write$10(w: NinoWriter, values: readonly Gappy[] | null): void {
   }
 }
 
-function write$11(w: NinoWriter, map: ReadonlyMap<number, string | null> | null): void {
+function write$20(w: NinoWriter, map: ReadonlyMap<number, string | null> | null): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -3410,7 +3846,7 @@ function write$11(w: NinoWriter, map: ReadonlyMap<number, string | null> | null)
   }
 }
 
-function write$12(w: NinoWriter, values: ReadonlySet<string | null> | null): void {
+function write$21(w: NinoWriter, values: ReadonlySet<string | null> | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3421,7 +3857,7 @@ function write$12(w: NinoWriter, values: ReadonlySet<string | null> | null): voi
   }
 }
 
-function write$13(w: NinoWriter, values: ReadonlySet<string | null> | null): void {
+function write$22(w: NinoWriter, values: ReadonlySet<string | null> | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3432,7 +3868,7 @@ function write$13(w: NinoWriter, values: ReadonlySet<string | null> | null): voi
   }
 }
 
-function read$14(r: NinoReader): NullableSlot<Int128>[] | null {
+function read$23(r: NinoReader): NullableSlot<Int128>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<Int128>>(r.capacity(length));
@@ -3440,7 +3876,7 @@ function read$14(r: NinoReader): NullableSlot<Int128>[] | null {
   return values;
 }
 
-function readInto$14(r: NinoReader, cur: NullableSlot<Int128>[]): NullableSlot<Int128>[] | null {
+function readInto$23(r: NinoReader, cur: NullableSlot<Int128>[]): NullableSlot<Int128>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3449,7 +3885,7 @@ function readInto$14(r: NinoReader, cur: NullableSlot<Int128>[]): NullableSlot<I
   return values;
 }
 
-function write$14(w: NinoWriter, values: readonly NullableSlot<Int128>[] | null): void {
+function write$23(w: NinoWriter, values: readonly NullableSlot<Int128>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3463,7 +3899,7 @@ function write$14(w: NinoWriter, values: readonly NullableSlot<Int128>[] | null)
   }
 }
 
-function read$15<T>(r: NinoReader, c: Keys$Codecs<T>): Set<T> | null {
+function read$24<T>(r: NinoReader, c: Keys$Codecs<T>): Set<T> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Set<T>();
@@ -3472,7 +3908,7 @@ function read$15<T>(r: NinoReader, c: Keys$Codecs<T>): Set<T> | null {
   return values;
 }
 
-function readInto$15<T>(r: NinoReader, c: Keys$Codecs<T>, cur: Set<T>): Set<T> | null {
+function readInto$24<T>(r: NinoReader, c: Keys$Codecs<T>, cur: Set<T>): Set<T> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3482,7 +3918,7 @@ function readInto$15<T>(r: NinoReader, c: Keys$Codecs<T>, cur: Set<T>): Set<T> |
   return values;
 }
 
-function read$16<T>(r: NinoReader, c: Keys$Codecs<T>): Map<T, number> | null {
+function read$25<T>(r: NinoReader, c: Keys$Codecs<T>): Map<T, number> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<T, number>();
@@ -3494,7 +3930,7 @@ function read$16<T>(r: NinoReader, c: Keys$Codecs<T>): Map<T, number> | null {
   return map;
 }
 
-function readInto$16<T>(r: NinoReader, c: Keys$Codecs<T>, cur: Map<T, number>): Map<T, number> | null {
+function readInto$25<T>(r: NinoReader, c: Keys$Codecs<T>, cur: Map<T, number>): Map<T, number> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -3507,7 +3943,7 @@ function readInto$16<T>(r: NinoReader, c: Keys$Codecs<T>, cur: Map<T, number>): 
   return map;
 }
 
-function write$15<T>(w: NinoWriter, values: ReadonlySet<T> | null, c: Keys$Codecs<T>): void {
+function write$24<T>(w: NinoWriter, values: ReadonlySet<T> | null, c: Keys$Codecs<T>): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3518,7 +3954,7 @@ function write$15<T>(w: NinoWriter, values: ReadonlySet<T> | null, c: Keys$Codec
   }
 }
 
-function write$16<T>(w: NinoWriter, map: ReadonlyMap<T, number> | null, c: Keys$Codecs<T>): void {
+function write$25<T>(w: NinoWriter, map: ReadonlyMap<T, number> | null, c: Keys$Codecs<T>): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -3531,7 +3967,7 @@ function write$16<T>(w: NinoWriter, map: ReadonlyMap<T, number> | null, c: Keys$
   }
 }
 
-function read$17(r: NinoReader): Checklist[] | null {
+function read$26(r: NinoReader): Checklist[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Checklist>(r.capacity(length));
@@ -3539,7 +3975,7 @@ function read$17(r: NinoReader): Checklist[] | null {
   return values;
 }
 
-function readInto$17(r: NinoReader, cur: Checklist[]): Checklist[] | null {
+function readInto$26(r: NinoReader, cur: Checklist[]): Checklist[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3548,7 +3984,7 @@ function readInto$17(r: NinoReader, cur: Checklist[]): Checklist[] | null {
   return values;
 }
 
-function write$17(w: NinoWriter, values: readonly Checklist[] | null): void {
+function write$26(w: NinoWriter, values: readonly Checklist[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3562,12 +3998,12 @@ function write$17(w: NinoWriter, values: readonly Checklist[] | null): void {
   }
 }
 
-function read$18(r: NinoReader): NinoNullable<Flags> {
+function read$27(r: NinoReader): NinoNullable<Flags> {
   const at = r.take(16);
   return (r.ninoNullableAt(at, 8) ? r.view.getBigInt64(at + 8, true) as Flags : null);
 }
 
-function read$19(r: NinoReader): NinoNullable<Flags>[] | null {
+function read$28(r: NinoReader): NinoNullable<Flags>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NinoNullable<Flags>>(r.capacity(length));
@@ -3575,7 +4011,7 @@ function read$19(r: NinoReader): NinoNullable<Flags>[] | null {
   return values;
 }
 
-function readInto$19(r: NinoReader, cur: NinoNullable<Flags>[]): NinoNullable<Flags>[] | null {
+function readInto$28(r: NinoReader, cur: NinoNullable<Flags>[]): NinoNullable<Flags>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3584,12 +4020,12 @@ function readInto$19(r: NinoReader, cur: NinoNullable<Flags>[]): NinoNullable<Fl
   return values;
 }
 
-function read$20(r: NinoReader): NinoNullable<TupleCell> {
+function read$29(r: NinoReader): NinoNullable<TupleCell> {
   const at = r.take(24);
   return (r.ninoNullableAt(at, 12) ? readTupleCell(r, at + 12) : null);
 }
 
-function read$21(r: NinoReader): Set<NinoNullable<number>> | null {
+function read$30(r: NinoReader): Set<NinoNullable<number>> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Set<NinoNullable<number>>();
@@ -3599,7 +4035,7 @@ function read$21(r: NinoReader): Set<NinoNullable<number>> | null {
   return values;
 }
 
-function readInto$21(r: NinoReader, cur: Set<NinoNullable<number>>): Set<NinoNullable<number>> | null {
+function readInto$30(r: NinoReader, cur: Set<NinoNullable<number>>): Set<NinoNullable<number>> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3610,7 +4046,7 @@ function readInto$21(r: NinoReader, cur: Set<NinoNullable<number>>): Set<NinoNul
   return values;
 }
 
-function read$22(r: NinoReader): Map<number, NinoNullable<number>> | null {
+function read$31(r: NinoReader): Map<number, NinoNullable<number>> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<number, NinoNullable<number>>();
@@ -3620,7 +4056,7 @@ function read$22(r: NinoReader): Map<number, NinoNullable<number>> | null {
   return map;
 }
 
-function readInto$22(r: NinoReader, cur: Map<number, NinoNullable<number>>): Map<number, NinoNullable<number>> | null {
+function readInto$31(r: NinoReader, cur: Map<number, NinoNullable<number>>): Map<number, NinoNullable<number>> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -3631,17 +4067,17 @@ function readInto$22(r: NinoReader, cur: Map<number, NinoNullable<number>>): Map
   return map;
 }
 
-function read$23(r: NinoReader): [number, NinoNullable<string>] {
+function read$32(r: NinoReader): [number, NinoNullable<string>] {
   const at = r.take(33);
   return [r.view.getUint8(at), (r.ninoNullableAt(at + 1, 16) ? r.guidAt(at + 17) : null)];
 }
 
-function write$18(w: NinoWriter, v: NinoNullable<Flags>): void {
+function write$27(w: NinoWriter, v: NinoNullable<Flags>): void {
   const at = w.raw(16);
   if (v !== null && v !== undefined) { w.view.setUint8(at, 1); w.view.setBigInt64(at + 8, v, true); }
 }
 
-function write$19(w: NinoWriter, values: readonly NinoNullable<Flags>[] | null): void {
+function write$28(w: NinoWriter, values: readonly NinoNullable<Flags>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3655,12 +4091,12 @@ function write$19(w: NinoWriter, values: readonly NinoNullable<Flags>[] | null):
   }
 }
 
-function write$20(w: NinoWriter, v: NinoNullable<TupleCell>): void {
+function write$29(w: NinoWriter, v: NinoNullable<TupleCell>): void {
   const at = w.raw(24);
   if (v !== null && v !== undefined) { w.view.setUint8(at, 1); writeTupleCell(w, at + 12, v); }
 }
 
-function write$21(w: NinoWriter, values: ReadonlySet<NinoNullable<number>> | null): void {
+function write$30(w: NinoWriter, values: ReadonlySet<NinoNullable<number>> | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3673,7 +4109,7 @@ function write$21(w: NinoWriter, values: ReadonlySet<NinoNullable<number>> | nul
   }
 }
 
-function write$22(w: NinoWriter, map: ReadonlyMap<number, NinoNullable<number>> | null): void {
+function write$31(w: NinoWriter, map: ReadonlyMap<number, NinoNullable<number>> | null): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -3688,12 +4124,12 @@ function write$22(w: NinoWriter, map: ReadonlyMap<number, NinoNullable<number>> 
   }
 }
 
-function write$23(w: NinoWriter, v: [number, NinoNullable<string>]): void {
+function write$32(w: NinoWriter, v: [number, NinoNullable<string>]): void {
   const at = w.raw(33);
   w.view.setUint8(at, v[0]); if (v[1] !== null && v[1] !== undefined) { w.view.setUint8(at + 1, 1); w.guidAt(at + 17, v[1]); }
 }
 
-function read$24(r: NinoReader): HoldsNinoNullable[] | null {
+function read$33(r: NinoReader): HoldsNinoNullable[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<HoldsNinoNullable>(r.capacity(length));
@@ -3701,7 +4137,7 @@ function read$24(r: NinoReader): HoldsNinoNullable[] | null {
   return values;
 }
 
-function readInto$24(r: NinoReader, cur: HoldsNinoNullable[]): HoldsNinoNullable[] | null {
+function readInto$33(r: NinoReader, cur: HoldsNinoNullable[]): HoldsNinoNullable[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3710,7 +4146,7 @@ function readInto$24(r: NinoReader, cur: HoldsNinoNullable[]): HoldsNinoNullable
   return values;
 }
 
-function write$24(w: NinoWriter, values: readonly HoldsNinoNullable[] | null): void {
+function write$33(w: NinoWriter, values: readonly HoldsNinoNullable[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3724,7 +4160,7 @@ function write$24(w: NinoWriter, values: readonly HoldsNinoNullable[] | null): v
   }
 }
 
-function read$25(r: NinoReader): HoldsWideNinoNullable[] | null {
+function read$34(r: NinoReader): HoldsWideNinoNullable[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<HoldsWideNinoNullable>(r.capacity(length));
@@ -3732,7 +4168,7 @@ function read$25(r: NinoReader): HoldsWideNinoNullable[] | null {
   return values;
 }
 
-function readInto$25(r: NinoReader, cur: HoldsWideNinoNullable[]): HoldsWideNinoNullable[] | null {
+function readInto$34(r: NinoReader, cur: HoldsWideNinoNullable[]): HoldsWideNinoNullable[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3741,7 +4177,7 @@ function readInto$25(r: NinoReader, cur: HoldsWideNinoNullable[]): HoldsWideNino
   return values;
 }
 
-function write$25(w: NinoWriter, values: readonly HoldsWideNinoNullable[] | null): void {
+function write$34(w: NinoWriter, values: readonly HoldsWideNinoNullable[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3755,7 +4191,7 @@ function write$25(w: NinoWriter, values: readonly HoldsWideNinoNullable[] | null
   }
 }
 
-function read$26(r: NinoReader, cur?: NinoGrid$<NullableSlot<number>[]> | null): NinoGrid$<NullableSlot<number>[]> | null {
+function read$35(r: NinoReader, cur?: NinoGrid$<NullableSlot<number>[]> | null): NinoGrid$<NullableSlot<number>[]> | null {
   const shape = r.gridShape(2, 8);
   if (shape === null) return null;
   const { lengths, count } = shape;
@@ -3767,7 +4203,7 @@ function read$26(r: NinoReader, cur?: NinoGrid$<NullableSlot<number>[]> | null):
   return { lengths, data: values };
 }
 
-function read$27(r: NinoReader, cur?: NinoGrid$<NullableSlot<bigint>[]> | null): NinoGrid$<NullableSlot<bigint>[]> | null {
+function read$36(r: NinoReader, cur?: NinoGrid$<NullableSlot<bigint>[]> | null): NinoGrid$<NullableSlot<bigint>[]> | null {
   const shape = r.gridShape(3, 16);
   if (shape === null) return null;
   const { lengths, count } = shape;
@@ -3779,7 +4215,7 @@ function read$27(r: NinoReader, cur?: NinoGrid$<NullableSlot<bigint>[]> | null):
   return { lengths, data: values };
 }
 
-function read$28(r: NinoReader, cur?: NinoGrid$<NullableSlot<TupleCell>[]> | null): NinoGrid$<NullableSlot<TupleCell>[]> | null {
+function read$37(r: NinoReader, cur?: NinoGrid$<NullableSlot<TupleCell>[]> | null): NinoGrid$<NullableSlot<TupleCell>[]> | null {
   const shape = r.gridShape(2, 16);
   if (shape === null) return null;
   const { lengths, count } = shape;
@@ -3791,7 +4227,7 @@ function read$28(r: NinoReader, cur?: NinoGrid$<NullableSlot<TupleCell>[]> | nul
   return { lengths, data: values };
 }
 
-function write$26(w: NinoWriter, grid: NinoGrid$<NullableSlot<number>[]> | null): void {
+function write$35(w: NinoWriter, grid: NinoGrid$<NullableSlot<number>[]> | null): void {
   if (grid == null) { w.i32(-1); return; }
   const values = grid.data;
   w.gridShape(2, grid.lengths, values.length);
@@ -3803,7 +4239,7 @@ function write$26(w: NinoWriter, grid: NinoGrid$<NullableSlot<number>[]> | null)
   }
 }
 
-function write$27(w: NinoWriter, grid: NinoGrid$<NullableSlot<bigint>[]> | null): void {
+function write$36(w: NinoWriter, grid: NinoGrid$<NullableSlot<bigint>[]> | null): void {
   if (grid == null) { w.i32(-1); return; }
   const values = grid.data;
   w.gridShape(3, grid.lengths, values.length);
@@ -3815,7 +4251,7 @@ function write$27(w: NinoWriter, grid: NinoGrid$<NullableSlot<bigint>[]> | null)
   }
 }
 
-function write$28(w: NinoWriter, grid: NinoGrid$<NullableSlot<TupleCell>[]> | null): void {
+function write$37(w: NinoWriter, grid: NinoGrid$<NullableSlot<TupleCell>[]> | null): void {
   if (grid == null) { w.i32(-1); return; }
   const values = grid.data;
   w.gridShape(2, grid.lengths, values.length);
@@ -3827,7 +4263,7 @@ function write$28(w: NinoWriter, grid: NinoGrid$<NullableSlot<TupleCell>[]> | nu
   }
 }
 
-function read$29(r: NinoReader): NullableSlot<number>[] | null {
+function read$38(r: NinoReader): NullableSlot<number>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<number>>(r.capacity(length));
@@ -3835,7 +4271,7 @@ function read$29(r: NinoReader): NullableSlot<number>[] | null {
   return values;
 }
 
-function readInto$29(r: NinoReader, cur: NullableSlot<number>[]): NullableSlot<number>[] | null {
+function readInto$38(r: NinoReader, cur: NullableSlot<number>[]): NullableSlot<number>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3844,7 +4280,7 @@ function readInto$29(r: NinoReader, cur: NullableSlot<number>[]): NullableSlot<n
   return values;
 }
 
-function read$30(r: NinoReader): NullableSlot<bigint>[] | null {
+function read$39(r: NinoReader): NullableSlot<bigint>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<bigint>>(r.capacity(length));
@@ -3852,7 +4288,7 @@ function read$30(r: NinoReader): NullableSlot<bigint>[] | null {
   return values;
 }
 
-function readInto$30(r: NinoReader, cur: NullableSlot<bigint>[]): NullableSlot<bigint>[] | null {
+function readInto$39(r: NinoReader, cur: NullableSlot<bigint>[]): NullableSlot<bigint>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3861,7 +4297,7 @@ function readInto$30(r: NinoReader, cur: NullableSlot<bigint>[]): NullableSlot<b
   return values;
 }
 
-function read$31(r: NinoReader): NullableSlot<number>[] | null {
+function read$40(r: NinoReader): NullableSlot<number>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<number>>(r.capacity(length));
@@ -3869,7 +4305,7 @@ function read$31(r: NinoReader): NullableSlot<number>[] | null {
   return values;
 }
 
-function readInto$31(r: NinoReader, cur: NullableSlot<number>[]): NullableSlot<number>[] | null {
+function readInto$40(r: NinoReader, cur: NullableSlot<number>[]): NullableSlot<number>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3878,7 +4314,7 @@ function readInto$31(r: NinoReader, cur: NullableSlot<number>[]): NullableSlot<n
   return values;
 }
 
-function read$32(r: NinoReader): Set<NullableSlot<number>> | null {
+function read$41(r: NinoReader): Set<NullableSlot<number>> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Set<NullableSlot<number>>();
@@ -3888,7 +4324,7 @@ function read$32(r: NinoReader): Set<NullableSlot<number>> | null {
   return values;
 }
 
-function readInto$32(r: NinoReader, cur: Set<NullableSlot<number>>): Set<NullableSlot<number>> | null {
+function readInto$41(r: NinoReader, cur: Set<NullableSlot<number>>): Set<NullableSlot<number>> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3899,7 +4335,7 @@ function readInto$32(r: NinoReader, cur: Set<NullableSlot<number>>): Set<Nullabl
   return values;
 }
 
-function read$33(r: NinoReader): NullableSlot<TupleCell>[] | null {
+function read$42(r: NinoReader): NullableSlot<TupleCell>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<TupleCell>>(r.capacity(length));
@@ -3907,7 +4343,7 @@ function read$33(r: NinoReader): NullableSlot<TupleCell>[] | null {
   return values;
 }
 
-function readInto$33(r: NinoReader, cur: NullableSlot<TupleCell>[]): NullableSlot<TupleCell>[] | null {
+function readInto$42(r: NinoReader, cur: NullableSlot<TupleCell>[]): NullableSlot<TupleCell>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3916,24 +4352,24 @@ function readInto$33(r: NinoReader, cur: NullableSlot<TupleCell>[]): NullableSlo
   return values;
 }
 
-function read$34(r: NinoReader): (NullableSlot<number>[] | null)[] | null {
+function read$43(r: NinoReader): (NullableSlot<number>[] | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NullableSlot<number>[] | null>(r.capacity(length));
-  for (let i = 0; i < length; i++) values[i] = read$29(r);
+  for (let i = 0; i < length; i++) values[i] = read$38(r);
   return values;
 }
 
-function readInto$34(r: NinoReader, cur: (NullableSlot<number>[] | null)[]): (NullableSlot<number>[] | null)[] | null {
+function readInto$43(r: NinoReader, cur: (NullableSlot<number>[] | null)[]): (NullableSlot<number>[] | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
-  for (let i = 0; i < length; i++) values[i] = (values[i] == null ? read$29(r) : readInto$29(r, values[i]!));
+  for (let i = 0; i < length; i++) values[i] = (values[i] == null ? read$38(r) : readInto$38(r, values[i]!));
   if (values.length !== length) values.length = length;
   return values;
 }
 
-function read$35(r: NinoReader): Map<number, bigint | null> | null {
+function read$44(r: NinoReader): Map<number, bigint | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<number, bigint | null>();
@@ -3946,7 +4382,7 @@ function read$35(r: NinoReader): Map<number, bigint | null> | null {
   return map;
 }
 
-function readInto$35(r: NinoReader, cur: Map<number, bigint | null>): Map<number, bigint | null> | null {
+function readInto$44(r: NinoReader, cur: Map<number, bigint | null>): Map<number, bigint | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -3960,7 +4396,7 @@ function readInto$35(r: NinoReader, cur: Map<number, bigint | null>): Map<number
   return map;
 }
 
-function read$36(r: NinoReader): ([number, number | null])[] | null {
+function read$45(r: NinoReader): ([number, number | null])[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<[number, number | null]>(r.capacity(length));
@@ -3968,7 +4404,7 @@ function read$36(r: NinoReader): ([number, number | null])[] | null {
   return values;
 }
 
-function readInto$36(r: NinoReader, cur: ([number, number | null])[]): ([number, number | null])[] | null {
+function readInto$45(r: NinoReader, cur: ([number, number | null])[]): ([number, number | null])[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -3977,7 +4413,7 @@ function readInto$36(r: NinoReader, cur: ([number, number | null])[]): ([number,
   return values;
 }
 
-function write$29(w: NinoWriter, values: readonly NullableSlot<number>[] | null): void {
+function write$38(w: NinoWriter, values: readonly NullableSlot<number>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -3991,7 +4427,7 @@ function write$29(w: NinoWriter, values: readonly NullableSlot<number>[] | null)
   }
 }
 
-function write$30(w: NinoWriter, values: readonly NullableSlot<bigint>[] | null): void {
+function write$39(w: NinoWriter, values: readonly NullableSlot<bigint>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4005,7 +4441,7 @@ function write$30(w: NinoWriter, values: readonly NullableSlot<bigint>[] | null)
   }
 }
 
-function write$31(w: NinoWriter, values: readonly NullableSlot<number>[] | null): void {
+function write$40(w: NinoWriter, values: readonly NullableSlot<number>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4019,7 +4455,7 @@ function write$31(w: NinoWriter, values: readonly NullableSlot<number>[] | null)
   }
 }
 
-function write$32(w: NinoWriter, values: ReadonlySet<NullableSlot<number>> | null): void {
+function write$41(w: NinoWriter, values: ReadonlySet<NullableSlot<number>> | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4032,7 +4468,7 @@ function write$32(w: NinoWriter, values: ReadonlySet<NullableSlot<number>> | nul
   }
 }
 
-function write$33(w: NinoWriter, values: readonly NullableSlot<TupleCell>[] | null): void {
+function write$42(w: NinoWriter, values: readonly NullableSlot<TupleCell>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4046,7 +4482,7 @@ function write$33(w: NinoWriter, values: readonly NullableSlot<TupleCell>[] | nu
   }
 }
 
-function write$34(w: NinoWriter, values: readonly (NullableSlot<number>[] | null)[] | null): void {
+function write$43(w: NinoWriter, values: readonly (NullableSlot<number>[] | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4054,11 +4490,11 @@ function write$34(w: NinoWriter, values: readonly (NullableSlot<number>[] | null
   w.i32(values.length);
   for (let i = 0; i < values.length; i++) {
     const value = values[i];
-    write$29(w, value);
+    write$38(w, value);
   }
 }
 
-function write$35(w: NinoWriter, map: ReadonlyMap<number, bigint | null> | null): void {
+function write$44(w: NinoWriter, map: ReadonlyMap<number, bigint | null> | null): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -4071,7 +4507,7 @@ function write$35(w: NinoWriter, map: ReadonlyMap<number, bigint | null> | null)
   }
 }
 
-function write$36(w: NinoWriter, values: readonly ([number, number | null])[] | null): void {
+function write$45(w: NinoWriter, values: readonly ([number, number | null])[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4083,7 +4519,7 @@ function write$36(w: NinoWriter, values: readonly ([number, number | null])[] | 
   }
 }
 
-function read$37<T>(r: NinoReader, c: OpenHolder$Codecs<T>): (Open<T> | null)[] | null {
+function read$46<T>(r: NinoReader, c: OpenHolder$Codecs<T>): (Open<T> | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Open<T> | null>(r.capacity(length));
@@ -4091,7 +4527,7 @@ function read$37<T>(r: NinoReader, c: OpenHolder$Codecs<T>): (Open<T> | null)[] 
   return values;
 }
 
-function readInto$37<T>(r: NinoReader, c: OpenHolder$Codecs<T>, cur: (Open<T> | null)[]): (Open<T> | null)[] | null {
+function readInto$46<T>(r: NinoReader, c: OpenHolder$Codecs<T>, cur: (Open<T> | null)[]): (Open<T> | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -4100,7 +4536,7 @@ function readInto$37<T>(r: NinoReader, c: OpenHolder$Codecs<T>, cur: (Open<T> | 
   return values;
 }
 
-function write$37<T>(w: NinoWriter, values: readonly (Open<T> | null)[] | null, c: OpenHolder$Codecs<T>): void {
+function write$46<T>(w: NinoWriter, values: readonly (Open<T> | null)[] | null, c: OpenHolder$Codecs<T>): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4112,7 +4548,36 @@ function write$37<T>(w: NinoWriter, values: readonly (Open<T> | null)[] | null, 
   }
 }
 
-function read$38(r: NinoReader): (Pick | null)[] | null {
+function read$47(r: NinoReader): ([Orchard | null, number])[] | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const values = new Array<[Orchard | null, number]>(r.capacity(length));
+  for (let i = 0; i < length; i++) values[i] = [readOrchard(r), r.i32()];
+  return values;
+}
+
+function readInto$47(r: NinoReader, cur: ([Orchard | null, number])[]): ([Orchard | null, number])[] | null {
+  const length = r.length();
+  if (length < 0) return null;
+  const values = cur;
+  for (let i = 0; i < length; i++) values[i] = [readOrchard(r), r.i32()];
+  if (values.length !== length) values.length = length;
+  return values;
+}
+
+function write$47(w: NinoWriter, values: readonly ([Orchard | null, number])[] | null): void {
+  if (values === null || values === undefined) {
+    w.i32(-1);
+    return;
+  }
+  w.i32(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    writeOrchard(w, value[0]); w.i32(value[1]);
+  }
+}
+
+function read$48(r: NinoReader): (Pick | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Pick | null>(r.capacity(length));
@@ -4120,7 +4585,7 @@ function read$38(r: NinoReader): (Pick | null)[] | null {
   return values;
 }
 
-function readInto$38(r: NinoReader, cur: (Pick | null)[]): (Pick | null)[] | null {
+function readInto$48(r: NinoReader, cur: (Pick | null)[]): (Pick | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -4129,7 +4594,7 @@ function readInto$38(r: NinoReader, cur: (Pick | null)[]): (Pick | null)[] | nul
   return values;
 }
 
-function read$39(r: NinoReader): Map<number, Pick | null> | null {
+function read$49(r: NinoReader): Map<number, Pick | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<number, Pick | null>();
@@ -4142,7 +4607,7 @@ function read$39(r: NinoReader): Map<number, Pick | null> | null {
   return map;
 }
 
-function readInto$39(r: NinoReader, cur: Map<number, Pick | null>): Map<number, Pick | null> | null {
+function readInto$49(r: NinoReader, cur: Map<number, Pick | null>): Map<number, Pick | null> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -4156,7 +4621,7 @@ function readInto$39(r: NinoReader, cur: Map<number, Pick | null>): Map<number, 
   return map;
 }
 
-function read$40(r: NinoReader, cur?: NinoGrid$<(Pick | null)[]> | null): NinoGrid$<(Pick | null)[]> | null {
+function read$50(r: NinoReader, cur?: NinoGrid$<(Pick | null)[]> | null): NinoGrid$<(Pick | null)[]> | null {
   const shape = r.gridShape(2, 1);
   if (shape === null) return null;
   const { lengths, count } = shape;
@@ -4168,7 +4633,7 @@ function read$40(r: NinoReader, cur?: NinoGrid$<(Pick | null)[]> | null): NinoGr
   return { lengths, data: values };
 }
 
-function write$38(w: NinoWriter, values: readonly (Pick | null)[] | null): void {
+function write$48(w: NinoWriter, values: readonly (Pick | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4180,7 +4645,7 @@ function write$38(w: NinoWriter, values: readonly (Pick | null)[] | null): void 
   }
 }
 
-function write$39(w: NinoWriter, map: ReadonlyMap<number, Pick | null> | null): void {
+function write$49(w: NinoWriter, map: ReadonlyMap<number, Pick | null> | null): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -4193,7 +4658,7 @@ function write$39(w: NinoWriter, map: ReadonlyMap<number, Pick | null> | null): 
   }
 }
 
-function write$40(w: NinoWriter, grid: NinoGrid$<(Pick | null)[]> | null): void {
+function write$50(w: NinoWriter, grid: NinoGrid$<(Pick | null)[]> | null): void {
   if (grid == null) { w.i32(-1); return; }
   const values = grid.data;
   w.gridShape(2, grid.lengths, values.length);
@@ -4203,7 +4668,7 @@ function write$40(w: NinoWriter, grid: NinoGrid$<(Pick | null)[]> | null): void 
   }
 }
 
-function read$41(r: NinoReader): (Box<number> | null)[] | null {
+function read$51(r: NinoReader): (Box<number> | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Box<number> | null>(r.capacity(length));
@@ -4211,7 +4676,7 @@ function read$41(r: NinoReader): (Box<number> | null)[] | null {
   return values;
 }
 
-function readInto$41(r: NinoReader, cur: (Box<number> | null)[]): (Box<number> | null)[] | null {
+function readInto$51(r: NinoReader, cur: (Box<number> | null)[]): (Box<number> | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -4220,7 +4685,7 @@ function readInto$41(r: NinoReader, cur: (Box<number> | null)[]): (Box<number> |
   return values;
 }
 
-function read$42(r: NinoReader): Map<string | null, Pair<number, number>> | null {
+function read$52(r: NinoReader): Map<string | null, Pair<number, number>> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = new Map<string | null, Pair<number, number>>();
@@ -4233,7 +4698,7 @@ function read$42(r: NinoReader): Map<string | null, Pair<number, number>> | null
   return map;
 }
 
-function readInto$42(r: NinoReader, cur: Map<string | null, Pair<number, number>>): Map<string | null, Pair<number, number>> | null {
+function readInto$52(r: NinoReader, cur: Map<string | null, Pair<number, number>>): Map<string | null, Pair<number, number>> | null {
   const length = r.length();
   if (length < 0) return null;
   const map = cur;
@@ -4247,7 +4712,7 @@ function readInto$42(r: NinoReader, cur: Map<string | null, Pair<number, number>
   return map;
 }
 
-function write$41(w: NinoWriter, values: readonly (Box<number> | null)[] | null): void {
+function write$51(w: NinoWriter, values: readonly (Box<number> | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4259,7 +4724,7 @@ function write$41(w: NinoWriter, values: readonly (Box<number> | null)[] | null)
   }
 }
 
-function write$42(w: NinoWriter, map: ReadonlyMap<string | null, Pair<number, number>> | null): void {
+function write$52(w: NinoWriter, map: ReadonlyMap<string | null, Pair<number, number>> | null): void {
   if (map === null || map === undefined) {
     w.i32(-1);
     return;
@@ -4272,12 +4737,12 @@ function write$42(w: NinoWriter, map: ReadonlyMap<string | null, Pair<number, nu
   }
 }
 
-function read$43(r: NinoReader): [number, bigint] {
+function read$53(r: NinoReader): [number, bigint] {
   const at = r.take(9);
   return [r.view.getUint8(at), r.view.getBigInt64(at + 1, true)];
 }
 
-function read$44(r: NinoReader, cur?: NinoGrid$<Shapes_Right_Mark[]> | null): NinoGrid$<Shapes_Right_Mark[]> | null {
+function read$54(r: NinoReader, cur?: NinoGrid$<Shapes_Right_Mark[]> | null): NinoGrid$<Shapes_Right_Mark[]> | null {
   const shape = r.gridShape(5, 16);
   if (shape === null) return null;
   const { lengths, count } = shape;
@@ -4289,12 +4754,12 @@ function read$44(r: NinoReader, cur?: NinoGrid$<Shapes_Right_Mark[]> | null): Ni
   return { lengths, data: values };
 }
 
-function read$45(r: NinoReader): [number, Shapes_Right_Suit] {
+function read$55(r: NinoReader): [number, Shapes_Right_Suit] {
   const at = r.take(3);
   return [r.view.getUint8(at), r.view.getInt16(at + 1, true) as Shapes_Right_Suit];
 }
 
-function write$44(w: NinoWriter, grid: NinoGrid$<Shapes_Right_Mark[]> | null): void {
+function write$54(w: NinoWriter, grid: NinoGrid$<Shapes_Right_Mark[]> | null): void {
   if (grid == null) { w.i32(-1); return; }
   const values = grid.data;
   w.gridShape(5, grid.lengths, values.length);
@@ -4306,7 +4771,7 @@ function write$44(w: NinoWriter, grid: NinoGrid$<Shapes_Right_Mark[]> | null): v
   }
 }
 
-function read$46(r: NinoReader): number[] | null {
+function read$56(r: NinoReader): number[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<number>(r.capacity(length));
@@ -4314,7 +4779,7 @@ function read$46(r: NinoReader): number[] | null {
   return values;
 }
 
-function read$47(r: NinoReader): (string | null)[] | null {
+function read$57(r: NinoReader): (string | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<string | null>(r.capacity(length));
@@ -4322,7 +4787,7 @@ function read$47(r: NinoReader): (string | null)[] | null {
   return values;
 }
 
-function write$46(w: NinoWriter, values: readonly number[] | null): void {
+function write$56(w: NinoWriter, values: readonly number[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4336,7 +4801,7 @@ function write$46(w: NinoWriter, values: readonly number[] | null): void {
   }
 }
 
-function write$47(w: NinoWriter, values: readonly (string | null)[] | null): void {
+function write$57(w: NinoWriter, values: readonly (string | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4348,7 +4813,7 @@ function write$47(w: NinoWriter, values: readonly (string | null)[] | null): voi
   }
 }
 
-function read$48(r: NinoReader): Recursive[] | null {
+function read$58(r: NinoReader): Recursive[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Recursive>(r.capacity(length));
@@ -4356,7 +4821,7 @@ function read$48(r: NinoReader): Recursive[] | null {
   return values;
 }
 
-function readInto$48(r: NinoReader, cur: Recursive[]): Recursive[] | null {
+function readInto$58(r: NinoReader, cur: Recursive[]): Recursive[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = cur;
@@ -4365,7 +4830,7 @@ function readInto$48(r: NinoReader, cur: Recursive[]): Recursive[] | null {
   return values;
 }
 
-function write$48(w: NinoWriter, values: readonly Recursive[] | null): void {
+function write$58(w: NinoWriter, values: readonly Recursive[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4377,7 +4842,7 @@ function write$48(w: NinoWriter, values: readonly Recursive[] | null): void {
   }
 }
 
-function read$49(r: NinoReader): Ring[] | null {
+function read$59(r: NinoReader): Ring[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Ring>(r.capacity(length));
@@ -4385,7 +4850,7 @@ function read$49(r: NinoReader): Ring[] | null {
   return values;
 }
 
-function write$49(w: NinoWriter, values: readonly Ring[] | null): void {
+function write$59(w: NinoWriter, values: readonly Ring[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4397,7 +4862,7 @@ function write$49(w: NinoWriter, values: readonly Ring[] | null): void {
   }
 }
 
-function read$50(r: NinoReader): Set<NullableSlot<bigint>> | null {
+function read$60(r: NinoReader): Set<NullableSlot<bigint>> | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Set<NullableSlot<bigint>>();
@@ -4407,15 +4872,15 @@ function read$50(r: NinoReader): Set<NullableSlot<bigint>> | null {
   return values;
 }
 
-function read$51(r: NinoReader): (Set<NullableSlot<bigint>> | null)[] | null {
+function read$61(r: NinoReader): (Set<NullableSlot<bigint>> | null)[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<Set<NullableSlot<bigint>> | null>(r.capacity(length));
-  for (let i = 0; i < length; i++) values[i] = read$50(r);
+  for (let i = 0; i < length; i++) values[i] = read$60(r);
   return values;
 }
 
-function write$50(w: NinoWriter, values: ReadonlySet<NullableSlot<bigint>> | null): void {
+function write$60(w: NinoWriter, values: ReadonlySet<NullableSlot<bigint>> | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4428,7 +4893,7 @@ function write$50(w: NinoWriter, values: ReadonlySet<NullableSlot<bigint>> | nul
   }
 }
 
-function write$51(w: NinoWriter, values: readonly (Set<NullableSlot<bigint>> | null)[] | null): void {
+function write$61(w: NinoWriter, values: readonly (Set<NullableSlot<bigint>> | null)[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4436,31 +4901,31 @@ function write$51(w: NinoWriter, values: readonly (Set<NullableSlot<bigint>> | n
   w.i32(values.length);
   for (let i = 0; i < values.length; i++) {
     const value = values[i];
-    write$50(w, value);
+    write$60(w, value);
   }
 }
 
-function read$52(r: NinoReader): NinoNullable<number> {
+function read$62(r: NinoReader): NinoNullable<number> {
   const at = r.take(8);
   return (r.ninoNullableAt(at, 4) ? r.view.getInt32(at + 4, true) : null);
 }
 
-function write$52(w: NinoWriter, v: NinoNullable<number>): void {
+function write$62(w: NinoWriter, v: NinoNullable<number>): void {
   const at = w.raw(8);
   if (v !== null && v !== undefined) { w.view.setUint8(at, 1); w.view.setInt32(at + 4, v, true); }
 }
 
-function read$53(r: NinoReader): NinoNullable<string> {
+function read$63(r: NinoReader): NinoNullable<string> {
   const at = r.take(32);
   return (r.ninoNullableAt(at, 16) ? r.decimalAt(at + 16) : null);
 }
 
-function write$53(w: NinoWriter, v: NinoNullable<string>): void {
+function write$63(w: NinoWriter, v: NinoNullable<string>): void {
   const at = w.raw(32);
   if (v !== null && v !== undefined) { w.view.setUint8(at, 1); w.decimalAt(at + 16, v); }
 }
 
-function read$54(r: NinoReader): NinoNullable<TupleCell>[] | null {
+function read$64(r: NinoReader): NinoNullable<TupleCell>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NinoNullable<TupleCell>>(r.capacity(length));
@@ -4468,7 +4933,7 @@ function read$54(r: NinoReader): NinoNullable<TupleCell>[] | null {
   return values;
 }
 
-function write$54(w: NinoWriter, values: readonly NinoNullable<TupleCell>[] | null): void {
+function write$64(w: NinoWriter, values: readonly NinoNullable<TupleCell>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4482,7 +4947,7 @@ function write$54(w: NinoWriter, values: readonly NinoNullable<TupleCell>[] | nu
   }
 }
 
-function read$55(r: NinoReader): NinoNullable<bigint>[] | null {
+function read$65(r: NinoReader): NinoNullable<bigint>[] | null {
   const length = r.length();
   if (length < 0) return null;
   const values = new Array<NinoNullable<bigint>>(r.capacity(length));
@@ -4490,7 +4955,7 @@ function read$55(r: NinoReader): NinoNullable<bigint>[] | null {
   return values;
 }
 
-function write$55(w: NinoWriter, values: readonly NinoNullable<bigint>[] | null): void {
+function write$65(w: NinoWriter, values: readonly NinoNullable<bigint>[] | null): void {
   if (values === null || values === undefined) {
     w.i32(-1);
     return;
@@ -4502,4 +4967,17 @@ function write$55(w: NinoWriter, values: readonly NinoNullable<bigint>[] | null)
     if (value !== null && value !== undefined) { w.view.setUint8(at, 1); w.view.setBigInt64(at + 8, value, true); }
     at += 16;
   }
+}
+
+function readOrchard(r: NinoReader): Orchard | null {
+  r.enterStruct();
+  const v = read$47(r);
+  r.exitStruct();
+  return v;
+}
+
+function writeOrchard(w: NinoWriter, v: Orchard | null): void {
+  w.enterStruct();
+  write$47(w, v);
+  w.exitStruct();
 }

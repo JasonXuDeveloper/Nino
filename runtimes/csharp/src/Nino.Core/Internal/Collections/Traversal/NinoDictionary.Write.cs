@@ -15,8 +15,8 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Write(KeyValuePair<TKey, TValue> pair, ref byte destination)
             {
-                NinoBlocks.WriteItem<TKey, TKeyFormatter>(pair.Key, ref destination);
-                NinoBlocks.WriteItem<TValue, TValueFormatter>(pair.Value,
+                default(TKeyFormatter).WriteFixed(pair.Key, ref destination);
+                default(TValueFormatter).WriteFixed(pair.Value,
                     ref Unsafe.Add(ref destination, NinoBlocks.ItemSize<TKey, TKeyFormatter>()));
             }
         }

@@ -9,7 +9,8 @@ tree builders follow `runtime-internals` (building a runtime's own objects).
 
 ```
 Nino.Immutable.csproj        targets, the Nino.Core reference (-p:NinoCoreTfm=netstandard2.1 picks a build),
-                             System.Collections.Immutable on netstandard2.1, links Nino.Core's Internal/Layout/ObjectTypes.cs
+                             System.Collections.Immutable on netstandard2.1, links Nino.Core's ObjectTypes.cs
+                             (Internal/Layout) and HashFloodAdvice.cs (Internal/Validation)
 ImmutableFormatters.cs       the [assembly: NinoFormatter] list of the formatters below
 ImmutableCollections.cs      the one read of every collection built as a tree (ReadTree over IImmutableBuilder: a rented
                              array, or the items as they lie in the data), bounded thread-local immutable read cache,
@@ -45,11 +46,11 @@ Properties.cs                [module: SkipLocalsInit]
 ## Rules for these files
 
 - Read paths reach Nino.Core only through its public and `CompilerServices` API (`NinoEffectiveSettings` for the
-  frozen settings); `ObjectTypes.cs` is the one file compiled in. A formatter says only what its collection's storage
-  is, never how an element is written or read, so each element kind takes Nino.Core's loop for it (`optimize`): a tree
-  is an `INinoTreeNodes` struct with its mirror's offsets, handed to `NinoTreeWalk`; linked nodes are laid out as
-  `NinoChainNode<T>` and go to `NinoGathered.WriteChain` and `ReadChain`; anything else is its struct enumerator, never
-  `IEnumerable<T>`, through `NinoGathered.Enumerated`. Trees are built by `TreeBuilder` alone.
+  frozen settings); only `ObjectTypes.cs` and `HashFloodAdvice.cs` are compiled in. A formatter says only what its
+  collection's storage is, never how an element is written or read, so each element kind takes Nino.Core's loop for it
+  (`optimize`): a tree is an `INinoTreeNodes` struct with its mirror's offsets, handed to `NinoTreeWalk`; linked nodes
+  are laid out as `NinoChainNode<T>` and go to `NinoGathered.WriteChain` and `ReadChain`; anything else is its struct
+  enumerator, never `IEnumerable<T>`, through `NinoGathered.Enumerated`. Trees are built by `TreeBuilder` alone.
 - A startup check builds its collections from enumerables, never through a `params` call (`ImmutableList.Create(a, b)`):
   the compiler binds that to the `ReadOnlySpan<T>` overload of the newer System.Collections.Immutable it compiles
   against, which Mono's lacks, and the check then fails there with `MissingMethodException`.

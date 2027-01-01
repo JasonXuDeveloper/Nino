@@ -275,7 +275,10 @@ internal static partial class DispatchEmitter
 
     /// <summary>
     /// The dispatch of a class below a root through the dispatch of <paramref name="via"/>, a base of it: writing
-    /// needs nothing more (its checks are exact); reading checks that the type the data named is one of this class.
+    /// needs nothing more (its checks are exact); reading goes there only for null and the id of a type of this class.
+    /// The id is tested before the read, not the object after it: a read stores a new object in the slot before its
+    /// members, so data that ends inside a sibling's body would leave the sibling there, where no check behind the
+    /// read is reached (#495). The registry rejects every other id.
     /// </summary>
     private static void EmitForward(CodeWriter w, DispatchEntry entry, DispatchEntry via, string services)
     {
@@ -292,8 +295,11 @@ internal static partial class DispatchEmitter
             w.Line("return;");
             w.Close();
         }
-        w.Line($"{via.Self}.__ReadSubtype(id, ref reader, ref {services}NinoObject.AsBaseSlot<{t}, {via.TypeName}>(ref value), prefixChecked);");
-        w.Line($"{services}NinoObject.EnsureSubtype<{t}>(ref value);");
+        w.Line($"if (id == {NinoWire.NullTypeId} || {services}NinoSubtypes<{t}>.Find(id) != null)");
+        w.IndentedLine($"{via.Self}.__ReadSubtype(id, ref reader, " +
+            $"ref {services}NinoObject.AsBaseSlot<{t}, {via.TypeName}>(ref value), prefixChecked);");
+        w.Line("else");
+        w.IndentedLine(ReadOther(t, services) + ";");
         w.Close();
     }
 

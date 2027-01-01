@@ -23,13 +23,21 @@ namespace Nino.UnitTests;
 public class InterfaceBridgeTests
 {
     [TestMethod]
-    [DataRow(typeof(NinoSerializer), DisplayName = "Nino.Core")]
-    [DataRow(typeof(ImmutableArrayFormatter<,>), DisplayName = "Nino.Immutable")]
-    [DataRow(typeof(AnimationCurveFormatter), DisplayName = "Nino.UnityTypes")]
-    [DataRow(typeof(BlockTuple), DisplayName = "Generated, Subset")]
-    [DataRow(typeof(InterfaceBridgeTests), DisplayName = "Generated, Nino.UnitTests")]
-    public void NoUnmarkedMethodOfTheCompilerStandsBeforeAMarkedOne(Type of)
+    [DataRow("Nino.Core")]
+    [DataRow("Nino.Immutable")]
+    [DataRow("Nino.UnityTypes")]
+    [DataRow("Generated, Subset")]
+    [DataRow("Generated, Nino.UnitTests")]
+    public void NoUnmarkedMethodOfTheCompilerStandsBeforeAMarkedOne(string code)
     {
+        Type of = code switch
+        {
+            "Nino.Core" => typeof(NinoSerializer),
+            "Nino.Immutable" => typeof(ImmutableArrayFormatter<,>),
+            "Nino.UnityTypes" => typeof(AnimationCurveFormatter),
+            "Generated, Subset" => typeof(BlockTuple),
+            _ => typeof(InterfaceBridgeTests),
+        };
         bool own = of.Assembly == typeof(InterfaceBridgeTests).Assembly;
         // The tests' own formatters are written by hand, as users write them; the generated ones are in NinoGen.
         var types = of.Assembly.GetTypes().Where(t => !own || t.Namespace == "NinoGen").ToList();

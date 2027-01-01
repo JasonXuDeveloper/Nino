@@ -60,6 +60,9 @@ func codecOf(t reflect.Type, variant uint8) (*codec, error) {
 	}
 	b := &builder{cache: cache, fast: fast, building: map[codecKey]*codec{}, plans: map[reflect.Type]*plan{}}
 	c, err := b.codec(t, variant, nil)
+	if err == nil {
+		err = b.checkLayouts()
+	}
 	if err != nil {
 		cache.errs.Store(k, err)
 		return nil, err

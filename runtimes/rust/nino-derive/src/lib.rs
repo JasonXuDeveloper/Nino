@@ -24,20 +24,65 @@ use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
-use syn::{parse_macro_input, Data, DeriveInput, Error, Fields, GenericArgument, LitInt, LitStr, PathArguments, Type};
+use syn::{
+    parse_macro_input, Data, DeriveInput, Error, Fields, GenericArgument, GenericParam, LitInt, LitStr, PathArguments,
+    Type,
+};
 
 /// `#[derive(NinoRead)]`: reading the type in Nino's wire format.
 #[proc_macro_derive(NinoRead, attributes(nino))]
 pub fn derive_read(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    expand(&input, Side::Read).unwrap_or_else(Error::into_compile_error).into()
+    derive(input, Side::Read)
 }
 
 /// `#[derive(NinoWrite)]`: writing the type in Nino's wire format.
 #[proc_macro_derive(NinoWrite, attributes(nino))]
 pub fn derive_write(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    expand(&input, Side::Write).unwrap_or_else(Error::into_compile_error).into()
+    derive(input, Side::Write)
+}
+
+fn derive(mut input: DeriveInput, side: Side) -> TokenStream {
+    match &mut input.data {
+        Data::Struct(s) => s.fields.iter_mut().for_each(|f| ungroup(&mut f.ty)),
+        Data::Enum(e) => e.variants.iter_mut().flat_map(|v| &mut v.fields).for_each(|f| ungroup(&mut f.ty)),
+        Data::Union(_) => {}
+    }
+    expand(&input, side).unwrap_or_else(Error::into_compile_error).into()
+}
+
+/// Takes `ty` and the types in it out of the groups around them: a `$t:ty` of a `macro_rules!` arrives in an invisible
+/// one ([`Type::Group`]), and parentheses say nothing either. Done once, before anything looks at a type: a `String`
+/// left in one is no `String` to [`segment`], and a check that does not know a type passes it.
+fn ungroup(ty: &mut Type) {
+    while let Type::Group(syn::TypeGroup { elem, .. }) | Type::Paren(syn::TypeParen { elem, .. }) = ty {
+        *ty = std::mem::replace(elem, Type::Verbatim(Tokens::new()));
+    }
+    match ty {
+        Type::Array(a) => ungroup(&mut a.elem),
+        Type::Tuple(t) => t.elems.iter_mut().for_each(ungroup),
+        Type::Path(p) => {
+            for seg in &mut p.path.segments {
+                if let PathArguments::AngleBracketed(a) = &mut seg.arguments {
+                    for arg in &mut a.args {
+                        if let GenericArgument::Type(t) = arg {
+                            ungroup(t);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Where the code that reads or writes a member of type `ty` reports its errors: at the type, but with the names of
+/// the derive's own code. A type that comes from elsewhere than the struct (an argument of the `macro_rules!` that
+/// writes the struct, say) has a span in which the `self`, `r` and `w` of the method around that code do not exist.
+/// Constant code names none of these and keeps the type's own span, for a shorter message.
+fn at(ty: &Type) -> Span {
+    ty.span().resolved_at(Span::call_site())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -258,8 +303,6 @@ fn check_type(ty: &Type, field: &syn::Ident) -> syn::Result<()> {
         Type::Slice(_) => bad("use Vec<T> for a sequence"),
         Type::Array(a) => check_type(&a.elem, field),
         Type::Tuple(t) => t.elems.iter().try_for_each(|e| check_type(e, field)),
-        Type::Paren(p) => check_type(&p.elem, field),
-        Type::Group(g) => check_type(&g.elem, field),
         Type::Path(p) => {
             if let Some(seg) = p.path.segments.last() {
                 match seg.ident.to_string().as_str() {
@@ -572,12 +615,14 @@ fn expand_struct(
         Side::Read => quote!(#krate::NinoRead),
         Side::Write => quote!(#krate::NinoWrite),
     };
-    // Bounds only for fields that mention a type parameter (a bound on a recursive type would never resolve).
-    let params: Vec<String> = input.generics.type_params().map(|p| p.ident.to_string()).collect();
+    // Bounds only for fields that mention a type parameter. A bound on a field that holds the type itself would never
+    // resolve: its parameters are bounded instead.
+    let own = Own::new(input);
     for m in members.iter().filter(|m| m.opts.utf8.is_none()) {
         let ty = m.ty;
-        let mentions = quote!(#ty).into_iter().any(|t| mentions_param(t, &params));
-        if mentions {
+        if own.held_by(ty) {
+            preds.extend(own.params.iter().filter(|p| mentions(ty, &[**p])).map(|p| quote!(#p: #bound)));
+        } else if own.generic(ty) {
             preds.push(quote!(#ty: #bound));
         }
     }
@@ -706,7 +751,8 @@ fn expand_struct(
         },
         (Side::Read, _) => {
             let fixed = if format == Format::Positional { fixed_items(&members, krate, side) } else { quote!() };
-            let tys: Vec<&Type> = members.iter().filter(|m| m.opts.utf8.is_none()).map(|m| m.ty).collect();
+            let defers: Vec<Tokens> =
+                members.iter().filter(|m| m.opts.utf8.is_none()).map(|m| own.may_defer(m.ty, krate)).collect();
             let min = if format == Format::Positional {
                 let parts = members.iter().map(|m| match m.opts.utf8 {
                     // A string written as UTF-8 takes one byte at least (null or empty: its header alone).
@@ -730,7 +776,7 @@ fn expand_struct(
                     }
                 }
                 impl #impl_g #krate::NinoRead for #name #ty_g #where_clause {
-                    const MAY_DEFER: bool = false #(|| <#tys as #krate::NinoRead>::MAY_DEFER)*;
+                    const MAY_DEFER: bool = false #(|| #defers)*;
                     const MIN_SIZE: usize = #min;
                     #fixed
                     /// A struct: its members, no header. A macro sees no other type, so every struct counts towards the
@@ -747,9 +793,9 @@ fn expand_struct(
                         if <Self as #krate::NinoRead>::FIXED_SIZE != 0 {
                             return #krate::NinoReadBody::read_body(self, r);
                         }
-                        r.enter_struct()?;
+                        let outer = r.enter_struct()?;
                         let result = #krate::NinoReadBody::read_body(self, r);
-                        r.exit_struct();
+                        r.leave_struct(outer);
                         result
                     }
                 }
@@ -845,12 +891,144 @@ fn fixed_items(members: &[Member], krate: &syn::Path, side: Side) -> Tokens {
     }
 }
 
-fn mentions_param(t: proc_macro2::TokenTree, params: &[String]) -> bool {
-    match t {
-        proc_macro2::TokenTree::Ident(i) => params.iter().any(|p| i == p),
-        proc_macro2::TokenTree::Group(g) => g.stream().into_iter().any(|t| mentions_param(t, params)),
-        _ => false,
+/// Whether `ty` names one of `names`.
+fn mentions(ty: &Type, names: &[&syn::Ident]) -> bool {
+    fn any(tokens: Tokens, names: &[&syn::Ident]) -> bool {
+        tokens.into_iter().any(|t| match t {
+            proc_macro2::TokenTree::Ident(i) => names.iter().any(|n| i == **n),
+            proc_macro2::TokenTree::Group(g) => any(g.stream(), names),
+            _ => false,
+        })
     }
+    any(quote!(#ty), names)
+}
+
+/// The types of the wire format that hold no other type, by name.
+#[rustfmt::skip]
+const SCALARS: &[&str] = &[
+    "bool", "u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64", "u128", "i128", "f32", "f64", "String",
+    "BigInteger", "BitArray", "DateOnly", "DateTime", "DateTimeOffset", "Decimal", "Guid", "Half", "Rune", "TimeOnly",
+    "TimeSpan", "Utf8", "Version", "WideString",
+];
+
+/// The type a derive is on, as its members may name it: `Self`, or its name with its own parameters.
+struct Own<'a> {
+    name: &'a syn::Ident,
+    this: syn::Ident,
+    params: Vec<&'a syn::Ident>,
+    /// Its type and constant parameters: the arguments a member that holds it gives it.
+    args: Vec<&'a syn::Ident>,
+}
+
+impl<'a> Own<'a> {
+    fn new(input: &'a DeriveInput) -> Self {
+        Own {
+            name: &input.ident,
+            this: syn::Ident::new("Self", Span::call_site()),
+            params: input.generics.type_params().map(|p| &p.ident).collect(),
+            args: input
+                .generics
+                .params
+                .iter()
+                .filter_map(|p| match p {
+                    GenericParam::Type(t) => Some(&t.ident),
+                    GenericParam::Const(c) => Some(&c.ident),
+                    GenericParam::Lifetime(_) => None,
+                })
+                .collect(),
+        }
+    }
+
+    /// Whether `ty` names the type anywhere.
+    fn held_by(&self, ty: &Type) -> bool {
+        mentions(ty, &[self.name, &self.this])
+    }
+
+    /// Whether `ty` names a type parameter.
+    fn generic(&self, ty: &Type) -> bool {
+        mentions(ty, &self.params)
+    }
+
+    /// Whether `ty` is the type itself. With other arguments, or behind a path, it may be another type.
+    fn is(&self, ty: &Type) -> bool {
+        let Type::Path(p) = ty else { return false };
+        if p.qself.is_some() || p.path.segments.len() != 1 {
+            return false;
+        }
+        let seg = &p.path.segments[0];
+        let args = type_args(seg);
+        seg.ident == self.this
+            || (seg.ident == *self.name
+                && args.len() == self.args.len()
+                && args.iter().zip(&self.args).all(|(a, own)| matches!(a, Type::Path(a) if a.path.is_ident(*own))))
+    }
+
+    /// The `MAY_DEFER` a member of type `ty` adds to its struct's. Exactly the member type's wherever that cannot lead
+    /// back to this struct, whose constant would then be defined through itself and not compile:
+    /// - the struct itself adds nothing to what its other members say;
+    /// - another type of the user's, held through a collection or a `Box`, may hold this struct in turn, which a macro
+    ///   cannot see: `true`, right for any type. It costs an element of a list of this struct the look for bodies to
+    ///   put in place later (two branches), and never changes what is read.
+    fn may_defer(&self, ty: &Type, krate: &syn::Path) -> Tokens {
+        if self.generic(ty) && !self.held_by(ty) {
+            // What is bounded is the whole type, not the parameter.
+            return quote!(<#ty as #krate::NinoRead>::MAY_DEFER);
+        }
+        self.may_defer_at(ty, false, krate)
+    }
+
+    /// [`Own::may_defer`] of a part of a member's type; `held`: through a collection or a `Box`.
+    fn may_defer_at(&self, ty: &Type, held: bool, krate: &syn::Path) -> Tokens {
+        let exact = quote!(<#ty as #krate::NinoRead>::MAY_DEFER);
+        match ty {
+            Type::Tuple(t) => {
+                let items = t.elems.iter().map(|e| self.may_defer_at(e, held, krate));
+                return quote!((false #(|| #items)*));
+            }
+            // An array holds raw values only.
+            Type::Array(_) => return exact,
+            _ => {}
+        }
+        if self.is(ty) {
+            return quote!(false);
+        }
+        if self.leaf(ty) {
+            return exact;
+        }
+        let Type::Path(p) = ty else { return quote!(true) };
+        let Some(seg) = p.path.segments.last() else { return quote!(true) };
+        let args = type_args(seg);
+        match (seg.ident.to_string().as_str(), args.as_slice()) {
+            ("Option", [item]) => self.may_defer_at(item, held, krate),
+            ("Box" | "Vec" | "VecDeque" | "Grid", [item]) => self.may_defer_at(item, true, krate),
+            // A map says what its values say: a hasher may follow them.
+            ("HashMap" | "BTreeMap" | "IndexMap", [_, value, ..]) => self.may_defer_at(value, true, krate),
+            // The same for every item.
+            ("HashSet" | "BTreeSet" | "IndexSet" | "NullableSlot" | "NinoNullable" | "Shared", _) => exact,
+            (_, []) if !held => exact,
+            (_, [_, ..]) if !held && args.iter().all(|a| self.leaf(a)) => exact,
+            _ => quote!(true),
+        }
+    }
+
+    /// Whether `ty` is a type that cannot hold this struct: one of [`SCALARS`], or a type parameter.
+    fn leaf(&self, ty: &Type) -> bool {
+        let Type::Path(p) = ty else { return false };
+        p.path.get_ident().is_some_and(|i| self.params.contains(&i))
+            || p.path.segments.last().is_some_and(|s| s.arguments.is_empty() && SCALARS.iter().any(|n| s.ident == n))
+    }
+}
+
+/// The type arguments of a path segment, in order.
+fn type_args(seg: &syn::PathSegment) -> Vec<&Type> {
+    let PathArguments::AngleBracketed(a) = &seg.arguments else { return Vec::new() };
+    a.args
+        .iter()
+        .filter_map(|g| match g {
+            GenericArgument::Type(t) => Some(t),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The statement reading member `m` into its current value in `self` ([`NinoRead::read_into`]).
@@ -865,7 +1043,7 @@ fn read_member(m: &Member, krate: &syn::Path) -> Tokens {
             quote!(self.#field = r.utf8()?.ok_or_else(|| #krate::Error::of(#krate::ErrorKind::UnexpectedNull))?;)
         };
     }
-    quote_spanned! {ty.span()=>
+    quote_spanned! {at(ty)=>
         r.read_member_into::<#ty>(&mut self.#field, |p: &mut dyn ::core::any::Any| -> ::core::option::Option<&mut dyn ::core::any::Any> {
             ::core::option::Option::Some(&mut p.downcast_mut::<Self>()?.#field as &mut dyn ::core::any::Any)
         })?;
@@ -883,7 +1061,7 @@ fn write_member(m: &Member) -> Tokens {
             quote!(w.utf8(::core::option::Option::Some(&self.#field))?;)
         };
     }
-    quote_spanned!(ty.span()=> w.write(&self.#field)?;)
+    quote_spanned!(at(ty)=> w.write(&self.#field)?;)
 }
 
 fn read_body(members: &[Member], keys: &[(i32, Vec<i32>)], format: Format, krate: &syn::Path) -> Tokens {

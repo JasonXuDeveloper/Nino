@@ -59,10 +59,10 @@ AGENTS.md's principles apply; speed is `optimize`, hostile input `audit-security
   ref byte, int offset)`) writes a non-sealed class's body without its type id, into a reservation the caller shares
   with that id (not `Serialize`'s bytes, so not `FixedSize`), with a constant offset folded into every store;
   `INinoBodyFormatter` and `INinoTopFormatter` are only struct constraints (direct calls); `INinoRawFormatter` is a
-  marker with no members, tested as a type (reflection, and a JIT-time `is` in `NullableFormatter` that folds on
-  import); and `INinoRawArrayFormatter` is the boxed formatter `NinoRawArray<T>` holds for top-level calls generic
-  over the array type alone, with no formatter type parameter to call through (#346 step 3). Members put the value
-  first, then the memory
+  marker with no members, tested as a type in `RawFormatter` and the resolver alone, where a run is moved as memory (a
+  raw formatter writes and reads one value itself, `WriteFixed`/`ReadBlock`); and `INinoRawArrayFormatter` is the boxed
+  formatter `NinoRawArray<T>` holds for top-level calls generic over the array type alone, with no formatter type
+  parameter to call through (#346 step 3). Members put the value first, then the memory
   (`Serialize(value, ref writer)`, `WriteFixed(in value, ref destination)`, `ReadBlock(ref value, ref source)`).
 - **Coupling**: Nino.Core depending on an optional package's concerns; formatters reaching into each other's
   internals instead of a shared helper; `#if` blocks that grew into separate implementations.

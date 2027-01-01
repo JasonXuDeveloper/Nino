@@ -1,0 +1,15 @@
+{
+  "case": "duplicate-half-map-zeros",
+  "type": "Conformance.Targets.HalfMap",
+  "category": "duplicate",
+  "expected": "error",
+  "exercises": "Dictionary<Half, int> with the keys 0 and -0.",
+  "size": 17,
+  "layouts": {
+    "Conformance.Targets.HalfMap": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x5EA91935; deferrable=true; members=Values:System.Collections.Generic.Dictionary<System.Half, int>:map(raw(2),raw(4))"
+  },
+  "dotnet": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

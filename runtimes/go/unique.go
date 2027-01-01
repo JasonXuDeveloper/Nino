@@ -12,8 +12,9 @@ import (
 // Sets and dictionaries read in the order of the data (CheckUniqueValues, CheckUniqueKeys, CheckUniqueStrings and the
 // readers built on them) fail on a key read twice. The keys are checked once all are read, compared as .NET's default
 // comparer compares them: integers and floating-point numbers by their bits (every NaN equal to every other, -0 equal
-// to 0, as double.Equals has it, where Go's == and maps keep NaNs apart), strings by their text, a NullableSlot of a
-// number as .NET's Nullable<T> (null equal to null, else the numbers). Up to 16 keys are
+// to 0, as double.Equals has it, where Go's == and maps keep NaNs apart; a Half so too, whose == compares its bits), a
+// DateTime by its ticks without its kind (DateTime.Equals), strings by their text, a NullableSlot of one of these
+// numbers as .NET's Nullable<T> (null equal to null, else the numbers). Up to 16 keys are
 // compared pair by pair; more go into an open-addressing table of their own (no map to allocate and fill), indexed by a
 // hash seeded per process: integers multiplied by a random odd number, strings through hash/maphash. Data cannot choose
 // keys that share a slot without knowing the seed, and a key that still probes past maxProbes slots sends the whole
@@ -30,15 +31,29 @@ var (
 	intSeed = maphash.String(hashSeed, "nino") | 1
 )
 
-// keyKind is how a key type is compared: size is its size in bytes for an integer or floating-point type (0
-// otherwise), float says it is floating-point, text that it is a string. slot is the offset of Value in a
-// NullableSlot of such a number (0 for any other type): the key is then null, or that number.
+// keyForm is which bits of a number .NET finds equal (canonicalBits).
+type keyForm uint8
+
+const (
+	formBits  keyForm = iota // an integer: equal bits
+	formFloat                // a Half, float32 or float64 (by its size): every NaN is one key, and so are both zeros
+	formTicks                // a DateTime: its ticks, whatever its kind
+)
+
+// keyKind is how a key type is compared: size is its size in bytes for a number (an integer or floating-point type, a
+// Half or a DateTime; 0 otherwise), form which of its bits are equal, text that it is a string. slot is the offset of
+// Value in a NullableSlot of such a number (0 for any other type): the key is then null, or that number.
 type keyKind struct {
-	size  int
-	float bool
-	text  bool
-	slot  uintptr
+	size int
+	form keyForm
+	text bool
+	slot uintptr
 }
+
+var (
+	halfType     = reflect.TypeFor[Half]()
+	dateTimeType = reflect.TypeFor[DateTime]()
+)
 
 // KeyCheck holds the duplicate-check metadata for one key type. Generated codecs prepare it once.
 // A zero or nil check discovers the key kind as [CheckUniqueValues] and [CheckUniqueKeys] do.
@@ -60,8 +75,10 @@ func PrepareKeyCheck[K comparable]() KeyCheck[K] {
 }
 
 // kindOf returns how keys of type K are compared.
-func kindOf[K comparable]() keyKind {
-	t := reflect.TypeFor[K]()
+func kindOf[K comparable]() keyKind { return kindOfKey(reflect.TypeFor[K]()) }
+
+// kindOfKey returns how keys of type t are compared.
+func kindOfKey(t reflect.Type) keyKind {
 	if t.Kind() == reflect.Struct && isNullableSlotType(t) {
 		// A T? of a number, compared as .NET's Nullable<T> is: null equals null, a value as T's values are. A slot
 		// of any other T takes the default below (HasValue and Value as Go compares them: what the reader
@@ -81,15 +98,21 @@ func kindOfType(t reflect.Type) keyKind {
 	case reflect.Int8, reflect.Uint8:
 		return keyKind{size: 1}
 	case reflect.Int16, reflect.Uint16:
+		if t == halfType {
+			return keyKind{size: 2, form: formFloat}
+		}
 		return keyKind{size: 2}
 	case reflect.Int32, reflect.Uint32:
 		return keyKind{size: 4}
 	case reflect.Int64, reflect.Uint64:
+		if t == dateTimeType {
+			return keyKind{size: 8, form: formTicks}
+		}
 		return keyKind{size: 8}
 	case reflect.Float32:
-		return keyKind{size: 4, float: true}
+		return keyKind{size: 4, form: formFloat}
 	case reflect.Float64:
-		return keyKind{size: 8, float: true}
+		return keyKind{size: 8, form: formFloat}
 	case reflect.String:
 		return keyKind{text: true}
 	}
@@ -109,14 +132,20 @@ func (c *KeyCheck[K]) repeated(p unsafe.Pointer, n, stride int, scratch *[]uint6
 		k = kindOf[K]()
 	}
 	switch {
-	case k.slot != 0:
-		return repeatedSlots(p, n, stride, k, scratch)
 	case k.size != 0:
-		return repeatedBits(p, n, stride, k.size, k.float, scratch)
+		return repeatedNumbers(p, n, stride, k, scratch)
 	case k.text:
 		return repeatedStrings(p, n, stride, false, scratch)
 	}
 	return c.repeatedOtherKeys(p, n, stride, scratch)
+}
+
+// repeatedNumbers is repeated for numbers and NullableSlots of them (k.size is not 0).
+func repeatedNumbers(p unsafe.Pointer, n, stride int, k keyKind, scratch *[]uint64) bool {
+	if k.slot != 0 {
+		return repeatedSlots(p, n, stride, k, scratch)
+	}
+	return repeatedBits(p, n, stride, k.size, k.form, scratch)
 }
 
 // repeatedSlots is repeated for NullableSlots of a number (k): two nulls are equal, and the values present are
@@ -134,7 +163,7 @@ func repeatedSlots(p unsafe.Pointer, n, stride int, k keyKind, scratch *[]uint64
 	if nulls > 1 {
 		return true
 	}
-	if !repeatedBits(unsafe.Add(p, k.slot), n, stride, k.size, k.float, scratch) {
+	if !repeatedBits(unsafe.Add(p, k.slot), n, stride, k.size, k.form, scratch) {
 		return false
 	}
 	if nulls == 0 {
@@ -151,10 +180,10 @@ func repeatedPresent(p unsafe.Pointer, n, stride int, k keyKind, scratch *[]uint
 	keys := make([]uint64, 0, n)
 	for i := 0; i < n; i++ {
 		if e := unsafe.Add(p, i*stride); *(*bool)(e) {
-			keys = append(keys, keyBits(unsafe.Add(e, k.slot), k.size, k.float))
+			keys = append(keys, keyBits(unsafe.Add(e, k.slot), k.size, k.form))
 		}
 	}
-	return repeatedBits(unsafe.Pointer(unsafe.SliceData(keys)), len(keys), 8, 8, false, scratch)
+	return repeatedBits(unsafe.Pointer(unsafe.SliceData(keys)), len(keys), 8, 8, formBits, scratch)
 }
 
 // repeatedValues is repeated for keys compared as Go compares them, through a map.
@@ -170,8 +199,8 @@ func repeatedValues[K comparable](p unsafe.Pointer, n, stride int) bool {
 	return false
 }
 
-// keyBits returns the size bytes at p (a key) as a uint64, a floating-point key's canonical (floatBits).
-func keyBits(p unsafe.Pointer, size int, float bool) uint64 {
+// keyBits returns the size bytes at p (a key) as a uint64, canonical for its form (canonicalBits).
+func keyBits(p unsafe.Pointer, size int, form keyForm) uint64 {
 	var k uint64
 	switch size {
 	case 1:
@@ -183,31 +212,31 @@ func keyBits(p unsafe.Pointer, size int, float bool) uint64 {
 	default:
 		k = *(*uint64)(p)
 	}
-	if float {
-		k = floatBits(k, size)
+	if form != formBits {
+		k = canonicalBits(k, size, form)
 	}
 	return k
 }
 
-// floatBits returns the bits k of a float32 (size 4) or float64 as .NET compares them: every NaN as one value, -0
-// as 0.
-func floatBits(k uint64, size int) uint64 {
+// canonicalBits returns the bits k of a key of size bytes as .NET compares them: a floating-point number's with every
+// NaN as one value and -0 as 0, a DateTime's without its kind (the top two bits).
+func canonicalBits(k uint64, size int, form keyForm) uint64 {
+	if form == formTicks {
+		return k & (1<<62 - 1)
+	}
+	magnitude, infinity := k&0x7FFFFFFFFFFFFFFF, uint64(0x7FF0000000000000)
 	if size == 4 {
-		if k&0x7FFFFFFF == 0 {
-			return 0
-		}
-		if k&0x7FFFFFFF > 0x7F800000 {
-			return 0x7FC00000
-		}
+		magnitude, infinity = k&0x7FFFFFFF, 0x7F800000
+	} else if size == 2 {
+		magnitude, infinity = k&0x7FFF, 0x7C00
+	}
+	if magnitude-1 < infinity { // one test for the common case: neither a zero nor a NaN
 		return k
 	}
-	if k&0x7FFFFFFFFFFFFFFF == 0 {
+	if magnitude == 0 {
 		return 0
 	}
-	if k&0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 {
-		return 0x7FF8000000000000
-	}
-	return k
+	return infinity + 1
 }
 
 // tableBits returns the log2 of the table size for n keys: at least 2n slots, so the table is at most half full.
@@ -232,45 +261,46 @@ func table(scratch *[]uint64, b int) []uint64 {
 	return t
 }
 
-// repeatedBits is repeated for integer and floating-point keys of size bytes, compared by their bits (keyBits).
-func repeatedBits(p unsafe.Pointer, n, stride, size int, float bool, scratch *[]uint64) bool {
+// repeatedBits is repeated for numbers of size bytes, compared by their bits in their form (keyBits).
+func repeatedBits(p unsafe.Pointer, n, stride, size int, form keyForm, scratch *[]uint64) bool {
 	if n <= 16 {
-		for i := 1; i < n; i++ {
-			k := keyBits(unsafe.Add(p, i*stride), size, float)
-			for j := 0; j < i; j++ {
-				if keyBits(unsafe.Add(p, j*stride), size, float) == k {
+		// Each key is loaded and made canonical once, not for every pair.
+		var keys [16]uint64
+		for i := 0; i < n; i++ {
+			k := keyBits(unsafe.Add(p, i*stride), size, form)
+			for _, before := range keys[:i&15] {
+				if before == k {
 					return true
 				}
 			}
+			keys[i&15] = k
 		}
 		return false
 	}
 	switch size {
 	case 1:
 		var seen [4]uint64
-		return repeatedSmall(p, n, stride, seen[:])
+		return repeatedSmall[uint8](p, n, stride, seen[:], form)
 	case 2:
 		var seen [1024]uint64
-		return repeatedSmall(p, n, stride, seen[:])
+		return repeatedSmall[uint16](p, n, stride, seen[:], form)
 	case 4:
 		// Half as many 8-byte slots hold the 4-byte ones.
 		b := tableBits(n)
 		t := table(scratch, max(b-1, 0))
-		return probeKeys(p, n, stride, b, unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(t))), 1<<b), float)
+		return probeKeys(p, n, stride, b, unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(t))), 1<<b), form)
 	}
 	b := tableBits(n)
-	return probeKeys[uint64](p, n, stride, b, table(scratch, b), float)
+	return probeKeys[uint64](p, n, stride, b, table(scratch, b), form)
 }
 
 // repeatedSmall is repeatedBits for 1- or 2-byte keys: a bit per possible key in seen (zeroed, 2^(8*size) bits).
-func repeatedSmall(p unsafe.Pointer, n, stride int, seen []uint64) bool {
-	small := len(seen) == 4
+func repeatedSmall[U uint8 | uint16](p unsafe.Pointer, n, stride int, seen []uint64, form keyForm) bool {
+	size, asBits := int(unsafe.Sizeof(U(0))), form == formBits
 	for i := 0; i < n; i++ {
-		var k uint
-		if small {
-			k = uint(*(*uint8)(unsafe.Add(p, i*stride)))
-		} else {
-			k = uint(*(*uint16)(unsafe.Add(p, i*stride)))
+		k := uint(*(*U)(unsafe.Add(p, i*stride)))
+		if !asBits {
+			k = uint(canonicalBits(uint64(k), size, form))
 		}
 		w, bit := k>>6, uint64(1)<<(k&63)
 		if w >= uint(len(seen)) {
@@ -284,18 +314,19 @@ func repeatedSmall(p unsafe.Pointer, n, stride int, seen []uint64) bool {
 	return false
 }
 
-// probeKeys puts the n keys of type U (the first at p, each stride bytes after the one before; floating-point bits
-// made canonical when float) into table, 1<<b slots of zero, by linear probing from a multiply-shift hash, and
+// probeKeys puts the n keys of type U (the first at p, each stride bytes after the one before; canonical for
+// their form) into table, 1<<b slots of zero, by linear probing from a multiply-shift hash, and
 // reports whether one was there already. A key that probes past maxProbes slots hands the whole check to
 // repeatedSorted.
-func probeKeys[U uint32 | uint64](p unsafe.Pointer, n, stride, b int, table []U, float bool) bool {
+func probeKeys[U uint32 | uint64](p unsafe.Pointer, n, stride, b int, table []U, form keyForm) bool {
 	mask, shift := uint64(len(table)-1), uint(64-b)
 	size := int(unsafe.Sizeof(U(0)))
+	seed, asBits := intSeed, form == formBits // once, not for every key
 	zero := false
 	for i := 0; i < n; i++ {
 		k := *(*U)(unsafe.Add(p, i*stride))
-		if float {
-			k = U(floatBits(uint64(k), size))
+		if !asBits {
+			k = U(canonicalBits(uint64(k), size, form))
 		}
 		if k == 0 {
 			// 0 marks an empty slot: the key 0 is tracked apart.
@@ -305,7 +336,7 @@ func probeKeys[U uint32 | uint64](p unsafe.Pointer, n, stride, b int, table []U,
 			zero = true
 			continue
 		}
-		at := (uint64(k) * intSeed) >> shift
+		at := (uint64(k) * seed) >> shift
 		for probes := 0; ; probes++ {
 			s := &table[at&mask]
 			if *s == 0 {
@@ -316,7 +347,7 @@ func probeKeys[U uint32 | uint64](p unsafe.Pointer, n, stride, b int, table []U,
 				return true
 			}
 			if probes == maxProbes {
-				return repeatedSorted(p, n, stride, size, float)
+				return repeatedSorted(p, n, stride, size, form)
 			}
 			at++
 		}
@@ -327,10 +358,10 @@ func probeKeys[U uint32 | uint64](p unsafe.Pointer, n, stride, b int, table []U,
 // repeatedSorted is repeatedBits by sorting the keys' bits: n log n steps whatever the keys.
 //
 //go:noinline
-func repeatedSorted(p unsafe.Pointer, n, stride, size int, float bool) bool {
+func repeatedSorted(p unsafe.Pointer, n, stride, size int, form keyForm) bool {
 	keys := make([]uint64, n)
 	for i := range keys {
-		keys[i] = keyBits(unsafe.Add(p, i*stride), size, float)
+		keys[i] = keyBits(unsafe.Add(p, i*stride), size, form)
 	}
 	slices.Sort(keys)
 	for i := 1; i < len(keys); i++ {
@@ -440,6 +471,32 @@ func repeatedNaN[K comparable](k K, nan *bool) bool {
 	}
 	*nan = true
 	return false
+}
+
+// integerForm returns the form of K where K is, or is a slot of, a Half or a DateTime: numbers of an integer type in
+// Go, so that == and a map keep keys apart that .NET finds equal. It is formBits for every other type.
+func integerForm[K comparable]() keyForm {
+	var k K
+	switch any(k).(type) {
+	case Half, NullableSlot[Half]:
+		return formFloat
+	case DateTime, NullableSlot[DateTime]:
+		return formTicks
+	}
+	return formBits
+}
+
+// repeatedMapKeys reports whether two keys of m, all different as Go compares them, are equal as .NET does, for a K
+// with an integerForm.
+//
+//go:noinline
+func repeatedMapKeys[K comparable, V any](m map[K]V, scratch *[]uint64) bool {
+	var k K
+	keys := make([]K, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return (*KeyCheck[K])(nil).repeated(unsafe.Pointer(unsafe.SliceData(keys)), len(keys), int(unsafe.Sizeof(k)), scratch)
 }
 
 var bytewiseKeySizes sync.Map // reflect.Type -> int, 0 for keys that need Go equality

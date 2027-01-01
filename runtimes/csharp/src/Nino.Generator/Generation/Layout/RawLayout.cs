@@ -23,7 +23,7 @@ namespace Nino.Generator.Generation;
 /// <see cref="Leaf"/> and <see cref="Known"/> instead, and any other struct with a placeholder has no known layout.
 /// </para>
 /// </summary>
-internal static class RawLayout
+internal static partial class RawLayout
 {
     public static bool IsPortable(ITypeSymbol type)
     {
@@ -510,12 +510,7 @@ internal static class RawLayout
             return false;
         }
 
-        public bool IsAutoPrimitive(Laid laid) =>
-            laid.Count == 0 &&
-            (laid.Type.TypeKind is TypeKind.Enum or TypeKind.Pointer or TypeKind.FunctionPointer ||
-             laid.Type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_UInt64 or
-                 SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_IntPtr or
-                 SpecialType.System_UIntPtr);
+        public bool IsAutoPrimitive(Laid laid) => laid.Count == 0 && IsPrimitive(laid.Type);
 
         public bool TryGetFields(Laid laid, List<KeyValuePair<Laid, int>> fields, out LayoutKind kind,
             out int pack, out int minSize, out int repeats)

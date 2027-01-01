@@ -137,10 +137,19 @@ namespace Nino.Core.Internal
         public static void NullKey(Type type) =>
             throw new NinoDataException($"Nino: the data holds a null key for {type.FullName}, which takes none.");
 
+        /// <summary>
+        /// A type id that names no subtype of <paramref name="declaredType"/>: the message names the type where the
+        /// program knows it (a subtype of a base of the declared type, say), which an id alone does not tell.
+        /// </summary>
         [MethodImpl(Cold)]
-        public static void UnknownTypeId(Type declaredType, int id) =>
+        public static void UnknownTypeId(Type declaredType, int id)
+        {
+            var named = NinoSubtypes<object>.FindRegistered(id);
+            if (named != null)
+                NotASubtype(declaredType, named.Type);
             throw new NinoDataException(
                 $"Nino: type id {id} is not a registered subtype of {declaredType.FullName}.");
+        }
 
         [MethodImpl(Cold)]
         public static void UnregisteredType(Type declaredType, Type runtimeType) =>
@@ -231,7 +240,8 @@ namespace Nino.Core.Internal
         public static void HashFlood(Type type) =>
             throw new NinoDataException(
                 $"Nino: more than {NinoLimits.MaxHashCollisions} keys of the data share a hash bucket of {type.FullName} " +
-                "(NinoSettings.MaxHashCollisions): keys built to collide, or keys whose hash code is poor.");
+                "(NinoSettings.MaxHashCollisions): keys built to collide, or keys whose hash code is poor." +
+                HashFloodAdvice.For(type));
 
         /// <summary>
         /// A back reference with no <paramref name="expected"/> behind it: none of the objects

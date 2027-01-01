@@ -196,6 +196,24 @@ func checkAppended(t *testing.T, s string, want []byte) {
 	}
 }
 
+// TestIsASCII checks text of every length around the steps of isASCII and isASCIILong, ASCII and with one byte that is
+// not at each position.
+func TestIsASCII(t *testing.T) {
+	for n := range 3*64 + 9 {
+		b := bytes.Repeat([]byte{0x7F}, n)
+		if !isASCII(b) {
+			t.Fatalf("%d bytes of ASCII: not ASCII", n)
+		}
+		for at := range b {
+			b[at] = 0x80
+			if isASCII(b) {
+				t.Fatalf("%d bytes, one of 0x80 at %d: ASCII", n, at)
+			}
+			b[at] = 0x7F
+		}
+	}
+}
+
 // TestStringReadUnits reads strings of code units of every kind, unpaired surrogates included, against the
 // reference: up to 40 units, and longer ones (converted on the heap rather than on the stack).
 func TestStringReadUnits(t *testing.T) {
@@ -412,6 +430,46 @@ func TestReadStrings(t *testing.T) {
 		got, want := ReadStrings(r), readSlice(ref, 1, (*Reader).String)
 		if got != nil || want != nil || r.Err() == nil || r.Err().Error() != ref.Err().Error() {
 			t.Fatalf("cut at %d: %q (%v), want %q (%v)", cut, got, r.Err(), want, ref.Err())
+		}
+	}
+}
+
+// BenchmarkWriteText writes one text of 6 to 264 bytes into a roomy buffer and into a tight one, which has the room for
+// the text, so that it is not grown, but not for a kernel's stores past it (wireSlack), as at the end of a buffer
+// reused for the same value. The lengths lie about the least a vector path takes, of a whole text (wireMinText) and of
+// a part of one ([wirePart]). The texts differ from one write to the next, or a branch predictor learns their lengths.
+func BenchmarkWriteText(b *testing.B) {
+	for _, c := range []struct{ name, letters string }{
+		{"cyrillic", "абвгдежзийклмнопрстуфхцч"},
+		{"russian", "съешь же ещё этих мягких французских булок"}, // with a space every few letters
+		{"greek", "αβγδεζηθικλμνξοπρστυφχψω"},
+		{"cjk", "这是一个用于测试的中文句子文本长短不同而已"},
+		{"emoji", "🎉🎈🎁🎂🍰🍕🍔🍟"},
+	} {
+		letters := []rune(c.letters)
+		for _, bytes := range []int{6, 12, 24, 36, 48, 60, 72, 264} {
+			rnd := rand.New(rand.NewSource(5))
+			texts := make([]string, 16)
+			for k := range texts {
+				var text strings.Builder
+				for text.Len() < bytes {
+					letter := string(letters[rnd.Intn(len(letters))])
+					if text.Len()+len(letter) > bytes {
+						letter = "."
+					}
+					text.WriteString(letter)
+				}
+				texts[k] = text.String()
+			}
+			for name, room := range map[string]int{"tight": 4 + 2*bytes + wireSlack - 16, "roomy": 1024} {
+				b.Run(c.name+"/"+strconv.Itoa(bytes)+"/"+name, func(b *testing.B) {
+					w := NewWriter(room)
+					for i := 0; i < b.N; i++ {
+						w.Reset()
+						w.String(texts[i%len(texts)])
+					}
+				})
+			}
 		}
 	}
 }

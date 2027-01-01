@@ -146,11 +146,15 @@ func readFile(t testing.TB, path string) []byte {
 	return b
 }
 
+// Dirty returns an empty slice over bytes that are all ones, as a writer's buffer is after an earlier value: a byte
+// that a codec neither writes nor clears differs from the corpus's.
+func Dirty() []byte { return bytes.Repeat([]byte{0xFF}, 4096)[:0] }
+
 // Codec reads and writes one root type of the corpus, its value boxed.
 type Codec struct {
 	// Read reads data as the type; exact requires it to take all of data.
 	Read func(data []byte, exact bool) (any, error)
-	// Write writes v, a value Read returned.
+	// Write writes v, a value Read returned, over [Dirty] bytes.
 	Write func(v any) ([]byte, error)
 	// ReadInto, if set, reads all of data into target, a value Read returned (nino.DeserializeInto), and returns
 	// the value read.
@@ -181,7 +185,7 @@ func Funcs(read func(*nino.Reader) any, write func(*nino.Writer, any)) Codec {
 			}
 			return nino.Deserialize(data, read)
 		},
-		Write: func(v any) ([]byte, error) { return nino.Serialize(v, write) },
+		Write: func(v any) ([]byte, error) { return nino.Append(Dirty(), v, write) },
 	}
 }
 

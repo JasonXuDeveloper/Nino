@@ -66,32 +66,38 @@ var tagRoots = map[string]reflect.Type{
 	"Conformance.KeyedBuffers":      reflect.TypeFor[KeyedBuffers](),
 	"Conformance.EmptyStruct":       reflect.TypeFor[EmptyStruct](),
 
-	"Conformance.Targets.AnimalSlot":    reflect.TypeFor[*tagValue[Animal]](),
-	"Conformance.Targets.BigSlot":       reflect.TypeFor[*tagValue[*big.Int]](),
-	"Conformance.Targets.BoolArray":     reflect.TypeFor[*tagValues[[]bool]](),
-	"Conformance.Targets.BoolValue":     reflect.TypeFor[*tagValue[bool]](),
-	"Conformance.Targets.ByteArray":     reflect.TypeFor[*tagValues[[]byte]](),
-	"Conformance.Targets.DogSlot":       reflect.TypeFor[*tagValue[DogType]](),
-	"Conformance.Targets.Grid":          nil,
-	"Conformance.Targets.IntArray":      reflect.TypeFor[*tagValues[[]int32]](),
-	"Conformance.Targets.IntMap":        reflect.TypeFor[*tagValues[map[int32]int32]](),
-	"Conformance.Targets.IntSet":        reflect.TypeFor[*tagValues[map[int32]struct{}]](),
-	"Conformance.Targets.LongList":      reflect.TypeFor[*tagValues[[]int64]](),
-	"Conformance.Targets.MaybeInt":      reflect.TypeFor[*tagValue[*int32]](),
-	"Conformance.Targets.MaybeIntArray": reflect.TypeFor[*tagValues[[]nino.NullableSlot[int32]]](),
-	"Conformance.Targets.MaybeIntGrid":  nil,
-	"Conformance.Targets.MaybeIntSet":   reflect.TypeFor[*tagValues[map[nino.NullableSlot[int32]]struct{}]](),
-	"Conformance.Targets.ObjectSlot":    reflect.TypeFor[*tagValue[nino.Typed]](),
-	"Conformance.Targets.PaddedArray":   reflect.TypeFor[*tagValues[[]Padded]](),
-	"Conformance.Targets.PointList":     reflect.TypeFor[*tagValues[[]*Point]](),
-	"Conformance.Targets.ShapeSlot":     reflect.TypeFor[*tagValue[Shape]](),
-	"Conformance.Targets.SortedMap":     reflect.TypeFor[*tagValues[map[int32]int32]](),
-	"Conformance.Targets.StringList":    reflect.TypeFor[*tagValues[[]*string]](),
-	"Conformance.Targets.StringMap":     reflect.TypeFor[*tagValues[map[string]int32]](),
-	"Conformance.Targets.StringSet":     reflect.TypeFor[*tagValues[map[string]struct{}]](), // null reads as ""
-	"Conformance.Targets.TextValue":     reflect.TypeFor[*tagValue[*string]](),
-	"Conformance.Targets.Utf8Value":     reflect.TypeFor[*tagUtf8](),
-	"Conformance.Targets.VersionSlot":   reflect.TypeFor[*tagValue[*nino.Version]](),
+	"Conformance.Targets.AnimalSlot":       reflect.TypeFor[*tagValue[Animal]](),
+	"Conformance.Targets.BigSlot":          reflect.TypeFor[*tagValue[*big.Int]](),
+	"Conformance.Targets.BoolArray":        reflect.TypeFor[*tagValues[[]bool]](),
+	"Conformance.Targets.BoolValue":        reflect.TypeFor[*tagValue[bool]](),
+	"Conformance.Targets.ByteArray":        reflect.TypeFor[*tagValues[[]byte]](),
+	"Conformance.Targets.DateTimeMap":      reflect.TypeFor[*tagValues[map[nino.DateTime]int32]](),
+	"Conformance.Targets.DateTimeSet":      reflect.TypeFor[*tagValues[map[nino.DateTime]struct{}]](),
+	"Conformance.Targets.DogSlot":          reflect.TypeFor[*tagValue[DogType]](),
+	"Conformance.Targets.Grid":             nil,
+	"Conformance.Targets.HalfMap":          reflect.TypeFor[*tagValues[map[nino.Half]int32]](),
+	"Conformance.Targets.HalfSet":          reflect.TypeFor[*tagValues[map[nino.Half]struct{}]](),
+	"Conformance.Targets.IntArray":         reflect.TypeFor[*tagValues[[]int32]](),
+	"Conformance.Targets.IntMap":           reflect.TypeFor[*tagValues[map[int32]int32]](),
+	"Conformance.Targets.IntSet":           reflect.TypeFor[*tagValues[map[int32]struct{}]](),
+	"Conformance.Targets.LongList":         reflect.TypeFor[*tagValues[[]int64]](),
+	"Conformance.Targets.MaybeDateTimeSet": reflect.TypeFor[*tagValues[map[nino.NullableSlot[nino.DateTime]]struct{}]](),
+	"Conformance.Targets.MaybeHalfSet":     reflect.TypeFor[*tagValues[map[nino.NullableSlot[nino.Half]]struct{}]](),
+	"Conformance.Targets.MaybeInt":         reflect.TypeFor[*tagValue[*int32]](),
+	"Conformance.Targets.MaybeIntArray":    reflect.TypeFor[*tagValues[[]nino.NullableSlot[int32]]](),
+	"Conformance.Targets.MaybeIntGrid":     nil,
+	"Conformance.Targets.MaybeIntSet":      reflect.TypeFor[*tagValues[map[nino.NullableSlot[int32]]struct{}]](),
+	"Conformance.Targets.ObjectSlot":       reflect.TypeFor[*tagValue[nino.Typed]](),
+	"Conformance.Targets.PaddedArray":      reflect.TypeFor[*tagValues[[]Padded]](),
+	"Conformance.Targets.PointList":        reflect.TypeFor[*tagValues[[]*Point]](),
+	"Conformance.Targets.ShapeSlot":        reflect.TypeFor[*tagValue[Shape]](),
+	"Conformance.Targets.SortedMap":        reflect.TypeFor[*tagValues[map[int32]int32]](),
+	"Conformance.Targets.StringList":       reflect.TypeFor[*tagValues[[]*string]](),
+	"Conformance.Targets.StringMap":        reflect.TypeFor[*tagValues[map[string]int32]](),
+	"Conformance.Targets.StringSet":        reflect.TypeFor[*tagValues[map[string]struct{}]](), // null reads as ""
+	"Conformance.Targets.TextValue":        reflect.TypeFor[*tagValue[*string]](),
+	"Conformance.Targets.Utf8Value":        reflect.TypeFor[*tagUtf8](),
+	"Conformance.Targets.VersionSlot":      reflect.TypeFor[*tagValue[*nino.Version]](),
 }
 
 // The Targets: sealed classes with one member, Value or Values.
@@ -205,7 +211,7 @@ func marshalAs(typ reflect.Type, v reflect.Value) ([]byte, error) {
 		l, _ := v.Interface().(Link)
 		return nino.MarshalAs(l)
 	}
-	return nino.Marshal(v.Interface())
+	return nino.MarshalAppend(corpustest.Dirty(), v.Interface())
 }
 
 // TestSampleLayoutsAreTheCorpus: each type's NinoLayout is the layout the corpus publishes for it, unchanged

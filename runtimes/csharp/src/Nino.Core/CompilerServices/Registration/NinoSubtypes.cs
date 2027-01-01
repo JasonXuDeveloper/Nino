@@ -226,6 +226,9 @@ namespace Nino.Core.CompilerServices
         /// <summary>Returns the handler registered for <paramref name="type"/>, or null, without registering anything.</summary>
         internal static NinoSubtypeHandler FindRegistered(Type type) => FindByType(Volatile.Read(ref _byType), type);
 
+        /// <summary>The handler registered for <paramref name="id"/>, or null, without registering anything.</summary>
+        internal static NinoSubtypeHandler FindRegistered(int id) => FindById(Volatile.Read(ref _byId), id);
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static NinoSubtypeHandler FindSlow(int id)
         {

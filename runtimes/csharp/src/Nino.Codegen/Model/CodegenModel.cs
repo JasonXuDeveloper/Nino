@@ -274,8 +274,23 @@ namespace Nino.Codegen.Model
         /// a class body, a struct or union that is counted, a collection of itself, or what a type parameter stands for.
         /// </summary>
         internal bool Nests(TypeModel type, Func<TypeModel, bool>? supports = null) =>
-            Reached(OwnValues(type), supports).Any(v => OpensBody(v) || v.Kind is ValueKind.Parameter or ValueKind.Named ||
+            ChecksDepth(OwnValues(type), supports);
+
+        private bool ChecksDepth(IEnumerable<ValueModel> values, Func<TypeModel, bool>? supports = null) =>
+            Reached(values, supports).Any(v => OpensBody(v) || v.Kind is ValueKind.Parameter or ValueKind.Named ||
                 v.Type is { } held && Counted(held));
+
+        /// <summary>
+        /// Whether the loop over the items of <paramref name="value"/> may count one level around all of them, where
+        /// each would count its own: they are a collection of itself, which is a level whatever it holds (a null or an
+        /// empty one too), and nothing else in the loop checks the depth, as a map's key would, a level too deep.
+        /// </summary>
+        internal bool CountedLoop(ValueModel value) => value.Kind switch
+        {
+            ValueKind.Sequence => value.Element!.Kind == ValueKind.Named,
+            ValueKind.Map => value.Value!.Kind == ValueKind.Named && !ChecksDepth(new[] { value.Key! }),
+            _ => false,
+        };
 
         /// <summary>
         /// The bodies a value can open directly, of the types that have a layout of their own (behind a type id, any of

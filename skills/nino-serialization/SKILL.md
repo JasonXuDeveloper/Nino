@@ -250,6 +250,9 @@ NinoSettings.MaxHashCollisions = 100;       // default 100, at least 1
   fixed-size vectors are fine.
 - `Serialize<object>`, `object` members and the boxed API in message code: use a common `[NinoType]` base, and write
   and read with the same declared type (`Serialize<Base>` then `Deserialize<Base>`).
+- A plain struct as the key of a dictionary or set: with padding, a reference, a `float` or a nested struct in it, .NET
+  hashes only its first field, and a read refuses more than 100 keys that share a hash bucket (NINO048). Use a
+  `record struct`, or override `GetHashCode` and `Equals`.
 - `NinoSettings` changed after the first Nino call throws.
 - Sharing one `NinoArrayBufferWriter` between threads, or using `WrittenSpan` after the next write or reset.
 - `List<int?>` (a fixed slot per element, as every sequence of `int?`) and `Dictionary<int, int?>` values or

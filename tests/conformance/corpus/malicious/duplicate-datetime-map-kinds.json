@@ -1,0 +1,15 @@
+{
+  "case": "duplicate-datetime-map-kinds",
+  "type": "Conformance.Targets.DateTimeMap",
+  "category": "duplicate",
+  "expected": "error",
+  "exercises": "Dictionary<DateTime, int> with keys of the same ticks, one Unspecified and one Local.",
+  "size": 29,
+  "layouts": {
+    "Conformance.Targets.DateTimeMap": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x9DFD54AF; deferrable=true; members=Values:System.Collections.Generic.Dictionary<System.DateTime, int>:map(raw(8),raw(4))"
+  },
+  "dotnet": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

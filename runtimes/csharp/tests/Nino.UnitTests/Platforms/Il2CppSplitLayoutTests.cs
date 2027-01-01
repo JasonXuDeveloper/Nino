@@ -308,4 +308,36 @@ public class Il2CppSplitLayoutTests
         Assert.IsFalse(usages.Contains("NinoFormatterCache<global::Split.Around<int>>"), usages);
         Assert.IsFalse(usages.Contains("Register<global::Split.Hidden<"), usages);
     }
+
+    [TestMethod]
+    [Timeout(60000)]
+    [DataRow("Node<int>")]
+    [DataRow("Grows<int>")]
+    [DataRow("Packed<int>")]
+    [DataRow("Marked<int>")]
+    public void TheGeneratorEndsOnStructsThatHoldThemselves(string type)
+    {
+        // The compiler's error (CS0523), which the generator sees while the code is being written. Its searches went down
+        // both fields of every level: 2^32 ways.
+        const string source = """
+            using System.Runtime.InteropServices;
+            using Nino.Core;
+
+            namespace SplitSelf;
+
+            public struct Node<T> { public Node<T> Left, Right; public T Value; }
+            public struct Grows<T> { public Grows<Grows<T>> A, B; }
+            [StructLayout(LayoutKind.Sequential, Pack = 1)]
+            public struct Packed<T> { public Packed<T> A, B; public T C; }
+            [NinoType]
+            public struct Marked<T> { public Marked<Marked<T>> A, B; public T C; }
+
+            [NinoType]
+            public class Holder { public TYPE Value; }
+            """;
+        var result = TestCompilation.Generate(
+            TestCompilation.Create("SplitSelf", new[] { source.Replace("TYPE", type) })).Results[0];
+        Assert.IsNull(result.Exception, result.Exception?.ToString());
+        Assert.IsTrue(result.GeneratedSources.Any(s => s.HintName == "NinoGen.SplitSelf_HolderFormatter.g.cs"));
+    }
 }
