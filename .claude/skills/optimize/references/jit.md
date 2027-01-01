@@ -128,8 +128,8 @@ where that is so, and its x64 sizes are listings, not throughput.
   19.0 without (#267); an array of five structs that hold another one 435 and 72, then 155 and 20, and to a foreign
   writer 707 and 108, then 395 and 45 (#638; 13 and 45 of those instructions by the raw test in
   [jit-arrays.md](jit-arrays.md)). Dropped: a body that writes itself and its members through `NinoBlocks.WriteItem`. It
-  asks the raw test of types nothing had asked before, and in a branch that never ran the test does not fold: beside
-  the path taken, `NinoDirect.Serialize` of a block struct grew from 64 to 388 instructions (.NET 10).
+  asked the raw test (gone since) of types nothing had asked before, and in a branch that never ran the test does not
+  fold: beside the path taken, `NinoDirect.Serialize` of a block struct grew from 64 to 388 instructions (.NET 10).
 - **Keep a run loop under the JIT's 512 locals** by giving the heaviest neighboring members of a long body a method of
   their own that takes and returns the position by value, and the object's reference by value too
   (`FlatRules.Calls`, `NinoPartCall<TOwner, TPart>`). Why: past the limit every further helper stays a call, the
@@ -293,13 +293,14 @@ where that is so, and its x64 sizes are listings, not throughput.
   call before. Sweep single values and short collections, writes to Nino's and to other buffer writers and reads, with
   PGO and without, from callers of several sizes and from generic ones, and each method of the benchmark suite. Take the
   mean over the callers, not the smallest one: it has the smallest budget, and the end falls elsewhere in each. Evidence
-  (#638, M4, instructions, both by [jit-arrays.md](jit-arrays.md)'s direct test in `NinoBlocks.WriteItem`/`ReadItem`):
-  on .NET 8 a pair with a string read in 336 instead of 288 from the smallest caller (`NinoStrings.NewLatin1` inlined
-  now, what it calls no longer) and in 244 instead of 245 on average over nine callers, written in 122 instead of 154;
-  on .NET 10 an array of five pairs went from 506 to 389 into Nino's buffer and from 679 to 777 to a foreign writer
-  until that path lost two levels (above). Tried and dropped: a root of its own (`NoInlining`) in front of every
-  foreign write cured the pairs and cost nearly every other type 45 to 150 instructions; testing the pair's item types
-  first cured that read and made the write 227 instead of 151 and a generic caller's read 468 instead of 413.
+  (#638, M4, instructions, both by [jit-arrays.md](jit-arrays.md)'s direct test, which `NinoBlocks.WriteItem`/`ReadItem`
+  held then): on .NET 8 a pair with a string read in 336 instead of 288 from the smallest caller
+  (`NinoStrings.NewLatin1` inlined now, what it calls no longer) and in 244 instead of 245 on average over nine callers,
+  written in 122 instead of 154; on .NET 10 an array of five pairs went from 506 to 389 into Nino's buffer and from 679
+  to 777 to a foreign writer until that path lost two levels (above). Tried and dropped: a root of its own
+  (`NoInlining`) in front of every foreign write cured the pairs and cost nearly every other type 45 to 150
+  instructions; testing the pair's item types first cured that read and made the write 227 instead of 151 and a generic
+  caller's read 468 instead of 413.
 
 - Give an out-of-line kernel one out-of-line entry with its loops inlined into it, and keep that entry at Tier1:
   a size dispatch (`NinoUnsafe.CopyOver64`) that called the vector loop (`CopyVectors`) out of line made two calls per
@@ -646,23 +647,24 @@ where that is so, and its x64 sizes are listings, not throughput.
   every type. And write a helper with one caller out in that caller when the code is generic over a class: ILC compiles
   each generic method called there once more per type, even one it inlines or one behind a test that folds. The deep
   run's loop as a helper added 50 and 56 KB to the benchmarks' AOT code in two forms, written out 17 KB (1.0 %, #587).
-  The same holds for a small arm inlined in many places: the type's test in front of the field in
-  `NinoBlocks.WriteItem`/`ReadItem` took 0.30 MB of 7.36 off a program of 19 types and left the JIT's listings as they
-  were; and `typeof(T).IsValueType` in front of `NinoKind<T, TFormatter>` in `NinoDirect.Write` 33 KB, since ILC reads
-  that test where it does not read `IsReferenceOrContainsReferences<T>()`. A lookup over `T` that stays (`typeof(T)` is
-  one) gives each instance shared over classes a dictionary entry, for which ILC keeps a body that every caller inlined
-  (24 of `NinoDirect.Write`, 82 KB; #638).
-- Choose a formatter's path on .NET 8+ by `default(TFormatter) is IMarker` (a struct's box tested against an
-  interface, folded while the call is imported), not by a `static readonly` field read through an inlined method
-  (`RawFormatter.Is<T, TFormatter>()`), when the path not taken touches a struct's fields: the dead path is imported,
-  and its field reads and writes decide struct promotion before the branch folds. Watch `Nullable<T>` most: a `T?`
-  local promoted to its fields is joined again through the stack to be returned or copied, a store-forwarding stall
-  (a load spanning a byte store and a dword store). Evidence: `NullableFormatter.Deserialize`'s non-raw path
-  (`GetValueOrDefault`, `value = item`) kept `NullableTest.NinoDeserializeNullableStruct` (12-byte `SimpleStruct`,
-  Pack 4) at 9.2 ns on a Xeon (Emerald Rapids) with the read itself in two registers; with the test folded at import,
-  the case is two loads, a shift and `rax`/`rdx` (1.0 ns; MemoryPack 1.3). Any other field access of the `T?`
-  promotes it too: a null read passes the value held to an out-of-line recycle helper (`NinoRecycler.DiscardNullable`
-  today, which reads `HasValue`) only
+  The same holds for a small arm inlined in many places: a test of the formatter's type in front of the field, per item
+  of a composite, took 0.30 MB of 7.36 off a program of 19 types and left the JIT's listings as they were (no test at
+  all is better still: [dispatch.md](dispatch.md), "A capability is a member"); and `typeof(T).IsValueType` in front of
+  `NinoKind<T, TFormatter>` in `NinoDirect.Write` 33 KB, since ILC reads that test where it does not read
+  `IsReferenceOrContainsReferences<T>()`. A lookup over `T` that stays (`typeof(T)` is one) gives each instance shared
+  over classes a dictionary entry, for which ILC keeps a body that every caller inlined (24 of `NinoDirect.Write`, 82
+  KB; #638).
+- Choose a formatter's path on .NET 8+ by a test of its type (`typeof(IMarker).IsAssignableFrom(typeof(TFormatter))`,
+  for raw formatters `RawFormatter.IsMarked`; folded while the call is imported), not by a `static readonly` field read
+  through an inlined method (`RawFormatter.Is<T, TFormatter>()`), when the path not taken touches a struct's fields: the
+  dead path is imported, and its field reads and writes decide struct promotion before the branch folds. Watch
+  `Nullable<T>` most: a `T?` local promoted to its fields is joined again through the stack to be returned or copied, a
+  store-forwarding stall (a load spanning a byte store and a dword store). Evidence: `NullableFormatter.Deserialize`'s
+  non-raw path (`GetValueOrDefault`, `value = item`) kept `NullableTest.NinoDeserializeNullableStruct` (12-byte
+  `SimpleStruct`, Pack 4) at 9.2 ns on a Xeon (Emerald Rapids) with the read itself in two registers; with the test
+  folded at import, the case is two loads, a shift and `rax`/`rdx` (1.0 ns; MemoryPack 1.3). Any other field access of
+  the `T?` promotes it too: a null read passes the value held to an out-of-line recycle helper
+  (`NinoRecycler.DiscardNullable` today, which reads `HasValue`) only
   when `NinoRecycler<T?>.Handler` is set, copying it only there (copied before the test, every null `Guid?` field
   was loaded and stored to the stack), and the end-of-data path throws instead of calling the `Nullable` constructor.
   Keep `Reader.ReadNullableRaw` small: inlined into every nullable member, its first form (a `MayRecycle` test of
@@ -718,6 +720,14 @@ where that is so, and its x64 sizes are listings, not throughput.
 - Put the constants every JIT knows in front of `RuntimeFeature.IsDynamicCodeSupported`: it is a constant to NativeAOT
   only, and with it first x64 kept 18 to 34 instructions of a branch the next operand ruled out (`WritePacked`,
   `AdvSimd.Arm64.IsSupported && Plan.PrefixVectors && RuntimeFeature.IsDynamicCodeSupported`).
+- **Ask whether NativeAOT compiled the code through `NinoCompiler.AheadOfTime`, and keep there what a type does not
+  need in calls.** ILC folds a `static readonly` field only of a class it can run while it compiles: none of
+  `NinoLayout<T>`'s (reflection), so the clearing of padding, the conversion and the checks stood inlined in every raw
+  read and write, and in every dead arm with one. Behind `NoInlining` twins `Nino.AotTests` lost 12 % of Nino's
+  instructions (3.94 to 3.46 million, 21,000 calls) and 9.5 % of its binary; a struct with padding pays one call (#650).
+  It is a field of a class with nothing else, which ILC computes, initialized by `NinoLayout`'s static constructor:
+  the property `RuntimeFeature.IsDynamicCodeCompiled` read in the write folded for ILC too, but .NET 8 left the
+  getter's calls and a class check in the write of a padded struct (21 instructions and 4 calls more).
 - Count what a loop keeps across its calls: x64 (SysV) has five registers for it, Arm64 ten. The owner, the element, the
   count, the position and the room fill them; a sixth value sends the position through the stack for every element, and
   each element then waits for the last one's store. So a loop's method takes the free bytes and the owner and returns

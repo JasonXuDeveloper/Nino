@@ -159,9 +159,9 @@ says which CPUs and cases moved.
   sets and dictionaries) read each item's size as `NinoBlocks.ItemSize` (raw by the layout check, else a block's
   `NinoBlockPlan.Size`, else -1) into `static readonly` fields, behind `IsReferenceOrContainsReferences` of the
   composite so shared code reads none; `FixedSize` is their sum or -1, `WriteFixed`/`ReadBlock` move each item at the
-  summed offsets through `NinoBlocks.WriteItem`/`ReadItem`, `Serialize` reserves once when fixed, and `BlockMap` is
-  `NinoBlockMap.Item` per item with this runtime's memory offsets (`Offset`/`Find`), so whether the block is its
-  memory is `NinoBlockPlan.IsMemory` on each runtime, never assumed; a block whose own map is empty
+  summed offsets through its own formatter's `WriteFixed`/`ReadBlock`, `Serialize` reserves once when fixed, and
+  `BlockMap` is `NinoBlockMap.Item` per item with this runtime's memory offsets (`Offset`/`Find`), so whether the block
+  is its memory is `NinoBlockPlan.IsMemory` on each runtime, never assumed; a block whose own map is empty
   (`DateTimeOffset`: a read checks the range and widens the minutes) leaves the composite moved value by value. Why:
   `(int, DateTimeOffset)` and `KeyValuePair<int, BlockStruct>` were written element by element because each composite
   tested `RawFormatter.Is` per item and `DateTimeOffset` was a `typeof` in four places. Write every loop over

@@ -82,15 +82,15 @@ Rules in short:
   beside the first element, the count, the null flag, the size and the span, all ten callee-saved registers and a
   spill; and `NinoKind.Of` is an inlined call, so the import keeps the arms of slots and blocks for every raw type and
   charges them to the caller ([jit.md](jit.md), "Put the test that removes a branch in the `if` itself"), until the
-  count's write and `Advance` stayed calls. `NinoElements.WriteBlock` and `NinoBlocks.WriteItem`/`ReadItem` make that
-  test themselves (`WriteBlock` with the reference test in an `if` of its own, for .NET 8), so no caller needs one of
-  its own (#638: the raw array's path is the same 122 to 124 instructions on .NET 8, 10 and 11 without it; five structs
-  that hold another one took 13 instructions less on .NET 8, 45 less to a foreign writer). A pair and a value tuple,
-  whose items go through them, ask in place whether they are blocks themselves. The cheaper import also buys more
-  inlining, which ahead of time costs size (`ListFormatter<Block>`'s write took in `NinoRuns.Write`: 756 to 1,945
-  instructions under NativeAOT; arrays and lists of five blocks in 0.50 to 0.72 of the time, of 32 in the same), and it
-  moves the end of the budget into other helpers: measure as widely as [jit.md](jit.md) says ("Measure a change that
-  takes IL or a level out").
+  count's write and `Advance` stayed calls. `NinoElements.WriteBlock` makes that test itself (with the reference test in
+  an `if` of its own, for .NET 8), so no caller needs one of its own, and one value needs none at all: its formatter
+  writes it ([dispatch.md](dispatch.md), "A capability is a member") (#638: the raw array's path is the same 122 to 124
+  instructions on .NET 8, 10 and 11 without it; five structs that hold another one took 13 instructions less on .NET 8,
+  45 less to a foreign writer). A pair and a value tuple ask in place whether they are blocks themselves. The cheaper
+  import also buys more inlining, which ahead of time costs size (`ListFormatter<Block>`'s write took in
+  `NinoRuns.Write`: 756 to 1,945 instructions under NativeAOT; arrays and lists of five blocks in 0.50 to 0.72 of the
+  time, of 32 in the same), and it moves the end of the budget into other helpers: measure as widely as [jit.md](jit.md)
+  says ("Measure a change that takes IL or a level out").
   Evidence (instructions, M4, .NET 11): `int[4]` 145 before, 154 through the kind, 128 behind the direct test; an
   `ArraySegment<int>` of 4 took 23 more than before, then 2 more, then 5 fewer with one count for length and null and a
   `ref` with a count instead of a span. On x64 the value and its formatter take all five callee-saved registers, and the
