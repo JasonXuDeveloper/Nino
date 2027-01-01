@@ -12,7 +12,6 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text.Json;
-using BenchmarkDotNet.Configs;
 using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
@@ -212,7 +211,7 @@ partial class SimpleTest
     [Benchmark, BenchmarkCategory("SimpleClassSerialize")]
     public int LuminPackSerializeSimpleClass()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(SimpleClass, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -269,7 +268,7 @@ partial class SimpleTest
     [Benchmark, BenchmarkCategory("SimpleStructSerialize")]
     public int LuminPackSerializeSimpleStruct()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(SimpleStruct, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -326,7 +325,7 @@ partial class SimpleTest
     [Benchmark, BenchmarkCategory("SimpleClassesSerialize")]
     public int LuminPackSerializeSimpleClasses()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(SimpleClasses, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -383,7 +382,7 @@ partial class SimpleTest
     [Benchmark, BenchmarkCategory("SimpleStructsSerialize")]
     public int LuminPackSerializeSimpleStructs()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(SimpleStructs, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -440,7 +439,7 @@ partial class SimpleTest
     [Benchmark, BenchmarkCategory("VectorsSerialize")]
     public int LuminPackSerializeVectors()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Vectors, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -670,7 +669,6 @@ using System;
 using System.Buffers;
 using System.Linq;
 using System.Numerics;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

@@ -9,8 +9,6 @@ using BenchmarkDotNet.Running;
 
 namespace Nino.Benchmark;
 
-public class PayloadColumnAttribute() : ColumnConfigBaseAttribute(new PayloadColumn());
-
 public static class BenchmarkPayloadRegistry
 {
     private static readonly ConcurrentDictionary<string, int> PayloadSizes = new();

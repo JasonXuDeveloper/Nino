@@ -1,20 +1,17 @@
 # Benchmarks
 
 `runtimes/csharp/benchmarks/Nino.Benchmark` is the runtime benchmark of this repository (Nino v4 against MemoryPack, MessagePack,
-protobuf-net, Google.Protobuf, System.Text.Json and, in the cases its 1.1.9 can run, LuminPack).
-`V3/` is every benchmark class (same data, same models, same method names; a class that declares its cases has its v3
-part in its generated file instead, see [Cases and adapters](#cases-and-adapters)) built against **Nino 3.3.13 from
-nuget.org**, the last v3 release, so v4 can be compared with v3 on the same machine: each class's Nino and MemoryPack
-cases, as far as 3.3.13 can express them. It compiles v4's `NinoJobAttribute.cs`, the shared data and models
-(`Fixtures/*.cs` but the protobuf and JSON ones, and the workloads' `Workloads/*Models.cs`, their v4-only attributes
-behind `#if NINO_BENCH_V3`), so the job, the data and the models cannot drift apart. The version-tolerant types
+protobuf-net, Google.Protobuf, System.Text.Json and LuminPack).
+The same benchmark project builds against **Nino 3.3.13 from nuget.org**, the last v3 release, so v4 and v3 can run
+on the same machine. The v3 build times the Nino and MemoryPack cases that 3.3.13 can express. It shares the job and
+the models in `Fixtures/` and `Workloads/` with v4, selecting the corresponding API and model attributes
+with `#if NINO_BENCH_V3`. The version-tolerant types
 (`Workloads/VersionedModels.cs` with `Common.cs`, and `Fixtures/TolerantClass.cs`) build in a project of their own,
 `V3/Versioned`, which defines `WEAK_VERSION_TOLERANCE`: v3's version tolerance holds for a whole project and changes the
 bytes of every type in it, so the other v3 cases keep v3's default format. Where v3 has no API for what a case does,
 it takes v3's own way, as MessagePack and protobuf-net take theirs: shared objects as copies, a new object where v4
 reads into an existing one, the removed member's slot kept, a span or an array where v3 writes no overload for the
-type. Each `V3/` file, or the summary of a class that declares its cases, lists what its v3 build does differently and
-what it leaves out, with the reason: pooling (v3 has no pool),
+type. The case classes document v3-specific behavior and omissions, including pooling (v3 has no pool),
 `ReferenceTest` (its graph has cycles, which v3, writing every reference by value, never finishes), `CollectionsTest`'s
 `SelfTree` (v3's generator overflows the compiler's stack on a list that holds itself), and `BclTypesTest`'s
 `BigInteger`, `Uri`, `Version`, `StringBuilder`, `BitArray`, `CultureInfo`, `TimeZoneInfo`, `Lazy<T>` and `ILookup`
@@ -24,7 +21,7 @@ what it leaves out, with the reason: pooling (v3 has no pool),
 runtimes/csharp/benchmarks/run.sh                          # v3, then the full v4 suite; about six hours
 runtimes/csharp/benchmarks/run.sh /path/to/out             # write the results somewhere else
 QUICK=1 runtimes/csharp/benchmarks/run.sh                  # development run, about 30 to 45 minutes (see below)
-FILTER='*PooledTest*' runtimes/csharp/benchmarks/run.sh    # only some v4 classes (v3 always runs all of its cases: shards.json's v3 globs)
+FILTER='*PooledTest*' runtimes/csharp/benchmarks/run.sh    # only some v4 classes (v3 uses the release report's derived filters)
 FILTER='*Vectors* *FixedStruct*' runtimes/csharp/benchmarks/run.sh   # several patterns, separated by spaces
 FILTER='*.Nino* *.MemoryPack*' runtimes/csharp/benchmarks/run.sh    # Nino and MemoryPack only (337 of 728 cases)
 ```
@@ -34,12 +31,10 @@ FILTER='*.Nino* *.MemoryPack*' runtimes/csharp/benchmarks/run.sh    # Nino and M
 the error is within 2% of the mean. Do not publish its numbers: the README, the docs site
 and the release notes use the full protocol, which is what supports "x× faster" and "on par" (within 5%).
 
-Requires the .NET 11 SDK and Python 3. The script prints `v4 vs v3` per case; the BenchmarkDotNet
+Requires the .NET 11 SDK, Python 3 and jq. The script prints `v4 vs v3` per case; the BenchmarkDotNet
 reports are in `<out>/v3` and `<out>/v4`. Both runs use one project, `runtimes/csharp/benchmarks/Nino.Benchmark`: built with
 `NINO_BENCH_V3=true` (an environment variable, so the builds BenchmarkDotNet makes for its runs take it too), it
-references Nino 3.3.13 from nuget.org instead of the repository's code, compiles `V3/*.cs` (the classes still ported to
-v3's API by hand) and the classes that declare their cases (whose generated part holds the v3 build's methods) with the
-shared data, models, job, columns and checks, references `V3/Versioned`, and goes to `bin/v3` and
+references Nino 3.3.13 from nuget.org instead of the repository's code, compiles the shared cases with their conditional v3 call sites, references `V3/Versioned`, and goes to `bin/v3` and
 `obj/v3`.
 `--verify` (`runtimes/csharp/benchmarks/Nino.Benchmark/Harness/Verify.cs`, run by `run.sh` and `report.yml`, for v3 too, and on every push by
 `ci.yml`'s integrations job on x64 and its Arm64 runtime-internals job) checks every case: each serialize case writes its payload's bytes, and every case of a deserialize category reads back the
@@ -51,6 +46,27 @@ each to the writer it writes fastest, all reused (`ExternalBufferTest` writes al
 
 The runtime tables in [docs/v4-benchmarks.md](../../../docs/v4-benchmarks.md) come from the newest release's report (see
 below); the release notes of each release carry its numbers.
+
+The v4-only `Coverage*Test` classes time ordinary .NET values with Nino, MemoryPack and LuminPack
+on the same logical input. Size suffixes identify array and collection lengths. Report and A/B
+shards group the 32-element and top-level rows separately so more small cases can run together.
+The coverage fixtures are .NET-only and are excluded from `--write-data`.
+
+For `DateTimeOffset[]`, the local .NET 11 benchmark payloads from MemoryPack and LuminPack both use
+16 bytes per element (4 bytes of offset minutes, 4 bytes of padding and 8 bytes of UTC ticks).
+Nino uses 10 bytes per element (8 bytes of UTC ticks and 2 bytes of offset minutes).
+All three arrays have a four-byte count. The 32-element payloads are 516, 516 and 324 bytes, respectively.
+
+`CanonicalNinoNullable*` and `CanonicalNullable*` use Nino's wrapper and canonical `T?[]` paths,
+respectively, against prebuilt MemoryPack `SafeNullable<T>[]`. LuminPack 2.0.0-rc.3 has no public
+`SafeNullable<T>` wrapper in the installed package. The `LibraryDefaultNullable*` rows give all
+three libraries ordinary `T?[]`; Nino still canonicalizes its slots and the formats can have
+different sizes. All conversions to wrappers happen before timing.
+
+MemoryPack's formatter provider does not supply a formatter for the concrete
+`ReadOnlyDictionary<TKey,TValue>`. The noncontiguous unordered-set and varying immutable-list rows
+read Nino array payloads through Nino's collection formatters, so they are Nino-only. The pinned
+LuminPack generator overflows its stack for `SelfTree`, a recursive subclass of `List<SelfTree>`.
 
 Every release runs the same protocol in CI: [`report.yml`](../../../.github/workflows/report.yml) runs the benchmark
 classes in parallel on twelve runners per architecture (SimpleTest split into its serialize and deserialize cases,
@@ -67,11 +83,10 @@ blocks of its own) and writes one collapsed section per result with a one-line s
 assets; README, docs and the documentation site read the assets.
 BenchmarkDotNet writes a report of one class without a Type column: `merge_reports.py` then takes the class
 from the file name (`Nino.Benchmark.SimpleTest-report-github.md`), so keep that name when copying one.
-Every runner builds the v3 project and runs its shard's v3 cases (the `v3` globs of `shards.json`: the Nino and
-MemoryPack cases of its classes that `V3/` has) directly before its v4 cases, with the same settings; the v3
-report, every runner's merged, is attached as `dotnet-v3-x64.md`, and the release notes put v3 in the x64 chart,
-between v4 and the other libraries (n/a where v3 does not run). The
-documentation site takes its v4-vs-v3 ratios from that report and `dotnet-x64.md` of the newest v4 release. A v3
+Each x64 shard runs its v3 cases directly before its v4 cases with the same settings. The planner derives Nino and
+MemoryPack globs from the report filters in `shards.json`. Local `run.sh` uses the same derivation. The merged v3
+report is attached as `dotnet-v3-x64.md`, and the release notes put v3 in the x64 chart between v4 and the other
+libraries (n/a where v3 does not run). The documentation site takes its v4-vs-v3 ratios from that report and `dotnet-x64.md` of the newest v4 release. A v3
 failure only leaves the v3 results out; re-running the workflow for the tag publishes them all again.
 
 The runtimes outside .NET get a section each: **🌐 TypeScript runtime benchmark** (`runtimes/typescript/bench`,
@@ -134,11 +149,12 @@ The scripts that read reports (`readme.py`, `ab.py`, `merge_reports.py`, `releas
 
 `runtimes/csharp/benchmarks/Nino.Benchmark` runs these classes (BenchmarkDotNet categories in parentheses). Every one compares Nino with
 MemoryPack, and with MessagePack and protobuf-net wherever they can write the same data (see
-[MessagePack and protobuf-net](#messagepack-and-protobuf-net)); `SimpleTest`, `PolymorphicTest`, `NullableTest`,
-`CollectionsTest`'s nullable collections and `WorkloadTest` also with Google.Protobuf and System.Text.Json (see [Google.Protobuf and System.Text.Json](#googleprotobuf-and-systemtextjson)); every class that declares its cases
-(see [Cases and adapters](#cases-and-adapters)) also with LuminPack, but in the cases its 1.1.9 cannot run (see
-[LuminPack](#luminpack)). All of them land in one joined table, which each release attaches as `dotnet-x64.md` (and
-`dotnet-arm64.md`).
+[MessagePack and protobuf-net](#messagepack-and-protobuf-net)); every class that declares its cases (see
+[Cases and adapters](#cases-and-adapters)) also with LuminPack (see [LuminPack](#luminpack)) and, where the case names
+a Protocol Buffers message, with Google.Protobuf; `SimpleTest`, `PolymorphicTest`, `NullableTest`, `CollectionsTest`'s
+nullable collections and `WorkloadTest` also with System.Text.Json (see
+[Google.Protobuf and System.Text.Json](#googleprotobuf-and-systemtextjson)). All of them land in one joined table, which
+each release attaches as `dotnet-x64.md` (and `dotnet-arm64.md`).
 
 | Class | What it measures |
 |---|---|
@@ -149,30 +165,32 @@ MemoryPack, and with MessagePack and protobuf-net wherever they can write the sa
 | `PooledGraphTest` | Pooled node and leaves: new, reused in place, pooled elements, against MemoryPack's overwrite (`Plain`, `Node`, `Leaves`) |
 | `ReferenceTest` | A 200-node graph with shared tags, shared peers and cycles: `[NinoType(trackReferences: true)]` against MemoryPack's `GenerateType.CircularReference` (`GraphSerialize`, `GraphDeserialize`) |
 | `VersionTolerantTest` | `SimpleClass`'s members as `NinoFormat.VersionTolerant` against MemoryPack's `GenerateType.VersionTolerant`, one and 100 (`TolerantClassSerialize`, `TolerantClassesSerialize`, `TolerantClassDeserialize`, `TolerantClassesDeserialize`) |
-| `FixedSizeTest` | Types of fixed size (`NinoSerializer.GetFixedSize<T>()` is not -1), serialized to a new `byte[]` of exactly that size: a 40-byte unmanaged struct, a sealed class of the same members, and an array of 100 of the classes (`FixedStructSerialize`, `FixedClassSerialize`, `FixedClassesSerialize` and the `Deserialize` ones) |
+| `FixedSizeTest` | Types of fixed size (`NinoSerializer.GetFixedSize<T>()` is not -1), serialized to a new `byte[]` of exactly that size: a 40-byte unmanaged struct, a sealed class of the same members, and an array of 100 of the classes (`FixedStructSerialize`, `FixedClassSerialize`, `FixedClassesSerialize` and the `Deserialize` ones); against MemoryPack and LuminPack only, single values made of fixed items, for which it is -1: a tuple, a tuple object, a `DateTimeOffset` and a closed generic struct (`FixedTupleSerialize`, `FixedReferenceTupleSerialize`, `FixedDateTimeOffsetSerialize`, `FixedGenericSerialize` and the `Deserialize` ones) |
 | `WorkloadTest` | 12 payloads shaped like real workloads (`Workloads/`), to a reused buffer and back, against MemoryPack, MessagePack, protobuf-net, Google.Protobuf and System.Text.Json: jvm-serializers' `MediaContent`, a Stack Exchange API page of 20 questions (the models of Jil's and MessagePack-CSharp's benchmarks), an RPC call with an interface result, a profile cached by the previous version (Nino keyed, MemoryPack version tolerant), an event store page (two-level hierarchies in generic envelopes), 1,000 log events, a state-sync snapshot read into the client's copy, 10 lockstep frames of 8 players, an MMO AOI update, an SLG map region and a card battle replay that share objects (Nino and MemoryPack references, JSON `Preserve`, copies elsewhere), and an idle save of the previous version read in place (`MediaContentSerialize`, ..., `IdleSaveSerialize` and the `Deserialize` ones; docs/v4-benchmarks.md has the table). The README's, the docs site's and the release notes' headline numbers come from it |
 | `CommonTypesTest` | Common type shapes (`CommonTypes.cs`), to a reused buffer writer and into new instances: a `TreeNode` tree (1,365 nodes), `InventoryItem[1000]` (a padded struct), `Waypoint[1000]` (a struct of fixed size that is not raw: a value tuple member) and `Dictionary<string, string>` (1,000) (`TreeSerialize`, `InventorySerialize`, `WaypointsSerialize`, `StringDictionarySerialize` and the `Deserialize` ones) |
-| `CollectionsTest` | Collections of the base class library, 1,000 elements each, to a reused buffer writer and into new instances: `List<(int, long)>`, `KeyValuePair<int, int>[]`, `HashSet<int>`, `Dictionary<int, int>`, `Queue<int>`, `LinkedList<int>`, `SortedSet<int>`, `SortedDictionary<int, int>`, `SortedList<int, int>` and `ConcurrentDictionary<int, int>` (`TupleListSerialize`, `KeyValuePairsSerialize`, `HashSetSerialize`, `IntDictionarySerialize`, `QueueSerialize`, `LinkedListSerialize`, `SortedSetSerialize`, `SortedDictionarySerialize`, `SortedListSerialize`, `ConcurrentDictionarySerialize` and the `Deserialize` ones); `SelfTree`, a class derived from `List<SelfTree>` nested 6 deep, 4 wide (5,461 lists, each level counted; Nino and MemoryPack: `SelfTreeSerialize`, `SelfTreeDeserialize`); and `long?[]`, `List<int?>`, `decimal?[]` and `Vec3?[]` (a user's struct of three floats, the workloads' `Vec3`: a 16-byte stride with 4-byte alignment) with every fifth value null, the raw nullable strides (against every library, see [Nullable values](#nullable-values): `NullableLongsSerialize`, `NullableIntsSerialize`, `NullableDecimalsSerialize`, `NullableVec3sSerialize` and the `Deserialize` ones); and a raw `int?` as the element of the other collections, 1,000 with every fifth null: `Queue<int?>`, `HashSet<int?>` (a set holds null once), `LinkedList<int?>`, `Collection<int?>`, `ConcurrentQueue<int?>`, `int?[40, 25]`, `Memory<int?>` and `IList<int?>` (`NullableQueueIntsSerialize`, `NullableHashSetIntsSerialize`, `NullableLinkedListIntsSerialize`, `NullableCollectionIntsSerialize`, `NullableConcurrentQueueIntsSerialize`, `NullableGridIntsSerialize`, `NullableMemoryIntsSerialize`, `NullableIListIntsSerialize` and the `Deserialize` ones; each library that has the collection) |
+| `CollectionsTest` | Collections of the base class library, 1,000 elements each, to a reused buffer writer and into new instances: `List<(int, long)>`, `KeyValuePair<int, int>[]`, `HashSet<int>`, `Dictionary<int, int>`, `Queue<int>`, `LinkedList<int>`, `SortedSet<int>`, `SortedDictionary<int, int>`, `SortedList<int, int>` and `ConcurrentDictionary<int, int>` (`TupleListSerialize`, `KeyValuePairsSerialize`, `HashSetSerialize`, `IntDictionarySerialize`, `QueueSerialize`, `LinkedListSerialize`, `SortedSetSerialize`, `SortedDictionarySerialize`, `SortedListSerialize`, `ConcurrentDictionarySerialize` and the `Deserialize` ones); `KeyValuePair<int, List<int>>[]` and `(int, List<int>)[]`, 80 items whose lists hold 1 to 24 ints (`KeyValuePairsOfListsSerialize`, `TuplesOfListsSerialize` and the `Deserialize` ones); `SelfTree`, a class derived from `List<SelfTree>` nested 6 deep, 4 wide (5,461 lists, each level counted; Nino and MemoryPack: `SelfTreeSerialize`, `SelfTreeDeserialize`); and `long?[]`, `List<int?>`, `decimal?[]` and `Vec3?[]` (a user's struct of three floats, the workloads' `Vec3`: a 16-byte stride with 4-byte alignment) with every fifth value null, the raw nullable strides (against every library, see [Nullable values](#nullable-values): `NullableLongsSerialize`, `NullableIntsSerialize`, `NullableDecimalsSerialize`, `NullableVec3sSerialize` and the `Deserialize` ones); and a raw `int?` as the element of the other collections, 1,000 with every fifth null: `Queue<int?>`, `HashSet<int?>` (a set holds null once), `LinkedList<int?>`, `Collection<int?>`, `ConcurrentQueue<int?>`, `int?[40, 25]`, `Memory<int?>` and `IList<int?>` (`NullableQueueIntsSerialize`, `NullableHashSetIntsSerialize`, `NullableLinkedListIntsSerialize`, `NullableCollectionIntsSerialize`, `NullableConcurrentQueueIntsSerialize`, `NullableGridIntsSerialize`, `NullableMemoryIntsSerialize`, `NullableIListIntsSerialize` and the `Deserialize` ones; each library that has the collection) |
+| `NonGenericCollectionsTest` | The collections of `System.Collections`, 1,000 elements, to a reused buffer writer and into new instances: an `ArrayList` of two subtypes in turn, each written with its type (`DirectSequenceArrayListSerialize`, `DirectSequenceArrayListDeserialize`). Only Nino, only v4, and not in `CollectionsTest`: against a commit without a formatter for one of them its static constructor fails, which would take every other collection's case with it |
+| `OtherAssemblyTest` | Collections of another assembly's types (`OtherAssembly/`, a project of its own), as in an application that keeps its models in a library, 1,000 elements, to a reused buffer writer and into new instances: an array and a list of a struct of fixed size that is not raw (`OtherWaypoint`, the members of `CommonTypesTest`'s `Waypoint`), of a sealed class of fixed size (`OtherFixedClass`) and of a sealed class with a string (`OtherFlatClass`) (`OtherAssemblyWaypointsSerialize`, `OtherAssemblyWaypointListSerialize`, `OtherAssemblyFixedClassesSerialize`, `OtherAssemblyFixedClassListSerialize`, `OtherAssemblyFlatClassesSerialize`, `OtherAssemblyFlatClassListSerialize` and the `Deserialize` ones). Against MemoryPack and LuminPack, only v4 |
 | `BclTypesTest` | Base class library types beyond the common collections, to a reused buffer writer and into new instances: `BigInteger` (3^1000), `Uri`, `Version`, `StringBuilder` (1,000 chars), `BitArray` (1,000 bits), `CultureInfo`, `TimeZoneInfo`, `Lazy<string>`, and with 1,000 elements `Memory<int>`, `ReadOnlySequence<int>`, `ReadOnlyCollection<int>`, `IReadOnlyList<string>` (a `ReadOnlyCollection<string>`: elements written one by one behind an interface, `InterfaceStrings`), `ILookup<int, int>`, `BlockingCollection<int>` and the immutable collections of Nino.Immutable (`ImmutableHashSet`, `ImmutableSortedSet`, `ImmutableQueue`, `ImmutableStack`, `ImmutableDictionary`, `ImmutableSortedDictionary`) (`BigIntegerSerialize`, ..., `ImmutableSortedDictionarySerialize` and the `Deserialize` ones). Nino only for `BigInteger`: MemoryPack (1.22.0 too) reads back another `BigInteger` than it wrote (up to 255 bytes); `BitArray` against MemoryPack since 1.22.0, which fixed its .NET 10 crash |
 | `StringsTest` | Text, the string cases of the other platforms' benchmarks, to a reused buffer writer and into new instances: Go's, Rust's and TypeScript's 1,000 ASCII strings and 1,000 mixed strings (ASCII, Latin-1, and Cyrillic, CJK and an emoji in turn), the mixed ones also as a `[NinoUtf8] string[]`; Unity's one string of 32, 1,000 and 100,000 printable ASCII chars and of CJK chars, the ASCII ones and 1,000 CJK chars also as a `[NinoUtf8]` member, and a `List<string>` of 1,000 ASCII words (`AsciiStringsSerialize`, `MixedStringsSerialize`, `Utf8MixedStringsSerialize`, `AsciiString32Serialize`, ..., `CjkString100000Serialize`, `Utf8AsciiString32Serialize`, ..., `Utf8CjkString1000Serialize`, `AsciiWordsSerialize` and the `Deserialize` ones), against every library; the `[NinoUtf8]` cases only in v4 |
 | `RawArraysTest` | Arrays Nino copies as blocks, the other platforms' cases: Unity's arrays of `(int, long)`, `(byte, int)`, `(double, long, double, float, byte)` and `PaddedRaw` (a `short` and a `long`: padding in memory, none on the wire) of 32, 1,000 and 100,000 elements, and 1,000 objects of a generic `[NinoType]` against its non-generic twin (`Box<long>`, `LongBox`); Rust's 10,000 doubles and 10,000 ints (`IntLongPairs32Serialize`, ..., `PaddedRaws100000Serialize`, `Doubles10000Serialize`, `Ints10000Serialize`, `GenericBoxesSerialize`, `LongBoxesSerialize` and the `Deserialize` ones), against every library |
 | `AppDataTest` | The TypeScript benchmark's scenarios (`Fixtures/AppDataModels.cs`, its data's first variant), each as one array: 1,000 players, 50 zoos of 100 animals behind type ids two levels deep, 100 order books of 50 orders, 200 articles, 20 meshes, 20 sample sets, 50 lookups and 1,000 events (`PlayersSerialize`, `ZoosSerialize`, `OrderBooksSerialize`, `ArticlesSerialize`, `MeshesSerialize`, `SampleSetsSerialize`, `LookupsSerialize`, `EventsSerialize` and the `Deserialize` ones), against every library |
 | `ScatteredTest` | Arrays of 1,000,000 objects whose order in the array is not their order in memory (shuffled after allocation), as objects created and replaced over a program's life are: `Shape[]` through the abstract base and `ScatteredItem[]` (an int, a string allocated in an order of its own, a long) to a reused buffer writer, the items read into an existing shuffled array; the same shapes in allocation order, and 8,192 of them in order, which stay in the cache (`ScatteredShapesSerialize`, `InOrderShapesSerialize`, `HotShapesSerialize`, `ScatteredItemsSerialize`, `ScatteredItemsDeserializeInto`). Every other class allocates its objects in order and fits in the cache |
-| `ExternalBufferTest` | The caller's buffers: `int[1000]`, `Memory<int>` of 1,000 and `SimpleClass[100]` written to an `ArrayBufferWriter<byte>` (reset per operation), which Nino fills through its external-writer paths (raw blocks straight into the writer's span, other values through its scratch buffer), and an `int[1000]` read from a `ReadOnlySequence<byte>` of three segments, which Nino copies into one span first (`ExternalIntsSerialize`, `ExternalMemorySerialize`, `ExternalClassesSerialize`, `SegmentedIntsDeserialize`). Every serializer writes to the same writer and reads the same segments, protobuf-net through its `IBufferWriter<byte>` and `ReadOnlySequence<byte>` APIs |
+| `ExternalBufferTest` | The caller's buffers: `int[1000]`, `Memory<int>` of 1,000, `int?[1000]`, `int?[8, 8]`, a `FixedClass`, 100 of them and `SimpleClass[100]` written to an `ArrayBufferWriter<byte>` (reset per operation), which Nino fills through its external-writer paths (a value whose size it knows beforehand straight into the writer's span: all of these but `SimpleClass[100]`, which goes through its scratch buffer), and an `int[1000]` read from a `ReadOnlySequence<byte>` of three segments, which Nino copies into one span first (`ExternalIntsSerialize`, `ExternalMemorySerialize`, `ExternalNullablesSerialize`, `ExternalNullableGridSerialize`, `ExternalFixedClassSerialize`, `ExternalFixedClassesSerialize`, `ExternalClassesSerialize`, `SegmentedIntsDeserialize`). Every serializer writes to the same writer and reads the same segments, protobuf-net through its `IBufferWriter<byte>` and `ReadOnlySequence<byte>` APIs |
 | `UntrustedTest` | Reads with `NinoSettings.Untrusted` on (set before first use; the class runs in a process of its own): `List<CheckedSample>` of 1,000 raw structs whose `DateTime` and `bool` fields Nino checks before copying them (`UntrustedListDeserialize`). Against MemoryPack only, which copies them unchecked; under `--verify` the setting is already frozen and the case reads in trusted mode |
 
 Method names are unique across classes (`<Serializer><Serialize|Deserialize><Case>`, e.g. `NinoSerializeTolerantClass`,
-`MemoryPackDeserializeGraph`, `ProtobufSerializeStackOverflowPage`; the serializers are `Nino`, `MemoryPack`, `MessagePack`,
-`Protobuf` (protobuf-net), `GoogleProtobuf` and `Json` (System.Text.Json), the last two in `SimpleTest`, `PolymorphicTest`,
-`NullableTest`, `CollectionsTest`'s nullable collections and `WorkloadTest`, and `LuminPack`): the documentation site and
-the `Payload` column key rows by method name alone.
+`MemoryPackDeserializeGraph`, `ProtobufSerializeStackOverflowPage`; the serializers are `Nino`, `MemoryPack`,
+`LuminPack`, `MessagePack`, `Protobuf` (protobuf-net), `GoogleProtobuf` and `Json` (System.Text.Json)): the
+documentation site and the `Payload` column key rows by method name alone.
 
 ### Cases and adapters
 
 A class can declare its cases instead of writing their methods ([#271](https://github.com/JasonXuDeveloper/Nino/issues/271);
 every class that compares libraries case by case: `SimpleTest`, `PolymorphicTest`, `GenericPolymorphicTest`,
-`WorkloadTest`, `CollectionsTest`, `CommonTypesTest`, `FixedSizeTest`, `BclTypesTest`, `NullableTest`,
-`VersionTolerantTest`, `StringsTest`, `RawArraysTest` and `AppDataTest`): one
+`WorkloadTest`, `CollectionsTest`, `NonGenericCollectionsTest`, `OtherAssemblyTest`, `CommonTypesTest`,
+`FixedSizeTest`, `BclTypesTest`, `NullableTest`, `VersionTolerantTest`, `StringsTest`, `RawArraysTest`,
+`AppDataTest` and `ReferenceTest`): one
 `[BenchCase("Name", ...)]` per case on the class, and a library per adapter in `Nino.Benchmark/Adapters/`. An adapter
 is a C# class of templates (`Setup`, `ToBytes`, `Serialize`, `Deserialize`, `DeserializeInto` for a read into an
 existing object, and `Prepare` for a value made outside the timed region, as Google.Protobuf's message), not compiled:
@@ -191,6 +209,8 @@ in, and default to the class's `[BenchClass]`:
 |---|---|---|
 | `Value` | the static field of the value | `{Case}` |
 | `<Library>Value` | the field one library writes instead (`MemoryPackValue`: its `SafeNullable<T>` copy, `ProtobufValue`: a contract wrapping the value, `NinoNullableValue`, `MemoryPackUnsafeValue`) | `Value` |
+| `ProtobufMember` | member returned by protobuf-net after it reads the concrete `ProtobufValue` contract | `Items` |
+| `Export` | include the case in the data exported to other runtimes. `ReferenceTest` sets false and keeps its models in `Fixtures/DotNet/` | true |
 | `NullableForms` | also time the other forms of a nullable value: the adapters with `When = "NullableForms"` (`NinoNullable`, `MemoryPackConverted`, `MemoryPackUnsafe`) | false |
 | `Libraries`, `Without` | only these libraries, or not these (adapter names, space separated): a library without the type has no rows | every library that can |
 | `Broken` | the libraries that break on the case, `"<Library> <kind>: <reason>"` separated by `;`, kind `compile`, `throws`, `crash` or `wrong-read`: no rows, listed in `bench-cases.json`, drawn as error with the reason | none |
@@ -199,7 +219,8 @@ in, and default to the class's `[BenchClass]`:
 | `MessagePackOptions` | MessagePack's options for the value (a static field: the immutable collections' resolver); MessagePack's methods then come from `MessagePackOptionsAdapter` | none |
 | `Returns` | the deserialize methods' return type (`object` in `BclTypesTest`, whose lazy and enumerable results BenchmarkDotNet would not time) | the value's type |
 | `ReadsNull` | the value is null: the baseline's deserialize method gets `[ReadsNull]` | false |
-| `Proto`, `Json` | Google.Protobuf's message (in the namespace of the file's alias `P`), System.Text.Json's type info: without one, that library has no rows | none |
+| `Proto` | the value's Protocol Buffers message, which Google.Protobuf (in the namespace of the file's alias `P`) and the other platforms' libraries read (see [Google.Protobuf and System.Text.Json](#googleprotobuf-and-systemtextjson)): without one, none of them has rows | none |
+| `Json` | System.Text.Json's type info: without one, it has no rows | none |
 | `JsonContext` | the source-generated context of `Json` | `CaseJson` |
 | `Old`, `OldProto`, `OldJson` | the previous version's value, message and type info: the deserialize methods read its bytes (`OldBytes`) | none |
 | `InPlace` | read into the object `Setup` read first, with each library that has `DeserializeInto` | false |
@@ -241,13 +262,14 @@ shards for a pull request labeled `benchmark`; and the other platforms' benchmar
 
 `dotnet Nino.Benchmark.dll --write-data [DIR]` writes each of these cases' bytes, `<Case>.nino.bin` and
 `<Case>.protobuf.bin` (protobuf-net's), from the values the benchmarks time, and `cases.json`: each case's .NET type
-(the type its Nino deserialize method returns), whether that is a `[NinoType]`, its Google.Protobuf message, whether it
+(the type its Nino deserialize method returns), whether that is a `[NinoType]`, its Protocol Buffers message, whether it
 is quick and whether its bytes are a previous version, and `roots.txt`, nino-gen's `--roots` for the case types that
 are not `[NinoType]`s, and `generics.txt`, the closed generic `[NinoType]`s the cases' values hold (a reader that
 never writes them registers them first). The Go, Rust and TypeScript benchmarks read them as their cases and look
 each case's codec up by its .NET type in the code nino-gen writes, and the Unity benchmark compiles the case list from
 them, so a case declared here needs no edit on another platform (`runtimes/go/bench/generate.sh`,
-`runtimes/rust/bench/generate.sh`, `runtimes/csharp/src/Nino.Unity/bench/generate.sh`).
+`runtimes/rust/bench/generate.sh`, `runtimes/typescript/bench/generate.sh`, and Unity's `bench/generate.sh`). The four scripts
+share `bench-inputs.sh` for exporting data, generating codecs or staging protobuf inputs.
 
 The benchmark runs on .NET 11 (net11.0, C# 15 for the union case). The models (`Fixtures/`, `Workloads/*Models.cs`) are
 C# 9 but for the union case's (`Fixtures/UnionBenchmarkData.cs`, behind `NET11_0_OR_GREATER`, which `cases.json` marks
@@ -256,17 +278,18 @@ the same files with the other libraries' attributes as no-op stand-ins (`Competi
 and Unity read for the other platforms' benchmarks, and ci.yml checks that nino-gen writes the same code for its types
 as for `Nino.Benchmark`'s. A model the schema should have goes in `Fixtures/`, never in a `Cases/` file.
 
-The scenario classes are written by hand, each with its own `V3/` port: they time one of Nino's features in the way
-each library has of doing it, not a serialize and a deserialize per library. `PooledTest` and `PooledGraphTest` (new,
-pooled, overwritten in place), `ReferenceTest` (a graph with shared references and cycles, Nino and MemoryPack only),
-`UntrustedTest` (Nino's untrusted mode, in a process of its own), `ExternalBufferTest` (every library writing to the
-caller's one writer and reading a segmented sequence) and `ScatteredTest` (a million objects out of memory order,
+The hand-written scenario classes keep conditional Nino call sites for v3 where supported. They include
+`PooledTest` and `PooledGraphTest` (new, pooled, overwritten in place), `UntrustedTest` (Nino's untrusted mode,
+in a process of its own), `ExternalBufferTest` (each library writes to the caller's writer and reads a segmented sequence)
+and `ScatteredTest` (a million objects out of memory order,
 serialized only, their bytes not kept). Their method names are the ones the charts and the docs site read, and a
-library added there is a method in the class.
+library added there is a method in the class. `[NinoJob]` supplies the job and report config. The pooled pair omit
+Payload and Min/Max, and UntrustedTest omits Payload.
 
 The `benchmark-cases` skill (`.claude/skills/benchmark-cases`) is the checklist for a new case or competitor on every
 platform. A case added to such a class is one attribute and its field; a library added is one adapter (its `Order` places its
-methods, its `Slot` its bytes in an array), then BenchGen, `--verify`, and its globs in `shards.json`.
+methods, its `Slot` its bytes in an array), then BenchGen, `--verify`, and its globs in `shards.json`. Verify discovers
+classes and their benchmark methods by reflection and compares nullable wrappers through their instance `ToNullable()`.
 
 ### MessagePack and protobuf-net
 
@@ -299,7 +322,7 @@ A case a library cannot express with the same data has no method for it, never o
 | `CommonTypesTest` | — | `Tree`: protobuf cannot tell an empty list from none, and the leaves' empty child lists read back as null |
 | `BclTypesTest` | `CultureInfo`, `TimeZoneInfo`, `BlockingCollection<T>`: it throws on them | everything but `Uri` and the immutable collections: no serializer for `BigInteger`, `Version`, `StringBuilder`, `BitArray`, `CultureInfo`, `TimeZoneInfo`, `Lazy<T>`, `Memory<T>`, `ReadOnlySequence<T>`, `ReadOnlyCollection<T>`, `ILookup<,>` or `BlockingCollection<T>` |
 | `ScatteredTest` | `ScatteredItemsDeserializeInto`: it reads new instances only | the same: deserializing into an instance merges instead of overwriting it |
-| `ExternalBufferTest` | — | `ExternalMemorySerialize`: no serializer for `Memory<T>` |
+| `ExternalBufferTest` | — | `ExternalMemorySerialize`, `ExternalNullableGridSerialize`: no serializer for `Memory<T>` or a multi-dimensional array |
 | `UntrustedTest` | the case: it times Nino's checks of untrusted data, which MessagePack and protobuf-net do not make either; MemoryPack is the unchecked copy to compare with | the same |
 
 The formats differ in what they write, and the Payload column shows it: MessagePack writes a `Guid` as a 36-character
@@ -339,7 +362,7 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
   the owner's choice): its plain `Nullable<T>` of an unmanaged `T` is the value's memory layout (bool, padding, value)
   with the padding left uninitialized, so one value can give different bytes with leftover memory in them; SafeNullable
   writes (hasValue as a `T`, value), with no padding, like Nino's canonical bytes. Its data is copied to SafeNullable
-  outside the timed region, and `--verify` turns its results back (`IReadBack`). The `SimpleStruct?` cases are
+  outside the timed region, and `--verify` compares its results through `ToNullable()`. The `SimpleStruct?` cases are
   `SafeNullable<SimpleStruct>`, the `Vec3?[]` case `SafeNullable<Vec3>[]`; a null class reference is MemoryPack's own
   null. `ManagedStruct?` is MemoryPack's own nullable formatter (a flag, then the value's members): SafeNullable takes
   an unmanaged `T` only, and a struct with a reference is never copied as memory, so there is no padding to leak.
@@ -348,7 +371,7 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
 - MessagePack and System.Text.Json write null natively (nil, `null`), at the top level too. System.Text.Json has no
   multi-dimensional array, so `int?[40, 25]` has no JSON case.
 - Protobuf has no null in a repeated field (protobuf-net throws on one), so protobuf-net writes the collections through
-  contracts (`NullableLongList`, `NullableIntList`, `NullableDecimalList` in `Fixtures/CaseFormats.cs`) whose elements
+  contracts (`NullableLongList`, `NullableIntList`, `NullableDecimalList` in `Formats/CaseFormats.cs`) whose elements
   are `[NullWrappedValue]`: a message per element with an optional value, empty for null, protobuf-net's documented way;
   the protobuf-net cases serialize the contract around the same collection and return its `Items`. `NullableFields`'s
   scalars are `[NullWrappedValue]` too, which at `CompatibilityLevel.Level300` is `google.protobuf.Int32Value` and its
@@ -366,9 +389,9 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
   the other collections of `int?` go through one generic contract (`NullableIntsIn<TCollection>`, each element wrapped
   as `List<int?>`'s are); protobuf-net has no multi-dimensional array and no `Memory` of anything but bytes, so
   `int?[40, 25]` and `Memory<int?>` have no protobuf-net case. Google.Protobuf reads and writes the messages
-  `cases.proto` has for them; it has one repeated field for every sequence, so the other collections of `int?` have no
-  Google.Protobuf case (each would be `NullableInts` again). `--verify` checks that every
-  library reads the null `SimpleClass` back as null (`[ReadsNull]` on the baseline).
+  `cases.proto` has for them (one repeated field for every sequence: `NullableIntList` is the message of each collection
+  of `int?`). `--verify` checks that every library reads the null `SimpleClass` back as null (`[ReadsNull]` on the
+  baseline).
 - v3 3.3.13 runs the Nino and MemoryPack cases of both (the v3 parts of their generated files; `ManagedStruct`, `Vec3?[]`, `RawNullable`, the strings and the queue,
   set, linked list, `Collection` and concurrent queue of `int?` too; its generator writes no overload for `int?[,]`,
   `Memory<int?>` or `IList<int?>`); v3 has no `NinoNullable<T>` and runs none of the forms below.
@@ -392,32 +415,46 @@ user's struct that holds a reference (`ManagedStruct?`) and a class reference:
 
 ### Google.Protobuf and System.Text.Json
 
-`SimpleTest`, `PolymorphicTest`, `NullableTest` and `WorkloadTest` also measure the two serializers most .NET services
-use by default, in every case of those classes, and in `CollectionsTest`'s nullable collections:
+The two serializers most .NET services use by default join these classes: Google.Protobuf in every declared case
+protobuf-net runs, but for `BclTypesTest`'s (types of .NET alone, which no other platform's benchmark has);
+System.Text.Json in every case of `SimpleTest`, `PolymorphicTest`, `NullableTest` and `WorkloadTest` and in
+`CollectionsTest`'s nullable collections:
 
 - Google.Protobuf 3 writes and reads its own generated messages, as its users do, compiled at build time by the
-  protoc of Grpc.Tools: `Workloads/workloads.proto` for the workloads, `Fixtures/cases.proto` for `SimpleTest`,
-  `PolymorphicTest` and the nullable data (Level300, see [Nullable values](#nullable-values)). Each file is what protobuf-net's contracts of the models generate (`RuntimeTypeModel.GetSchema`,
-  proto3; `ProtoFile` in `Fixtures/ProtobufModel.cs`): run `dotnet bin/Release/net11.0/Nino.Benchmark.dll --write-proto`
-  in `runtimes/csharp/benchmarks/Nino.Benchmark` after changing a model, and the setup of a class that uses the file fails while it is
-  stale. So both libraries write the same messages, and Google.Protobuf's data is parsed from protobuf-net's bytes of
-  the same values outside the timed region. The workload models carry `CompatibilityLevel.Level300` (`DateTime` as
-  `google.protobuf.Timestamp`, `decimal` and `Guid` as strings); `SimpleTest`'s and `PolymorphicTest`'s keep
+  protoc of Grpc.Tools: `Workloads/workloads.proto` for the workloads, `Fixtures/cases.proto` for the other cases. Each
+  file is what protobuf-net's contracts of the models generate (`RuntimeTypeModel.GetSchema`, proto3; `ProtoFile` in
+  `Formats/ProtobufModel.cs`), so both libraries write the same messages, and Google.Protobuf's data is parsed from
+  protobuf-net's bytes of the same values outside the timed region. Go's, Rust's and TypeScript's Protocol Buffers
+  libraries read the same files and bytes.
+- A case names its message (`Proto`). A model's or a contract's own name is its message (`SimpleClass`,
+  `NullableLongList` of `Formats/CaseFormats.cs`); any other name is given to a value that is no message by itself, an
+  array, a collection, a map or a string, which protobuf-net writes as field 1 of a message (`SimpleClassList`,
+  `IntMap`, `Text`; `TopLevelMessage<T>`). A `HashSet<int>`, a `Queue<int>` and an `int[]` are the same message, so
+  their cases share its name (`IntList`). After naming a new message, add it empty (`message IntList {` and `}`) to
+  `Fixtures/cases.proto`, or the generated methods do not build; after that, and after changing a model, build and run
+  `dotnet bin/Release/net11.0/Nino.Benchmark.dll --write-proto` in `runtimes/csharp/benchmarks/Nino.Benchmark`, which
+  writes the files. The program checks for stale ones before verification or benchmarking. A list inside a pair or a
+  tuple is a repeated field in protobuf-net's bytes and an undefined message in its schema (`List_Int32`): `ProtoFile`
+  writes the field, for `int`s so far.
+- The workload models carry `CompatibilityLevel.Level300` (`DateTime` as `google.protobuf.Timestamp`, `decimal` and
+  `Guid` as strings), and so do the nullable data's (see [Nullable values](#nullable-values)); the others keep
   protobuf-net's default, so `cases.proto` imports protobuf-net's `bcl.proto` (`Fixtures/protobuf-net/`, for
-  `bcl.DateTime` and `bcl.Guid`), and an array at the top level is the repeated field 1 of a message
-  (`SimpleClassList`, ...: contracts in `Fixtures/CaseFormats.cs` that only name it). Subtypes are a `oneof` per level
-  of the hierarchy, as protobuf-net's `[ProtoInclude]` nests them. It writes with
-  `message.WriteTo(IBufferWriter<byte>)` into a reused `ArrayBufferWriter<byte>` and reads with
-  `Parser.ParseFrom(ReadOnlySpan<byte>)`; `--verify` reads its result back through protobuf-net into the model
-  (`IReadBack`, `ProtobufModel.ReadBack`) and compares it with Nino's. protobuf-net reads the subtype's field before
-  the base's, and Google.Protobuf writes fields in the order of their numbers: a workload type numbers its subtypes
-  from 1 and its own members from 20 (a `oneof` before the base's fields), and the read-back moves every `oneof`
-  field first for the older models, which number their subtypes from 100.
+  `bcl.DateTime` and `bcl.Guid`). Subtypes are a `oneof` per level of the hierarchy, as protobuf-net's `[ProtoInclude]`
+  nests them.
+- Google.Protobuf writes with `message.WriteTo(IBufferWriter<byte>)` into a reused `ArrayBufferWriter<byte>`
+  (`ToByteArray()`, a new `byte[]`, in `FixedSizeTest`) and reads with `Parser.ParseFrom(ReadOnlySpan<byte>)`;
+  `--verify` reads its result back through protobuf-net into the model (`ProtobufModel.ReadBack` selects the named
+  contract and unwraps `IProtoWrapper.Content`) and compares it with Nino's. protobuf-net reads the subtype's field
+  before the base's, and Google.Protobuf writes fields in the order of their numbers: a workload type numbers its
+  subtypes from 1 and its own members from 20 (a `oneof` before the base's fields), and the read-back moves every
+  `oneof` field first for the other models, which number their subtypes after their members.
 - System.Text.Json writes UTF-8 through its source generator (`WorkloadJson` and `CaseJson`, `IncludeFields`, subtypes
   by `[JsonDerivedType]`), with `JsonSerializer.Serialize(Utf8JsonWriter, value, JsonTypeInfo<T>)` into a reused
   `Utf8JsonWriter` (`SkipValidation`, as the serializer's own writers) over an `ArrayBufferWriter<byte>`, and reads with
   `JsonSerializer.Deserialize(ReadOnlySpan<byte>, JsonTypeInfo<T>)`: the same model types as the others. The
   workloads that share objects go through a second context with `ReferenceHandler.Preserve` (`WorkloadReferenceJson`).
+  BenchGen writes these JSON contexts and the list of protobuf contracts from the cases' `Json`, `JsonContext` and
+  `Proto` properties, including the types of any previous versions.
 
 In `WorkloadTest`, unlike the other classes, a library that lacks a feature a workload needs is measured with its
 usual workaround rather than left out (the owner's choice: the workloads are what applications send, whatever the
@@ -426,54 +463,47 @@ the libraries that cannot read into an existing object read a new one (MemoryPac
 
 ### LuminPack
 
-[LuminPack](https://github.com/TheLight-233/LuminPack) 1.1.9 (MIT; the `LuminPack` package on nuget.org, which brings
-its source generator, `LuminPackGenerator` 1.1.9; #304) is a source-generated binary serializer derived from MemoryPack.
-It joins every class that declares its cases through one adapter, `Adapters/LuminPackAdapter.cs`: its fastest documented
-calls, `LuminPackSerializer.Serialize(in value, LuminBufferWriter)` into a reused writer (`ResetCore` per operation) and
-`LuminPackSerializer.Deserialize(ReadOnlySpan<byte>, ref value)` from null, a new object as the others read (and
-`LuminPackSerializer.Serialize(value)`, a new `byte[]`, in `FixedSizeTest`). The models carry `[LuminPackable]` beside
-`[MemoryPackable]` (`GeneratorType.VersionTolerant` with `[LuminPackOrder]` where MemoryPack is version tolerant) and
-`[LuminPackUnion]` with MemoryPack's tags on each union base; the models MemoryPack reads in its own form (its
-`SafeNullable<T>` copies) do not, so LuminPack reads the model itself, as Nino does.
+[LuminPack](https://github.com/TheLight-233/LuminPack) 2.0.0-rc.2 (MIT; the `LuminPack` package on nuget.org, which brings
+its source generator, its IDE fixes and its IL rewriting tool; #304, #379) is a source-generated binary serializer derived
+from MemoryPack. It joins every class that declares its cases through one adapter, `Adapters/LuminPackAdapter.cs`: its
+fastest documented calls, `LuminPackSerializer.Serialize(in value, LuminBufferWriter)` into a reused writer
+(`ResetForReuse` per operation) and `LuminPackSerializer.Deserialize(ReadOnlySpan<byte>, ref value)` from null, a new
+object as the others read (and `LuminPackSerializer.Serialize(value)`, a new `byte[]`, in `FixedSizeTest`). The models
+carry `[LuminPackable]` beside `[MemoryPackable]` (`[LuminPackOption(GeneratorType = GeneratorType.Version)]` with
+`[LuminPackOrder]` where MemoryPack is version tolerant, and `TrackReferences = true` in it too where MemoryPack tracks
+references)
+and `[LuminPackUnion]` with MemoryPack's tags on each union base; the models MemoryPack reads in its own form (its
+`SafeNullable<T>` copies) do not, so LuminPack reads the model itself, as Nino does. The models of another assembly
+(`OtherAssemblyTest`) do not either: `[assembly: LuminPackable(typeof(T))]` beside their cases declares them,
+LuminPack's way for the types of a referenced library.
 
 - Writers: `Harness/LuminPackBuffers.cs` rents each class's writer from LuminPack's pool and grows it to 1 MiB up
-  front, as the other libraries' writers are sized, and writes the bytes the deserialize cases read through one.
-  LuminPack 1.1.9 writes a list of polymorphic elements past the end of a writer that has to grow (its pooled writers
-  start at 32 KiB): `PolymorphicTest`'s class of 1,000 elements corrupted the native heap through
-  `LuminPackSerializer.Serialize(value)` from about 400 elements on.
-- Build: the v4 build runs LuminPack's generator in its `Medium` mode (`LuminPackGenerationMode`; its default, `Full`,
-  writes every type of the project and does not compile `BclTypesTest`'s immutable collections; `Light` writes no
-  overload for a top-level array), with `System.Linq` as a global using (its code for `ImmutableQueue<T>` needs it) and
-  its generated code's nullable, unused-local and always-true warnings off (`NoWarn`: the compiler applies no
-  `.editorconfig` section to generated files). The v3 builds reference LuminPack for the models' attributes and drop
-  its generator (`Directory.Build.props`).
-- Bytes: LuminPack copies unmanaged values as they are in memory, padding and absent `T?` values included, so one value
-  can give different bytes: its bytes are not canonical, as MemoryPack's `T?` ones are not. It has no other form of a
-  nullable value, so the nullable cases time its `T?`.
+  front, as the other libraries' writers are sized, and writes the bytes the deserialize cases read through one. Each
+  write starts an independent session with `ResetForReuse`: from 2.0 a writer keeps its reference and version-tolerant
+  schema tables across `ResetCore`, and a record written after another refers to the earlier one's entries and does not
+  read back alone (`--verify` caught it: `TolerantClass`, `ProfileCache`, `IdleSave`, `WorldRegion` and `CardBattleLog`
+  wrote fewer bytes than their payload, and those bytes threw "Unknown version-tolerant schema ordinal" or "Object is not
+  found in this reference id"). LuminPack 1.1.9 wrote a list of polymorphic elements past the end of a writer that had
+  to grow (its pooled writers start at 32 KiB): `PolymorphicTest`'s class of 1,000 elements corrupted the native heap.
+- Build: the v4 build runs LuminPack's generator with the package's defaults: generation follows the calls and the
+  declared models (2.0 ignores 1.1.9's `LuminPackGenerationMode`), its calls are bound through interceptors
+  (`LuminPackUseInterceptors`) and rewritten in the IL after compilation (`LuminPackUseIlRewriting`), and its reads
+  check their input (`[LuminPackOption(UntrustedData = true)]`, its default), as Nino's do. The v3 builds reference
+  LuminPack for the models' attributes and drop its generator, interceptors and IL rewriting (`Directory.Build.props`).
+- Bytes: LuminPack 1.1.9 copied unmanaged values as they are in memory, padding and absent `T?` values included, so one
+  value could give different bytes: its bytes were not canonical, as MemoryPack's `T?` ones are not. It has no other
+  form of a nullable value, so the nullable cases time its `T?`.
 
-`--verify` reads every case it runs back equal to Nino's. The cases it leaves out are 1.1.9 bugs, each declared on the
-case with `Broken = "LuminPack <kind>: <reason>"` (#356, which tracks reporting them upstream; retry each on an
-upgrade). `bench-cases.json` lists them, and the charts and tables show its bar or cell of such a case as error with
-the reason (`reports/readme.py`, #368):
+`--verify` reads every case back equal to Nino's: 2.0.0-rc.2 runs all 28 cases 1.1.9 could not (generator errors, a
+crash reading a `BitArray`, generic bases over tuples it threw on, 13 cases it read back wrong). A case a later version
+breaks on is declared on the case with `Broken = "LuminPack <kind>: <reason>"` (#356, which tracks reporting them
+upstream; retry each on an upgrade): `bench-cases.json` lists them, and the charts and tables show its bar or cell of
+such a case as error with the reason (`reports/readme.py`, #368).
 
-| Case | Why |
-|---|---|
-| `GenericPolymorphicTest`'s four tuple bases | throws writing them: "Type ProbeTupF is not annotated in ProbeBox<(int, long)>" |
-| `CommonTypesTest`'s `Waypoints` | its generator writes `ReadValue` and `WriteValue` of `Waypoint` (a value tuple member) twice (CS0111) |
-| `BclTypesTest`'s `BitArray` | crashes the process reading it (SIGSEGV) |
-| `CollectionsTest`'s `SelfTree` | writes a class derived from `List<T>` as an object without members: reads back an empty tree |
-| `CollectionsTest`'s nullable `HashSet`, `LinkedList`, `Collection`, `ConcurrentQueue`, grid, `Memory` and `IList` of `int?` | reads back other values than it wrote (its `Queue<int?>` reads back right) |
-| `NullableTest`'s `NullableFieldsArray` | reads 100 `NullableFields` back other than it wrote (one reads back right) |
-| `WorkloadTest`'s `RpcCall`, `EventStream` | a generic type as a union member of a non-generic base (`Ok<List<Item>>`, `Envelope<TEvent>`): LuminPack015 |
-| `StackOverflowPage`, `LockstepFrames`, `CardBattleLog` | its generator declares `element` twice for a list of objects inside an element of a list of objects (CS0136); `[LuminPackableObject]`, its workaround, would time its registry path instead |
-| `AppDataTest`'s `Meshes` | reads 20 meshes back other than it wrote (arrays of `Vec3` and `int`) |
-| `StateSnapshot` | reads its own bytes wrong ("tag 10 not found in IComponent", a list of interface values in each entity) |
-| `LogBatch`, `AoiUpdate`, `WorldRegion` | reads its own bytes wrong ("length larger than buffer", "invalid collection length") |
-| `ProfileCache`, `IdleSave` | its version-tolerant reader indexes past the members the previous version wrote (`IndexOutOfRangeException`) |
-
-The scenario classes (`PooledTest`, `PooledGraphTest`, `ReferenceTest`, `UntrustedTest`, `ExternalBufferTest`,
-`ScatteredTest`) time each library's own way of doing one thing and have no LuminPack method: their charts show it n/a
-beside MemoryPack too.
+The scenario classes include LuminPack for fresh pooled-model reads, the untrusted workload with
+LuminPack's default settings, external buffers and scattered collections. Pool return and recall
+measure Nino's pool. The tracked graph case requires shared reference identities to survive a
+round trip.
 
 ## Member by Member
 
@@ -493,6 +523,17 @@ A slower case is found in the JIT's Tier1 code, and it has to be read for **both
 instruction on x64 (`cmp dword ptr [mem], 128`, `inc dword ptr [mem]`) is a load, an operation and a store on ARM64,
 so a value kept in memory instead of a register (a `Reader`/`Writer` whose address reaches a call that is not
 inlined, a `ref` local, a struct with too many live fields) costs more there.
+
+On a Mac with Apple silicon, `rosetta.sh` installs Microsoft's x64 .NET 11 runtime in `~/.dotnet-x64` and prints the path
+of its `dotnet`. Rosetta runs it, so the listing is what the x64 JIT really compiles, dynamic PGO included:
+
+```sh
+X64=$(runtimes/csharp/benchmarks/asm/rosetta.sh)                  # once before: softwareupdate --install-rosetta
+ROSETTA_ADVERTISE_AVX=1 DOTNET_JitDisasm='Nino*:* NinoGen*:*' DOTNET_JitStdOutFile=out.asm "$X64" exec <app>.dll
+```
+
+`ROSETTA_ADVERTISE_AVX=1` lets the process see AVX2; without it, it has SSE4.2. There is no AVX-512, and the timings say
+nothing about an x64 machine.
 
 `cross-jit.sh` installs the JIT for the other architecture (arm64 on an x64 machine, x64 on Apple silicon) from
 Microsoft's crossgen2 package into the .NET 11 runtime. With it every method is compiled for both, so one machine
@@ -530,6 +571,31 @@ method listed alone, in code the change does not reach, is that variation (dump 
 `DOTNET_EnableAVX512=0` for the code of a machine without AVX-512 (.NET 10 ignores `DOTNET_EnableAVX512F`), and
 `DOTNET_EnableAVX2=0` for SSSE3-only code. It shows x64 (or whatever the machine is); the
 cross JIT above shows ARM64.
+
+Why a helper stayed a call: `--inline` (on `dump` and `compare`) also records the inlines the JIT gave up, with its
+own reason, from the runtime's `MethodJitInliningFailed` events (an `EventListener` in the startup hook,
+`NINO_JIT_INLINE`): `dump` writes them next to its JSON (`head.json` -> `head.inline.json`: per root, `inlinee |
+reason` and how often), and `diff` and `compare` list the failures head has and base has not (callees marked
+`NoInlining` left out: those show as new calls). `DOTNET_TieredCompilation=0` in the environment gives the FullOpts
+code and failures (what NativeAOT and the first calls compile; one call per case, about a minute) instead of Tier1.
+What each reason asks for: `optimize`'s references/jit.md, "Inlining budget".
+
+```sh
+python3 runtimes/csharp/benchmarks/asm/asm.py compare --inline origin/main
+DOTNET_TieredCompilation=0 python3 runtimes/csharp/benchmarks/asm/asm.py dump --inline --runs 1 fullopts.json
+```
+
+Where a box is: `dump --boxes` lists, per method, every value type the listings box, and exits with 1 when there is
+one (Nino boxes nothing on a read or write path: `optimize`, "Never box"). The JIT calls a helper for a `T?`
+(`CORINFO_HELP_BOX_NULLABLE`) but expands any other box inline, as an allocation (`CORINFO_HELP_NEWSFAST`) of the value
+type's method table, which in a listing looks like any `new` of a class: the startup hook names the type behind each
+address in the process (`NINO_JIT_BOXES`; x64 only). With `DOTNET_TieredCompilation=0` it checks the FullOpts code,
+where a field a branch tests is not folded yet: a box there may sit on a branch never taken.
+
+```sh
+python3 runtimes/csharp/benchmarks/asm/asm.py dump --boxes --runs 1 tier1.json
+DOTNET_TieredCompilation=0 python3 runtimes/csharp/benchmarks/asm/asm.py dump --boxes --runs 1 fullopts.json
+```
 
 ## Runtimes outside .NET
 

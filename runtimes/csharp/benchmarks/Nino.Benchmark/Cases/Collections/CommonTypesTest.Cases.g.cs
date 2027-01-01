@@ -11,13 +11,14 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using BenchmarkDotNet.Configs;
+using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
 using MessagePack;
 using Nino.Core;
 using ProtoBuf;
+using P = Nino.Benchmark.Proto;
 
 namespace Nino.Benchmark;
 
@@ -27,25 +28,36 @@ partial class CommonTypesTest
     private ArrayBufferWriter<byte> _memoryPackBuffer;
     private ArrayBufferWriter<byte> _messagePackBuffer;
     private MemoryStream _protobufStream;
+    private ArrayBufferWriter<byte> _googleProtobufBuffer;
     private LuminBufferWriter _luminPackBuffer;
 
     private static readonly byte[] NinoTreeBytes;
     private static readonly byte[] MemoryPackTreeBytes;
     private static readonly byte[] MessagePackTreeBytes;
     private static readonly byte[] LuminPackTreeBytes;
+    private static readonly byte[] NinoDeepTreeBytes;
+    private static readonly byte[] MemoryPackDeepTreeBytes;
+    private static readonly byte[] LuminPackDeepTreeBytes;
+    private static readonly P.InventoryItemList InventoryProto;
     private static readonly byte[] NinoInventoryBytes;
     private static readonly byte[] MemoryPackInventoryBytes;
     private static readonly byte[] MessagePackInventoryBytes;
     private static readonly byte[] ProtobufInventoryBytes;
+    private static readonly byte[] GoogleProtobufInventoryBytes;
     private static readonly byte[] LuminPackInventoryBytes;
+    private static readonly P.WaypointList WaypointsProto;
     private static readonly byte[] NinoWaypointsBytes;
     private static readonly byte[] MemoryPackWaypointsBytes;
     private static readonly byte[] MessagePackWaypointsBytes;
     private static readonly byte[] ProtobufWaypointsBytes;
+    private static readonly byte[] GoogleProtobufWaypointsBytes;
+    private static readonly byte[] LuminPackWaypointsBytes;
+    private static readonly P.StringMap StringDictionaryProto;
     private static readonly byte[] NinoStringDictionaryBytes;
     private static readonly byte[] MemoryPackStringDictionaryBytes;
     private static readonly byte[] MessagePackStringDictionaryBytes;
     private static readonly byte[] ProtobufStringDictionaryBytes;
+    private static readonly byte[] GoogleProtobufStringDictionaryBytes;
     private static readonly byte[] LuminPackStringDictionaryBytes;
 
     static CommonTypesTest()
@@ -55,29 +67,42 @@ partial class CommonTypesTest
         MessagePackTreeBytes = MessagePackSerializer.Serialize(Tree);
         LuminPackTreeBytes = LuminPackBuffers.Bytes(Tree, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NinoDeepTreeBytes = NinoSerializer.Serialize(DeepTree);
+        MemoryPackDeepTreeBytes = MemoryPackSerializer.Serialize(DeepTree);
+        LuminPackDeepTreeBytes = LuminPackBuffers.Bytes(DeepTree, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        InventoryProto = P.InventoryItemList.Parser.ParseFrom(ProtobufModel.Serialize(Inventory));
         NinoInventoryBytes = NinoSerializer.Serialize(Inventory);
         MemoryPackInventoryBytes = MemoryPackSerializer.Serialize(Inventory);
         MessagePackInventoryBytes = MessagePackSerializer.Serialize(Inventory);
         ProtobufInventoryBytes = ProtobufModel.Serialize(Inventory);
+        GoogleProtobufInventoryBytes = InventoryProto.ToByteArray();
         LuminPackInventoryBytes = LuminPackBuffers.Bytes(Inventory, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        WaypointsProto = P.WaypointList.Parser.ParseFrom(ProtobufModel.Serialize(Waypoints));
         NinoWaypointsBytes = NinoSerializer.Serialize(Waypoints);
         MemoryPackWaypointsBytes = MemoryPackSerializer.Serialize(Waypoints);
         MessagePackWaypointsBytes = MessagePackSerializer.Serialize(Waypoints);
         ProtobufWaypointsBytes = ProtobufModel.Serialize(Waypoints);
+        GoogleProtobufWaypointsBytes = WaypointsProto.ToByteArray();
+        LuminPackWaypointsBytes = LuminPackBuffers.Bytes(Waypoints, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        StringDictionaryProto = P.StringMap.Parser.ParseFrom(ProtobufModel.Serialize(Strings));
         NinoStringDictionaryBytes = NinoSerializer.Serialize(Strings);
         MemoryPackStringDictionaryBytes = MemoryPackSerializer.Serialize(Strings);
         MessagePackStringDictionaryBytes = MessagePackSerializer.Serialize(Strings);
         ProtobufStringDictionaryBytes = ProtobufModel.Serialize(Strings);
+        GoogleProtobufStringDictionaryBytes = StringDictionaryProto.ToByteArray();
         LuminPackStringDictionaryBytes = LuminPackBuffers.Bytes(Strings, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeTree), NinoTreeBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeDeepTree), NinoDeepTreeBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeInventory), NinoInventoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeWaypoints), NinoWaypointsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeStringDictionary), NinoStringDictionaryBytes);
 
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeTree), MemoryPackTreeBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeDeepTree), MemoryPackDeepTreeBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeInventory), MemoryPackInventoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeWaypoints), MemoryPackWaypointsBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeStringDictionary), MemoryPackStringDictionaryBytes);
@@ -91,8 +116,14 @@ partial class CommonTypesTest
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeWaypoints), ProtobufWaypointsBytes);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeStringDictionary), ProtobufStringDictionaryBytes);
 
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeInventory), GoogleProtobufInventoryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeWaypoints), GoogleProtobufWaypointsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeStringDictionary), GoogleProtobufStringDictionaryBytes);
+
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeTree), LuminPackTreeBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeDeepTree), LuminPackDeepTreeBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeInventory), LuminPackInventoryBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeWaypoints), LuminPackWaypointsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeStringDictionary), LuminPackStringDictionaryBytes);
     }
 
@@ -104,6 +135,7 @@ partial class CommonTypesTest
         _memoryPackBuffer = new ArrayBufferWriter<byte>(1 << 20);
         _messagePackBuffer = new ArrayBufferWriter<byte>(1 << 20);
         _protobufStream = new MemoryStream(1 << 20);
+        _googleProtobufBuffer = new ArrayBufferWriter<byte>(1 << 20);
         _luminPackBuffer = LuminPackBuffers.Rent();
     }
 
@@ -137,7 +169,7 @@ partial class CommonTypesTest
     [Benchmark, BenchmarkCategory("TreeSerialize")]
     public int LuminPackSerializeTree()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Tree, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -165,6 +197,50 @@ partial class CommonTypesTest
     {
         TreeNode result = default;
         LuminPackSerializer.Deserialize(LuminPackTreeBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DeepTreeSerialize")]
+    public int NinoSerializeDeepTree()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(DeepTree, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("DeepTreeSerialize")]
+    public int MemoryPackSerializeDeepTree()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, DeepTree);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("DeepTreeSerialize")]
+    public int LuminPackSerializeDeepTree()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(DeepTree, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("DeepTreeDeserialize")]
+    public TreeNode NinoDeserializeDeepTree()
+    {
+        return NinoDeserializer.Deserialize<TreeNode>(NinoDeepTreeBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("DeepTreeDeserialize")]
+    public TreeNode MemoryPackDeserializeDeepTree()
+    {
+        return MemoryPackSerializer.Deserialize<TreeNode>(MemoryPackDeepTreeBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("DeepTreeDeserialize")]
+    public TreeNode LuminPackDeserializeDeepTree()
+    {
+        TreeNode result = default;
+        LuminPackSerializer.Deserialize(LuminPackDeepTreeBytes, ref result);
         return result;
     }
 
@@ -201,9 +277,17 @@ partial class CommonTypesTest
     }
 
     [Benchmark, BenchmarkCategory("InventorySerialize")]
+    public int GoogleProtobufSerializeInventory()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        InventoryProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("InventorySerialize")]
     public int LuminPackSerializeInventory()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Inventory, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -230,6 +314,12 @@ partial class CommonTypesTest
     public InventoryItem[] ProtobufDeserializeInventory()
     {
         return Serializer.Deserialize<InventoryItem[]>(new ReadOnlySpan<byte>(ProtobufInventoryBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("InventoryDeserialize")]
+    public P.InventoryItemList GoogleProtobufDeserializeInventory()
+    {
+        return P.InventoryItemList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufInventoryBytes));
     }
 
     [Benchmark, BenchmarkCategory("InventoryDeserialize")]
@@ -272,6 +362,22 @@ partial class CommonTypesTest
         return (int)_protobufStream.Length;
     }
 
+    [Benchmark, BenchmarkCategory("WaypointsSerialize")]
+    public int GoogleProtobufSerializeWaypoints()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        WaypointsProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("WaypointsSerialize")]
+    public int LuminPackSerializeWaypoints()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(Waypoints, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("WaypointsDeserialize")]
     public Waypoint[] NinoDeserializeWaypoints()
     {
@@ -294,6 +400,20 @@ partial class CommonTypesTest
     public Waypoint[] ProtobufDeserializeWaypoints()
     {
         return Serializer.Deserialize<Waypoint[]>(new ReadOnlySpan<byte>(ProtobufWaypointsBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("WaypointsDeserialize")]
+    public P.WaypointList GoogleProtobufDeserializeWaypoints()
+    {
+        return P.WaypointList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufWaypointsBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("WaypointsDeserialize")]
+    public Waypoint[] LuminPackDeserializeWaypoints()
+    {
+        Waypoint[] result = default;
+        LuminPackSerializer.Deserialize(LuminPackWaypointsBytes, ref result);
+        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("StringDictionarySerialize")]
@@ -329,9 +449,17 @@ partial class CommonTypesTest
     }
 
     [Benchmark, BenchmarkCategory("StringDictionarySerialize")]
+    public int GoogleProtobufSerializeStringDictionary()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        StringDictionaryProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("StringDictionarySerialize")]
     public int LuminPackSerializeStringDictionary()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Strings, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -361,6 +489,12 @@ partial class CommonTypesTest
     }
 
     [Benchmark, BenchmarkCategory("StringDictionaryDeserialize")]
+    public P.StringMap GoogleProtobufDeserializeStringDictionary()
+    {
+        return P.StringMap.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufStringDictionaryBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("StringDictionaryDeserialize")]
     public Dictionary<string, string> LuminPackDeserializeStringDictionary()
     {
         Dictionary<string, string> result = default;
@@ -373,7 +507,6 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

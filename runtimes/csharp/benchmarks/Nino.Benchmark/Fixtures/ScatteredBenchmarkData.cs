@@ -1,4 +1,5 @@
 using System;
+using LuminPack.Attribute;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -16,6 +17,7 @@ namespace Nino.Benchmark
     /// <summary>A small class with a string, for <see cref="ScatteredTest"/>.</summary>
     [NinoType]
     [MemoryPackable]
+    [LuminPackable]
     [MessagePackObject]
     [ProtoContract]
     public sealed partial class ScatteredItem

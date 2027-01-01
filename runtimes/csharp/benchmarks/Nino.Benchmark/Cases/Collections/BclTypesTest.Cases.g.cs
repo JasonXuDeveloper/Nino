@@ -18,7 +18,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
-using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Attributes;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
@@ -49,7 +49,6 @@ partial class BclTypesTest
     private static readonly byte[] NinoVersionBytes;
     private static readonly byte[] MemoryPackVersionBytes;
     private static readonly byte[] MessagePackVersionBytes;
-    private static readonly byte[] LuminPackVersionBytes;
     private static readonly byte[] NinoStringBuilderBytes;
     private static readonly byte[] MemoryPackStringBuilderBytes;
     private static readonly byte[] MessagePackStringBuilderBytes;
@@ -57,12 +56,16 @@ partial class BclTypesTest
     private static readonly byte[] NinoBitArrayBytes;
     private static readonly byte[] MemoryPackBitArrayBytes;
     private static readonly byte[] MessagePackBitArrayBytes;
+    private static readonly byte[] LuminPackBitArrayBytes;
     private static readonly byte[] NinoCultureInfoBytes;
     private static readonly byte[] MemoryPackCultureInfoBytes;
     private static readonly byte[] LuminPackCultureInfoBytes;
     private static readonly byte[] NinoTimeZoneInfoBytes;
     private static readonly byte[] MemoryPackTimeZoneInfoBytes;
     private static readonly byte[] LuminPackTimeZoneInfoBytes;
+    private static readonly byte[] NinoBerlinTimeZoneInfoBytes;
+    private static readonly byte[] MemoryPackBerlinTimeZoneInfoBytes;
+    private static readonly byte[] LuminPackBerlinTimeZoneInfoBytes;
     private static readonly byte[] NinoLazyBytes;
     private static readonly byte[] MemoryPackLazyBytes;
     private static readonly byte[] MessagePackLazyBytes;
@@ -75,6 +78,33 @@ partial class BclTypesTest
     private static readonly byte[] MemoryPackReadOnlySequenceBytes;
     private static readonly byte[] MessagePackReadOnlySequenceBytes;
     private static readonly byte[] LuminPackReadOnlySequenceBytes;
+    private static readonly byte[] NinoNonContiguousSequenceIntsBytes;
+    private static readonly byte[] MemoryPackNonContiguousSequenceIntsBytes;
+    private static readonly byte[] LuminPackNonContiguousSequenceIntsBytes;
+    private static readonly byte[] NinoNonContiguousSequenceStringsBytes;
+    private static readonly byte[] MemoryPackNonContiguousSequenceStringsBytes;
+    private static readonly byte[] LuminPackNonContiguousSequenceStringsBytes;
+    private static readonly byte[] NinoNonContiguousStackBytes;
+    private static readonly byte[] MemoryPackNonContiguousStackBytes;
+    private static readonly byte[] LuminPackNonContiguousStackBytes;
+    private static readonly byte[] NinoNonContiguousStackStringsBytes;
+    private static readonly byte[] MemoryPackNonContiguousStackStringsBytes;
+    private static readonly byte[] LuminPackNonContiguousStackStringsBytes;
+    private static readonly byte[] NinoNonContiguousEnumerableBytes;
+    private static readonly byte[] MemoryPackNonContiguousEnumerableBytes;
+    private static readonly byte[] LuminPackNonContiguousEnumerableBytes;
+    private static readonly byte[] NinoNonContiguousCollectionAtCapBytes;
+    private static readonly byte[] MemoryPackNonContiguousCollectionAtCapBytes;
+    private static readonly byte[] LuminPackNonContiguousCollectionAtCapBytes;
+    private static readonly byte[] NinoNonContiguousCollectionOverCapBytes;
+    private static readonly byte[] MemoryPackNonContiguousCollectionOverCapBytes;
+    private static readonly byte[] LuminPackNonContiguousCollectionOverCapBytes;
+    private static readonly byte[] NinoNonContiguousReadOnlyBytes;
+    private static readonly byte[] MemoryPackNonContiguousReadOnlyBytes;
+    private static readonly byte[] LuminPackNonContiguousReadOnlyBytes;
+    private static readonly byte[] NinoNonContiguousImmutableListBytes;
+    private static readonly byte[] MemoryPackNonContiguousImmutableListBytes;
+    private static readonly byte[] LuminPackNonContiguousImmutableListBytes;
     private static readonly byte[] NinoReadOnlyCollectionBytes;
     private static readonly byte[] MemoryPackReadOnlyCollectionBytes;
     private static readonly byte[] MessagePackReadOnlyCollectionBytes;
@@ -87,6 +117,14 @@ partial class BclTypesTest
     private static readonly byte[] MemoryPackLookupBytes;
     private static readonly byte[] MessagePackLookupBytes;
     private static readonly byte[] LuminPackLookupBytes;
+    private static readonly byte[] NinoImmutableArrayBuilderBytes;
+    private static readonly byte[] NinoImmutableListBuilderBytes;
+    private static readonly byte[] NinoImmutableHashSetBuilderBytes;
+    private static readonly byte[] NinoImmutableSortedSetBuilderBytes;
+    private static readonly byte[] NinoImmutableDictionaryBuilderBytes;
+    private static readonly byte[] NinoImmutableSortedDictionaryBuilderBytes;
+    private static readonly byte[] NinoOrderedDictionaryBytes;
+    private static readonly byte[] NinoPriorityQueueItemsBytes;
     private static readonly byte[] NinoBlockingCollectionBytes;
     private static readonly byte[] MemoryPackBlockingCollectionBytes;
     private static readonly byte[] LuminPackBlockingCollectionBytes;
@@ -136,7 +174,6 @@ partial class BclTypesTest
         NinoVersionBytes = NinoSerializer.Serialize(VersionValue);
         MemoryPackVersionBytes = MemoryPackSerializer.Serialize(VersionValue);
         MessagePackVersionBytes = MessagePackSerializer.Serialize(VersionValue);
-        LuminPackVersionBytes = LuminPackBuffers.Bytes(VersionValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoStringBuilderBytes = NinoSerializer.Serialize(StringBuilderValue);
         MemoryPackStringBuilderBytes = MemoryPackSerializer.Serialize(StringBuilderValue);
@@ -146,6 +183,7 @@ partial class BclTypesTest
         NinoBitArrayBytes = NinoSerializer.Serialize(BitArrayValue);
         MemoryPackBitArrayBytes = MemoryPackSerializer.Serialize(BitArrayValue);
         MessagePackBitArrayBytes = MessagePackSerializer.Serialize(BitArrayValue);
+        LuminPackBitArrayBytes = LuminPackBuffers.Bytes(BitArrayValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoCultureInfoBytes = NinoSerializer.Serialize(CultureInfoValue);
         MemoryPackCultureInfoBytes = MemoryPackSerializer.Serialize(CultureInfoValue);
@@ -154,6 +192,10 @@ partial class BclTypesTest
         NinoTimeZoneInfoBytes = NinoSerializer.Serialize(TimeZoneInfoValue);
         MemoryPackTimeZoneInfoBytes = MemoryPackSerializer.Serialize(TimeZoneInfoValue);
         LuminPackTimeZoneInfoBytes = LuminPackBuffers.Bytes(TimeZoneInfoValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoBerlinTimeZoneInfoBytes = NinoSerializer.Serialize(BerlinTimeZoneInfoValue);
+        MemoryPackBerlinTimeZoneInfoBytes = MemoryPackSerializer.Serialize(BerlinTimeZoneInfoValue);
+        LuminPackBerlinTimeZoneInfoBytes = LuminPackBuffers.Bytes(BerlinTimeZoneInfoValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NinoLazyBytes = NinoSerializer.Serialize(LazyValue);
         MemoryPackLazyBytes = MemoryPackSerializer.Serialize(LazyValue);
@@ -170,6 +212,42 @@ partial class BclTypesTest
         MessagePackReadOnlySequenceBytes = MessagePackSerializer.Serialize(ReadOnlySequenceValue);
         LuminPackReadOnlySequenceBytes = LuminPackBuffers.Bytes(ReadOnlySequenceValue, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        NinoNonContiguousSequenceIntsBytes = NinoSerializer.Serialize(NonContiguousSequenceIntsValue);
+        MemoryPackNonContiguousSequenceIntsBytes = MemoryPackSerializer.Serialize(NonContiguousSequenceIntsValue);
+        LuminPackNonContiguousSequenceIntsBytes = LuminPackBuffers.Bytes(NonContiguousSequenceIntsValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNonContiguousSequenceStringsBytes = NinoSerializer.Serialize(NonContiguousSequenceStringsValue);
+        MemoryPackNonContiguousSequenceStringsBytes = MemoryPackSerializer.Serialize(NonContiguousSequenceStringsValue);
+        LuminPackNonContiguousSequenceStringsBytes = LuminPackBuffers.Bytes(NonContiguousSequenceStringsValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNonContiguousStackBytes = NinoSerializer.Serialize(NonContiguousStackValue);
+        MemoryPackNonContiguousStackBytes = MemoryPackSerializer.Serialize(NonContiguousStackValue);
+        LuminPackNonContiguousStackBytes = LuminPackBuffers.Bytes(NonContiguousStackValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNonContiguousStackStringsBytes = NinoSerializer.Serialize(NonContiguousStackStringsValue);
+        MemoryPackNonContiguousStackStringsBytes = MemoryPackSerializer.Serialize(NonContiguousStackStringsValue);
+        LuminPackNonContiguousStackStringsBytes = LuminPackBuffers.Bytes(NonContiguousStackStringsValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNonContiguousEnumerableBytes = NinoSerializer.Serialize(NonContiguousEnumerableValue);
+        MemoryPackNonContiguousEnumerableBytes = MemoryPackSerializer.Serialize(NonContiguousEnumerableValue);
+        LuminPackNonContiguousEnumerableBytes = LuminPackBuffers.Bytes(NonContiguousEnumerableValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNonContiguousCollectionAtCapBytes = NinoSerializer.Serialize(NonContiguousCollectionAtCapValue);
+        MemoryPackNonContiguousCollectionAtCapBytes = MemoryPackSerializer.Serialize(NonContiguousCollectionAtCapValue);
+        LuminPackNonContiguousCollectionAtCapBytes = LuminPackBuffers.Bytes(NonContiguousCollectionAtCapValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNonContiguousCollectionOverCapBytes = NinoSerializer.Serialize(NonContiguousCollectionOverCapValue);
+        MemoryPackNonContiguousCollectionOverCapBytes = MemoryPackSerializer.Serialize(NonContiguousCollectionOverCapValue);
+        LuminPackNonContiguousCollectionOverCapBytes = LuminPackBuffers.Bytes(NonContiguousCollectionOverCapValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNonContiguousReadOnlyBytes = NinoSerializer.Serialize(NonContiguousReadOnlyValue);
+        MemoryPackNonContiguousReadOnlyBytes = MemoryPackSerializer.Serialize(NonContiguousReadOnlyValue);
+        LuminPackNonContiguousReadOnlyBytes = LuminPackBuffers.Bytes(NonContiguousReadOnlyValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoNonContiguousImmutableListBytes = NinoSerializer.Serialize(NonContiguousImmutableListValue);
+        MemoryPackNonContiguousImmutableListBytes = MemoryPackSerializer.Serialize(NonContiguousImmutableListValue);
+        LuminPackNonContiguousImmutableListBytes = LuminPackBuffers.Bytes(NonContiguousImmutableListValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
         NinoReadOnlyCollectionBytes = NinoSerializer.Serialize(ReadOnlyCollectionValue);
         MemoryPackReadOnlyCollectionBytes = MemoryPackSerializer.Serialize(ReadOnlyCollectionValue);
         MessagePackReadOnlyCollectionBytes = MessagePackSerializer.Serialize(ReadOnlyCollectionValue);
@@ -184,6 +262,22 @@ partial class BclTypesTest
         MemoryPackLookupBytes = MemoryPackSerializer.Serialize(LookupValue);
         MessagePackLookupBytes = MessagePackSerializer.Serialize(LookupValue);
         LuminPackLookupBytes = LuminPackBuffers.Bytes(LookupValue, (v, w) => LuminPackSerializer.Serialize(v, w));
+
+        NinoImmutableArrayBuilderBytes = NinoSerializer.Serialize(ImmutableArrayBuilderValue);
+
+        NinoImmutableListBuilderBytes = NinoSerializer.Serialize(ImmutableListBuilderValue);
+
+        NinoImmutableHashSetBuilderBytes = NinoSerializer.Serialize(ImmutableHashSetBuilderValue);
+
+        NinoImmutableSortedSetBuilderBytes = NinoSerializer.Serialize(ImmutableSortedSetBuilderValue);
+
+        NinoImmutableDictionaryBuilderBytes = NinoSerializer.Serialize(ImmutableDictionaryBuilderValue);
+
+        NinoImmutableSortedDictionaryBuilderBytes = NinoSerializer.Serialize(ImmutableSortedDictionaryBuilderValue);
+
+        NinoOrderedDictionaryBytes = NinoSerializer.Serialize(OrderedDictionaryValue);
+
+        NinoPriorityQueueItemsBytes = NinoSerializer.Serialize(PriorityQueueItemsValue);
 
         NinoBlockingCollectionBytes = NinoSerializer.Serialize(BlockingCollectionValue);
         MemoryPackBlockingCollectionBytes = MemoryPackSerializer.Serialize(BlockingCollectionValue);
@@ -232,12 +326,30 @@ partial class BclTypesTest
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeBitArray), NinoBitArrayBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeCultureInfo), NinoCultureInfoBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeTimeZoneInfo), NinoTimeZoneInfoBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeBerlinTimeZoneInfo), NinoBerlinTimeZoneInfoBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeLazy), NinoLazyBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeMemory), NinoMemoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeReadOnlySequence), NinoReadOnlySequenceBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousSequenceInts), NinoNonContiguousSequenceIntsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousSequenceStrings), NinoNonContiguousSequenceStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousStack), NinoNonContiguousStackBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousStackStrings), NinoNonContiguousStackStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousEnumerable), NinoNonContiguousEnumerableBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousCollectionAtCap), NinoNonContiguousCollectionAtCapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousCollectionOverCap), NinoNonContiguousCollectionOverCapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousReadOnly), NinoNonContiguousReadOnlyBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeNonContiguousImmutableList), NinoNonContiguousImmutableListBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeReadOnlyCollection), NinoReadOnlyCollectionBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeInterfaceStrings), NinoInterfaceStringsBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeLookup), NinoLookupBytes);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableArrayBuilder), NinoImmutableArrayBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableListBuilder), NinoImmutableListBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableHashSetBuilder), NinoImmutableHashSetBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableSortedSetBuilder), NinoImmutableSortedSetBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableDictionaryBuilder), NinoImmutableDictionaryBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableSortedDictionaryBuilder), NinoImmutableSortedDictionaryBuilderBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeOrderedDictionary), NinoOrderedDictionaryBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializePriorityQueueItems), NinoPriorityQueueItemsBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeBlockingCollection), NinoBlockingCollectionBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableHashSet), NinoImmutableHashSetBytes);
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeImmutableSortedSet), NinoImmutableSortedSetBytes);
@@ -252,9 +364,19 @@ partial class BclTypesTest
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeBitArray), MemoryPackBitArrayBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeCultureInfo), MemoryPackCultureInfoBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeTimeZoneInfo), MemoryPackTimeZoneInfoBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeBerlinTimeZoneInfo), MemoryPackBerlinTimeZoneInfoBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeLazy), MemoryPackLazyBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeMemory), MemoryPackMemoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeReadOnlySequence), MemoryPackReadOnlySequenceBytes);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousSequenceInts), MemoryPackNonContiguousSequenceIntsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousSequenceStrings), MemoryPackNonContiguousSequenceStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousStack), MemoryPackNonContiguousStackBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousStackStrings), MemoryPackNonContiguousStackStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousEnumerable), MemoryPackNonContiguousEnumerableBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousCollectionAtCap), MemoryPackNonContiguousCollectionAtCapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousCollectionOverCap), MemoryPackNonContiguousCollectionOverCapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousReadOnly), MemoryPackNonContiguousReadOnlyBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeNonContiguousImmutableList), MemoryPackNonContiguousImmutableListBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeReadOnlyCollection), MemoryPackReadOnlyCollectionBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeInterfaceStrings), MemoryPackInterfaceStringsBytes);
         BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeLookup), MemoryPackLookupBytes);
@@ -295,13 +417,23 @@ partial class BclTypesTest
 
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeBigInteger), LuminPackBigIntegerBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeUri), LuminPackUriBytes);
-        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeVersion), LuminPackVersionBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeStringBuilder), LuminPackStringBuilderBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeBitArray), LuminPackBitArrayBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeCultureInfo), LuminPackCultureInfoBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeTimeZoneInfo), LuminPackTimeZoneInfoBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeBerlinTimeZoneInfo), LuminPackBerlinTimeZoneInfoBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeLazy), LuminPackLazyBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeMemory), LuminPackMemoryBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeReadOnlySequence), LuminPackReadOnlySequenceBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousSequenceInts), LuminPackNonContiguousSequenceIntsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousSequenceStrings), LuminPackNonContiguousSequenceStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousStack), LuminPackNonContiguousStackBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousStackStrings), LuminPackNonContiguousStackStringsBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousEnumerable), LuminPackNonContiguousEnumerableBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousCollectionAtCap), LuminPackNonContiguousCollectionAtCapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousCollectionOverCap), LuminPackNonContiguousCollectionOverCapBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousReadOnly), LuminPackNonContiguousReadOnlyBytes.Length);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNonContiguousImmutableList), LuminPackNonContiguousImmutableListBytes.Length);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeReadOnlyCollection), LuminPackReadOnlyCollectionBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeInterfaceStrings), LuminPackInterfaceStringsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeLookup), LuminPackLookupBytes);
@@ -347,7 +479,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("BigIntegerSerialize")]
     public int LuminPackSerializeBigInteger()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(BigIntegerValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -407,7 +539,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("UriSerialize")]
     public int LuminPackSerializeUri()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(UriValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -468,14 +600,6 @@ partial class BclTypesTest
         return _messagePackBuffer.WrittenCount;
     }
 
-    [Benchmark, BenchmarkCategory("VersionSerialize")]
-    public int LuminPackSerializeVersion()
-    {
-        _luminPackBuffer.ResetCore();
-        LuminPackSerializer.Serialize(VersionValue, _luminPackBuffer);
-        return _luminPackBuffer.CurrentIndex;
-    }
-
     [Benchmark(Baseline = true), BenchmarkCategory("VersionDeserialize")]
     public object NinoDeserializeVersion()
     {
@@ -492,14 +616,6 @@ partial class BclTypesTest
     public object MessagePackDeserializeVersion()
     {
         return MessagePackSerializer.Deserialize<Version>(MessagePackVersionBytes);
-    }
-
-    [Benchmark, BenchmarkCategory("VersionDeserialize")]
-    public object LuminPackDeserializeVersion()
-    {
-        Version result = default;
-        LuminPackSerializer.Deserialize(LuminPackVersionBytes, ref result);
-        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("StringBuilderSerialize")]
@@ -529,7 +645,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("StringBuilderSerialize")]
     public int LuminPackSerializeStringBuilder()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(StringBuilderValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -584,6 +700,14 @@ partial class BclTypesTest
         return _messagePackBuffer.WrittenCount;
     }
 
+    [Benchmark, BenchmarkCategory("BitArraySerialize")]
+    public int LuminPackSerializeBitArray()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(BitArrayValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("BitArrayDeserialize")]
     public object NinoDeserializeBitArray()
     {
@@ -600,6 +724,14 @@ partial class BclTypesTest
     public object MessagePackDeserializeBitArray()
     {
         return MessagePackSerializer.Deserialize<BitArray>(MessagePackBitArrayBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("BitArrayDeserialize")]
+    public object LuminPackDeserializeBitArray()
+    {
+        BitArray result = default;
+        LuminPackSerializer.Deserialize(LuminPackBitArrayBytes, ref result);
+        return result;
     }
 
     [Benchmark(Baseline = true), BenchmarkCategory("CultureInfoSerialize")]
@@ -621,7 +753,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("CultureInfoSerialize")]
     public int LuminPackSerializeCultureInfo()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(CultureInfoValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -665,7 +797,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("TimeZoneInfoSerialize")]
     public int LuminPackSerializeTimeZoneInfo()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(TimeZoneInfoValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -687,6 +819,50 @@ partial class BclTypesTest
     {
         TimeZoneInfo result = default;
         LuminPackSerializer.Deserialize(LuminPackTimeZoneInfoBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("BerlinTimeZoneInfoSerialize")]
+    public int NinoSerializeBerlinTimeZoneInfo()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(BerlinTimeZoneInfoValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("BerlinTimeZoneInfoSerialize")]
+    public int MemoryPackSerializeBerlinTimeZoneInfo()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, BerlinTimeZoneInfoValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("BerlinTimeZoneInfoSerialize")]
+    public int LuminPackSerializeBerlinTimeZoneInfo()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(BerlinTimeZoneInfoValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("BerlinTimeZoneInfoDeserialize")]
+    public object NinoDeserializeBerlinTimeZoneInfo()
+    {
+        return NinoDeserializer.Deserialize<TimeZoneInfo>(NinoBerlinTimeZoneInfoBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("BerlinTimeZoneInfoDeserialize")]
+    public object MemoryPackDeserializeBerlinTimeZoneInfo()
+    {
+        return MemoryPackSerializer.Deserialize<TimeZoneInfo>(MemoryPackBerlinTimeZoneInfoBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("BerlinTimeZoneInfoDeserialize")]
+    public object LuminPackDeserializeBerlinTimeZoneInfo()
+    {
+        TimeZoneInfo result = default;
+        LuminPackSerializer.Deserialize(LuminPackBerlinTimeZoneInfoBytes, ref result);
         return result;
     }
 
@@ -717,7 +893,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("LazySerialize")]
     public int LuminPackSerializeLazy()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(LazyValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -775,7 +951,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("MemorySerialize")]
     public int LuminPackSerializeMemory()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(MemoryValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -833,7 +1009,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("ReadOnlySequenceSerialize")]
     public int LuminPackSerializeReadOnlySequence()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(ReadOnlySequenceValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -864,6 +1040,402 @@ partial class BclTypesTest
         return result;
     }
 
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousSequenceIntsSerialize")]
+    public int NinoSerializeNonContiguousSequenceInts()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousSequenceIntsValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousSequenceIntsSerialize")]
+    public int MemoryPackSerializeNonContiguousSequenceInts()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousSequenceIntsValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousSequenceIntsSerialize")]
+    public int LuminPackSerializeNonContiguousSequenceInts()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousSequenceIntsValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousSequenceIntsDeserialize")]
+    public object NinoDeserializeNonContiguousSequenceInts()
+    {
+        return NinoDeserializer.Deserialize<ReadOnlySequence<int>>(NinoNonContiguousSequenceIntsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousSequenceIntsDeserialize")]
+    public object MemoryPackDeserializeNonContiguousSequenceInts()
+    {
+        return MemoryPackSerializer.Deserialize<ReadOnlySequence<int>>(MemoryPackNonContiguousSequenceIntsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousSequenceIntsDeserialize")]
+    public object LuminPackDeserializeNonContiguousSequenceInts()
+    {
+        ReadOnlySequence<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousSequenceIntsBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousSequenceStringsSerialize")]
+    public int NinoSerializeNonContiguousSequenceStrings()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousSequenceStringsValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousSequenceStringsSerialize")]
+    public int MemoryPackSerializeNonContiguousSequenceStrings()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousSequenceStringsValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousSequenceStringsSerialize")]
+    public int LuminPackSerializeNonContiguousSequenceStrings()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousSequenceStringsValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousSequenceStringsDeserialize")]
+    public object NinoDeserializeNonContiguousSequenceStrings()
+    {
+        return NinoDeserializer.Deserialize<ReadOnlySequence<string>>(NinoNonContiguousSequenceStringsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousSequenceStringsDeserialize")]
+    public object MemoryPackDeserializeNonContiguousSequenceStrings()
+    {
+        return MemoryPackSerializer.Deserialize<ReadOnlySequence<string>>(MemoryPackNonContiguousSequenceStringsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousSequenceStringsDeserialize")]
+    public object LuminPackDeserializeNonContiguousSequenceStrings()
+    {
+        ReadOnlySequence<string> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousSequenceStringsBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousStackSerialize")]
+    public int NinoSerializeNonContiguousStack()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousStackValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousStackSerialize")]
+    public int MemoryPackSerializeNonContiguousStack()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousStackValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousStackSerialize")]
+    public int LuminPackSerializeNonContiguousStack()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousStackValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousStackDeserialize")]
+    public object NinoDeserializeNonContiguousStack()
+    {
+        return NinoDeserializer.Deserialize<Stack<int>>(NinoNonContiguousStackBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousStackDeserialize")]
+    public object MemoryPackDeserializeNonContiguousStack()
+    {
+        return MemoryPackSerializer.Deserialize<Stack<int>>(MemoryPackNonContiguousStackBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousStackDeserialize")]
+    public object LuminPackDeserializeNonContiguousStack()
+    {
+        Stack<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousStackBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousStackStringsSerialize")]
+    public int NinoSerializeNonContiguousStackStrings()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousStackStringsValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousStackStringsSerialize")]
+    public int MemoryPackSerializeNonContiguousStackStrings()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousStackStringsValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousStackStringsSerialize")]
+    public int LuminPackSerializeNonContiguousStackStrings()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousStackStringsValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousStackStringsDeserialize")]
+    public object NinoDeserializeNonContiguousStackStrings()
+    {
+        return NinoDeserializer.Deserialize<Stack<string>>(NinoNonContiguousStackStringsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousStackStringsDeserialize")]
+    public object MemoryPackDeserializeNonContiguousStackStrings()
+    {
+        return MemoryPackSerializer.Deserialize<Stack<string>>(MemoryPackNonContiguousStackStringsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousStackStringsDeserialize")]
+    public object LuminPackDeserializeNonContiguousStackStrings()
+    {
+        Stack<string> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousStackStringsBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousEnumerableSerialize")]
+    public int NinoSerializeNonContiguousEnumerable()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousEnumerableValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousEnumerableSerialize")]
+    public int MemoryPackSerializeNonContiguousEnumerable()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousEnumerableValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousEnumerableSerialize")]
+    public int LuminPackSerializeNonContiguousEnumerable()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousEnumerableValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousEnumerableDeserialize")]
+    public object NinoDeserializeNonContiguousEnumerable()
+    {
+        return NinoDeserializer.Deserialize<IEnumerable<int>>(NinoNonContiguousEnumerableBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousEnumerableDeserialize")]
+    public object MemoryPackDeserializeNonContiguousEnumerable()
+    {
+        return MemoryPackSerializer.Deserialize<IEnumerable<int>>(MemoryPackNonContiguousEnumerableBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousEnumerableDeserialize")]
+    public object LuminPackDeserializeNonContiguousEnumerable()
+    {
+        IEnumerable<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousEnumerableBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousCollectionAtCapSerialize")]
+    public int NinoSerializeNonContiguousCollectionAtCap()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousCollectionAtCapValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousCollectionAtCapSerialize")]
+    public int MemoryPackSerializeNonContiguousCollectionAtCap()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousCollectionAtCapValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousCollectionAtCapSerialize")]
+    public int LuminPackSerializeNonContiguousCollectionAtCap()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousCollectionAtCapValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousCollectionAtCapDeserialize")]
+    public object NinoDeserializeNonContiguousCollectionAtCap()
+    {
+        return NinoDeserializer.Deserialize<ICollection<int>>(NinoNonContiguousCollectionAtCapBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousCollectionAtCapDeserialize")]
+    public object MemoryPackDeserializeNonContiguousCollectionAtCap()
+    {
+        return MemoryPackSerializer.Deserialize<ICollection<int>>(MemoryPackNonContiguousCollectionAtCapBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousCollectionAtCapDeserialize")]
+    public object LuminPackDeserializeNonContiguousCollectionAtCap()
+    {
+        ICollection<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousCollectionAtCapBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousCollectionOverCapSerialize")]
+    public int NinoSerializeNonContiguousCollectionOverCap()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousCollectionOverCapValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousCollectionOverCapSerialize")]
+    public int MemoryPackSerializeNonContiguousCollectionOverCap()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousCollectionOverCapValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousCollectionOverCapSerialize")]
+    public int LuminPackSerializeNonContiguousCollectionOverCap()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousCollectionOverCapValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousCollectionOverCapDeserialize")]
+    public object NinoDeserializeNonContiguousCollectionOverCap()
+    {
+        return NinoDeserializer.Deserialize<ICollection<int>>(NinoNonContiguousCollectionOverCapBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousCollectionOverCapDeserialize")]
+    public object MemoryPackDeserializeNonContiguousCollectionOverCap()
+    {
+        return MemoryPackSerializer.Deserialize<ICollection<int>>(MemoryPackNonContiguousCollectionOverCapBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousCollectionOverCapDeserialize")]
+    public object LuminPackDeserializeNonContiguousCollectionOverCap()
+    {
+        ICollection<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousCollectionOverCapBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousReadOnlySerialize")]
+    public int NinoSerializeNonContiguousReadOnly()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousReadOnlyValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousReadOnlySerialize")]
+    public int MemoryPackSerializeNonContiguousReadOnly()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousReadOnlyValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousReadOnlySerialize")]
+    public int LuminPackSerializeNonContiguousReadOnly()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousReadOnlyValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousReadOnlyDeserialize")]
+    public object NinoDeserializeNonContiguousReadOnly()
+    {
+        return NinoDeserializer.Deserialize<IReadOnlyCollection<int>>(NinoNonContiguousReadOnlyBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousReadOnlyDeserialize")]
+    public object MemoryPackDeserializeNonContiguousReadOnly()
+    {
+        return MemoryPackSerializer.Deserialize<IReadOnlyCollection<int>>(MemoryPackNonContiguousReadOnlyBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousReadOnlyDeserialize")]
+    public object LuminPackDeserializeNonContiguousReadOnly()
+    {
+        IReadOnlyCollection<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousReadOnlyBytes, ref result);
+        return result;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousImmutableListSerialize")]
+    public int NinoSerializeNonContiguousImmutableList()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(NonContiguousImmutableListValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousImmutableListSerialize")]
+    public int MemoryPackSerializeNonContiguousImmutableList()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, NonContiguousImmutableListValue);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousImmutableListSerialize")]
+    public int LuminPackSerializeNonContiguousImmutableList()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(NonContiguousImmutableListValue, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("NonContiguousImmutableListDeserialize")]
+    public object NinoDeserializeNonContiguousImmutableList()
+    {
+        return NinoDeserializer.Deserialize<ImmutableList<int>>(NinoNonContiguousImmutableListBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousImmutableListDeserialize")]
+    public object MemoryPackDeserializeNonContiguousImmutableList()
+    {
+        return MemoryPackSerializer.Deserialize<ImmutableList<int>>(MemoryPackNonContiguousImmutableListBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NonContiguousImmutableListDeserialize")]
+    public object LuminPackDeserializeNonContiguousImmutableList()
+    {
+        ImmutableList<int> result = default;
+        LuminPackSerializer.Deserialize(LuminPackNonContiguousImmutableListBytes, ref result);
+        return result;
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("ReadOnlyCollectionSerialize")]
     public int NinoSerializeReadOnlyCollection()
     {
@@ -891,7 +1463,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("ReadOnlyCollectionSerialize")]
     public int LuminPackSerializeReadOnlyCollection()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(ReadOnlyCollectionValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -949,7 +1521,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("InterfaceStringsSerialize")]
     public int LuminPackSerializeInterfaceStrings()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(InterfaceStringsValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1007,7 +1579,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("LookupSerialize")]
     public int LuminPackSerializeLookup()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(LookupValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1038,6 +1610,118 @@ partial class BclTypesTest
         return result;
     }
 
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableArrayBuilderSerialize")]
+    public int NinoSerializeImmutableArrayBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableArrayBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableArrayBuilderDeserialize")]
+    public object NinoDeserializeImmutableArrayBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableArray<int>.Builder>(NinoImmutableArrayBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableListBuilderSerialize")]
+    public int NinoSerializeImmutableListBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableListBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableListBuilderDeserialize")]
+    public object NinoDeserializeImmutableListBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableList<int>.Builder>(NinoImmutableListBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableHashSetBuilderSerialize")]
+    public int NinoSerializeImmutableHashSetBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableHashSetBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableHashSetBuilderDeserialize")]
+    public object NinoDeserializeImmutableHashSetBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableHashSet<int>.Builder>(NinoImmutableHashSetBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedSetBuilderSerialize")]
+    public int NinoSerializeImmutableSortedSetBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableSortedSetBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedSetBuilderDeserialize")]
+    public object NinoDeserializeImmutableSortedSetBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableSortedSet<int>.Builder>(NinoImmutableSortedSetBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableDictionaryBuilderSerialize")]
+    public int NinoSerializeImmutableDictionaryBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableDictionaryBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableDictionaryBuilderDeserialize")]
+    public object NinoDeserializeImmutableDictionaryBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableDictionary<int, int>.Builder>(NinoImmutableDictionaryBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedDictionaryBuilderSerialize")]
+    public int NinoSerializeImmutableSortedDictionaryBuilder()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(ImmutableSortedDictionaryBuilderValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ImmutableSortedDictionaryBuilderDeserialize")]
+    public object NinoDeserializeImmutableSortedDictionaryBuilder()
+    {
+        return NinoDeserializer.Deserialize<ImmutableSortedDictionary<int, int>.Builder>(NinoImmutableSortedDictionaryBuilderBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("OrderedDictionarySerialize")]
+    public int NinoSerializeOrderedDictionary()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(OrderedDictionaryValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("OrderedDictionaryDeserialize")]
+    public object NinoDeserializeOrderedDictionary()
+    {
+        return NinoDeserializer.Deserialize<OrderedDictionary<int, int>>(NinoOrderedDictionaryBytes);
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueItemsSerialize")]
+    public int NinoSerializePriorityQueueItems()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(PriorityQueueItemsValue, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("PriorityQueueItemsDeserialize")]
+    public object NinoDeserializePriorityQueueItems()
+    {
+        return NinoDeserializer.Deserialize<PriorityQueue<int, int>.UnorderedItemsCollection>(NinoPriorityQueueItemsBytes);
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("BlockingCollectionSerialize")]
     public int NinoSerializeBlockingCollection()
     {
@@ -1057,7 +1741,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("BlockingCollectionSerialize")]
     public int LuminPackSerializeBlockingCollection()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(BlockingCollectionValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1117,7 +1801,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("ImmutableHashSetSerialize")]
     public int LuminPackSerializeImmutableHashSet()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(ImmutableHashSetValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1189,7 +1873,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("ImmutableSortedSetSerialize")]
     public int LuminPackSerializeImmutableSortedSet()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(ImmutableSortedSetValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1261,7 +1945,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("ImmutableQueueSerialize")]
     public int LuminPackSerializeImmutableQueue()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(ImmutableQueueValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1333,7 +2017,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("ImmutableStackSerialize")]
     public int LuminPackSerializeImmutableStack()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(ImmutableStackValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1405,7 +2089,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("ImmutableDictionarySerialize")]
     public int LuminPackSerializeImmutableDictionary()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(ImmutableDictionaryValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1477,7 +2161,7 @@ partial class BclTypesTest
     [Benchmark, BenchmarkCategory("ImmutableSortedDictionarySerialize")]
     public int LuminPackSerializeImmutableSortedDictionary()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(ImmutableSortedDictionaryValue, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1525,7 +2209,6 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

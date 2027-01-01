@@ -11,8 +11,6 @@ using System.Buffers;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
-using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Configs;
 using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
@@ -54,6 +52,7 @@ partial class NullableTest
     private static readonly byte[] ProtobufNullableFieldsArrayBytes;
     private static readonly byte[] GoogleProtobufNullableFieldsArrayBytes;
     private static readonly byte[] JsonNullableFieldsArrayBytes;
+    private static readonly byte[] LuminPackNullableFieldsArrayBytes;
     private static readonly P.OptionalSimpleStruct NullableStructProto;
     private static readonly byte[] NinoNullableStructBytes;
     private static readonly byte[] NinoNullableNullableStructBytes;
@@ -173,6 +172,7 @@ partial class NullableTest
         ProtobufNullableFieldsArrayBytes = ProtobufModel.Serialize(FieldsArray);
         GoogleProtobufNullableFieldsArrayBytes = NullableFieldsArrayProto.ToByteArray();
         JsonNullableFieldsArrayBytes = JsonSerializer.SerializeToUtf8Bytes(FieldsArray, CaseJson.Default.NullableFieldsArray);
+        LuminPackNullableFieldsArrayBytes = LuminPackBuffers.Bytes(FieldsArray, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         NullableStructProto = P.OptionalSimpleStruct.Parser.ParseFrom(ProtobufModel.Serialize(StructProtobuf));
         NinoNullableStructBytes = NinoSerializer.Serialize(Struct);
@@ -387,6 +387,7 @@ partial class NullableTest
         BenchmarkPayloadRegistry.Register(nameof(JsonSerializeRawNullables), JsonRawNullablesBytes);
 
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableFields), LuminPackNullableFieldsBytes);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableFieldsArray), LuminPackNullableFieldsArrayBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableStruct), LuminPackNullableStructBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableStructs), LuminPackNullableStructsBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeNullableObject), LuminPackNullableObjectBytes);
@@ -443,6 +444,14 @@ partial class NullableTest
     }
 
     [Benchmark, BenchmarkCategory("NullableFieldsSerialize")]
+    public int MemoryPackConvertedSerializeNullableFields()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, SafeNullables.From(Fields));
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableFieldsSerialize")]
     public int MemoryPackUnsafeSerializeNullableFields()
     {
         _memoryPackBuffer.ResetWrittenCount();
@@ -486,7 +495,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableFieldsSerialize")]
     public int LuminPackSerializeNullableFields()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Fields, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -507,6 +516,12 @@ partial class NullableTest
     public NullableFieldsMemoryPack MemoryPackDeserializeNullableFields()
     {
         return MemoryPackSerializer.Deserialize<NullableFieldsMemoryPack>(MemoryPackNullableFieldsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableFieldsDeserialize")]
+    public NullableFields MemoryPackConvertedDeserializeNullableFields()
+    {
+        return NullableForms.ToNullable(MemoryPackSerializer.Deserialize<NullableFieldsMemoryPack>(MemoryPackNullableFieldsBytes));
     }
 
     [Benchmark, BenchmarkCategory("NullableFieldsDeserialize")]
@@ -620,6 +635,14 @@ partial class NullableTest
         return _jsonBuffer.WrittenCount;
     }
 
+    [Benchmark, BenchmarkCategory("NullableFieldsArraySerialize")]
+    public int LuminPackSerializeNullableFieldsArray()
+    {
+        _luminPackBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(FieldsArray, _luminPackBuffer);
+        return _luminPackBuffer.CurrentIndex;
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("NullableFieldsArrayDeserialize")]
     public NullableFields[] NinoDeserializeNullableFieldsArray()
     {
@@ -636,6 +659,12 @@ partial class NullableTest
     public NullableFieldsMemoryPack[] MemoryPackDeserializeNullableFieldsArray()
     {
         return MemoryPackSerializer.Deserialize<NullableFieldsMemoryPack[]>(MemoryPackNullableFieldsArrayBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableFieldsArrayDeserialize")]
+    public NullableFields[] MemoryPackConvertedDeserializeNullableFieldsArray()
+    {
+        return NullableForms.ToNullable(MemoryPackSerializer.Deserialize<NullableFieldsMemoryPack[]>(MemoryPackNullableFieldsArrayBytes));
     }
 
     [Benchmark, BenchmarkCategory("NullableFieldsArrayDeserialize")]
@@ -668,6 +697,14 @@ partial class NullableTest
         return JsonSerializer.Deserialize(JsonNullableFieldsArrayBytes, CaseJson.Default.NullableFieldsArray);
     }
 
+    [Benchmark, BenchmarkCategory("NullableFieldsArrayDeserialize")]
+    public NullableFields[] LuminPackDeserializeNullableFieldsArray()
+    {
+        NullableFields[] result = default;
+        LuminPackSerializer.Deserialize(LuminPackNullableFieldsArrayBytes, ref result);
+        return result;
+    }
+
     [Benchmark(Baseline = true), BenchmarkCategory("NullableStructSerialize")]
     public int NinoSerializeNullableStruct()
     {
@@ -689,6 +726,14 @@ partial class NullableTest
     {
         _memoryPackBuffer.ResetWrittenCount();
         MemoryPackSerializer.Serialize(_memoryPackBuffer, StructMemoryPack);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("NullableStructSerialize")]
+    public int MemoryPackConvertedSerializeNullableStruct()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, SafeNullables.From(Struct));
         return _memoryPackBuffer.WrittenCount;
     }
 
@@ -736,7 +781,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableStructSerialize")]
     public int LuminPackSerializeNullableStruct()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Struct, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -760,6 +805,12 @@ partial class NullableTest
     }
 
     [Benchmark, BenchmarkCategory("NullableStructDeserialize")]
+    public SimpleStruct? MemoryPackConvertedDeserializeNullableStruct()
+    {
+        return NullableForms.ToNullable(MemoryPackSerializer.Deserialize<SafeNullable<SimpleStruct>>(MemoryPackNullableStructBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("NullableStructDeserialize")]
     public SimpleStruct? MemoryPackUnsafeDeserializeNullableStruct()
     {
         return MemoryPackSerializer.Deserialize<SimpleStruct?>(MemoryPackUnsafeNullableStructBytes);
@@ -769,6 +820,12 @@ partial class NullableTest
     public SimpleStruct? MessagePackDeserializeNullableStruct()
     {
         return MessagePackSerializer.Deserialize<SimpleStruct?>(MessagePackNullableStructBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableStructDeserialize")]
+    public SimpleStruct? ProtobufDeserializeNullableStruct()
+    {
+        return Serializer.Deserialize<OptionalSimpleStruct>(new ReadOnlySpan<byte>(ProtobufNullableStructBytes)).Value;
     }
 
     [Benchmark, BenchmarkCategory("NullableStructDeserialize")]
@@ -867,7 +924,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableStructsSerialize")]
     public int LuminPackSerializeNullableStructs()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Structs, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -906,6 +963,12 @@ partial class NullableTest
     public SimpleStruct?[] MessagePackDeserializeNullableStructs()
     {
         return MessagePackSerializer.Deserialize<SimpleStruct?[]>(MessagePackNullableStructsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableStructsDeserialize")]
+    public OptionalSimpleStruct[] ProtobufDeserializeNullableStructs()
+    {
+        return Serializer.Deserialize<OptionalSimpleStructList>(new ReadOnlySpan<byte>(ProtobufNullableStructsBytes)).Items;
     }
 
     [Benchmark, BenchmarkCategory("NullableStructsDeserialize")]
@@ -980,7 +1043,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableObjectSerialize")]
     public int LuminPackSerializeNullableObject()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(NullObject, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1002,6 +1065,12 @@ partial class NullableTest
     public SimpleClass MessagePackDeserializeNullableObject()
     {
         return MessagePackSerializer.Deserialize<SimpleClass>(MessagePackNullableObjectBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableObjectDeserialize")]
+    public SimpleClass ProtobufDeserializeNullableObject()
+    {
+        return Serializer.Deserialize<OptionalSimpleClass>(new ReadOnlySpan<byte>(ProtobufNullableObjectBytes)).Value;
     }
 
     [Benchmark, BenchmarkCategory("NullableObjectDeserialize")]
@@ -1076,7 +1145,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableObjectsSerialize")]
     public int LuminPackSerializeNullableObjects()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Objects, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1097,6 +1166,12 @@ partial class NullableTest
     public SimpleClass[] MessagePackDeserializeNullableObjects()
     {
         return MessagePackSerializer.Deserialize<SimpleClass[]>(MessagePackNullableObjectsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableObjectsDeserialize")]
+    public SimpleClass[] ProtobufDeserializeNullableObjects()
+    {
+        return Serializer.Deserialize<NullableObjectList>(new ReadOnlySpan<byte>(ProtobufNullableObjectsBytes)).Items;
     }
 
     [Benchmark, BenchmarkCategory("NullableObjectsDeserialize")]
@@ -1171,7 +1246,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("ManagedStructSerialize")]
     public int LuminPackSerializeManagedStruct()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Managed, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1272,7 +1347,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("ManagedStructsSerialize")]
     public int LuminPackSerializeManagedStructs()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Manageds, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1373,7 +1448,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableManagedStructSerialize")]
     public int LuminPackSerializeNullableManagedStruct()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(NullableManaged, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1394,6 +1469,12 @@ partial class NullableTest
     public ManagedStruct? MessagePackDeserializeNullableManagedStruct()
     {
         return MessagePackSerializer.Deserialize<ManagedStruct?>(MessagePackNullableManagedStructBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableManagedStructDeserialize")]
+    public ManagedStruct? ProtobufDeserializeNullableManagedStruct()
+    {
+        return Serializer.Deserialize<OptionalManagedStruct>(new ReadOnlySpan<byte>(ProtobufNullableManagedStructBytes)).Value;
     }
 
     [Benchmark, BenchmarkCategory("NullableManagedStructDeserialize")]
@@ -1468,7 +1549,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableManagedStructsSerialize")]
     public int LuminPackSerializeNullableManagedStructs()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(NullableManageds, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1489,6 +1570,12 @@ partial class NullableTest
     public ManagedStruct?[] MessagePackDeserializeNullableManagedStructs()
     {
         return MessagePackSerializer.Deserialize<ManagedStruct?[]>(MessagePackNullableManagedStructsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableManagedStructsDeserialize")]
+    public OptionalManagedStruct[] ProtobufDeserializeNullableManagedStructs()
+    {
+        return Serializer.Deserialize<OptionalManagedStructList>(new ReadOnlySpan<byte>(ProtobufNullableManagedStructsBytes)).Items;
     }
 
     [Benchmark, BenchmarkCategory("NullableManagedStructsDeserialize")]
@@ -1563,7 +1650,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("NullableStringsSerialize")]
     public int LuminPackSerializeNullableStrings()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Strings, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1584,6 +1671,12 @@ partial class NullableTest
     public string[] MessagePackDeserializeNullableStrings()
     {
         return MessagePackSerializer.Deserialize<string[]>(MessagePackNullableStringsBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("NullableStringsDeserialize")]
+    public string[] ProtobufDeserializeNullableStrings()
+    {
+        return Serializer.Deserialize<NullableStringList>(new ReadOnlySpan<byte>(ProtobufNullableStringsBytes)).Items;
     }
 
     [Benchmark, BenchmarkCategory("NullableStringsDeserialize")]
@@ -1631,6 +1724,14 @@ partial class NullableTest
     }
 
     [Benchmark, BenchmarkCategory("RawNullableSerialize")]
+    public int MemoryPackConvertedSerializeRawNullable()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, SafeNullables.From(Raw));
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("RawNullableSerialize")]
     public int MemoryPackUnsafeSerializeRawNullable()
     {
         _memoryPackBuffer.ResetWrittenCount();
@@ -1674,7 +1775,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("RawNullableSerialize")]
     public int LuminPackSerializeRawNullable()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Raw, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1695,6 +1796,12 @@ partial class NullableTest
     public RawNullableMemoryPack MemoryPackDeserializeRawNullable()
     {
         return MemoryPackSerializer.Deserialize<RawNullableMemoryPack>(MemoryPackRawNullableBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("RawNullableDeserialize")]
+    public RawNullable MemoryPackConvertedDeserializeRawNullable()
+    {
+        return NullableForms.ToNullable(MemoryPackSerializer.Deserialize<RawNullableMemoryPack>(MemoryPackRawNullableBytes));
     }
 
     [Benchmark, BenchmarkCategory("RawNullableDeserialize")]
@@ -1811,7 +1918,7 @@ partial class NullableTest
     [Benchmark, BenchmarkCategory("RawNullablesSerialize")]
     public int LuminPackSerializeRawNullables()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(Raws, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -1832,6 +1939,12 @@ partial class NullableTest
     public RawNullableMemoryPack[] MemoryPackDeserializeRawNullables()
     {
         return MemoryPackSerializer.Deserialize<RawNullableMemoryPack[]>(MemoryPackRawNullablesBytes);
+    }
+
+    [Benchmark, BenchmarkCategory("RawNullablesDeserialize")]
+    public RawNullable[] MemoryPackConvertedDeserializeRawNullables()
+    {
+        return NullableForms.ToNullable(MemoryPackSerializer.Deserialize<RawNullableMemoryPack[]>(MemoryPackRawNullablesBytes));
     }
 
     [Benchmark, BenchmarkCategory("RawNullablesDeserialize")]
@@ -1876,7 +1989,6 @@ partial class NullableTest
 using System;
 using System.Buffers;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

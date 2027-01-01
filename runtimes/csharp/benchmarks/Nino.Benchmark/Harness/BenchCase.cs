@@ -3,8 +3,8 @@ using System;
 namespace Nino.Benchmark;
 
 /// <summary>
-/// A benchmark case of the class: BenchGen (runtimes/csharp/tools/BenchGen) writes its timed methods, one serialize
-/// and one deserialize per library of Adapters/ that can express it, into the class's <c>.Cases.g.cs</c> file, named
+/// A benchmark case of the class: BenchGen (runtimes/csharp/tools/BenchGen) writes its timed methods into the class's
+/// <c>.Cases.g.cs</c> file for each library in Adapters/ that can express it. The methods are named
 /// <c>&lt;Library&gt;Serialize&lt;Name&gt;</c> and <c>&lt;Library&gt;Deserialize&lt;Name&gt;</c>, in the order of these
 /// attributes. Each property is a format: <c>{Case}</c>, <c>{Library}</c>, <c>{Slot}</c> (the library's place in a
 /// <c>Serialized&lt;Case&gt;</c> array) and the names of other properties are put in; one the case leaves out is the
@@ -18,7 +18,12 @@ public sealed class BenchCaseAttribute(string name) : Attribute
     /// <summary>The static field that holds the value (the class's <see cref="BenchClassAttribute.Value"/>).</summary>
     public string? Value { get; set; }
 
-    /// <summary>Google.Protobuf's message for the value (a type of the namespace alias P); none: no Google.Protobuf rows.</summary>
+    /// <summary>
+    /// The value's message in the .proto the contracts generate (ProtoFile), which Google.Protobuf (through the
+    /// namespace alias P) and the other platforms' Protocol Buffers libraries read: a contract class of this name in
+    /// the class's namespace, or else a message of this name with the value as protobuf-net writes it. None: no rows of
+    /// theirs, for a value protobuf-net cannot express.
+    /// </summary>
     public string? Proto { get; set; }
 
     /// <summary>System.Text.Json's type info, a property of <see cref="JsonContext"/>; none: no System.Text.Json rows.</summary>
@@ -40,6 +45,9 @@ public sealed class BenchCaseAttribute(string name) : Attribute
     /// <summary>Deserialize into the object Setup read first, with each library that can (its DeserializeInto).</summary>
     public bool InPlace { get; set; }
 
+    /// <summary>Prepare the payload without generating a timed serialize method or exporting the payload.</summary>
+    public bool DeserializeOnly { get; set; }
+
     /// <summary>The v3 build's generated serializers (NinoGen; V3Versioned.NinoGen for a version-tolerant model).</summary>
     public string? NinoGen { get; set; }
 
@@ -51,6 +59,9 @@ public sealed class BenchCaseAttribute(string name) : Attribute
 
     /// <summary>The field protobuf-net writes in place of <see cref="Value"/> (a contract wrapping it).</summary>
     public string? ProtobufValue { get; set; }
+
+    /// <summary>The wrapped member protobuf-net returns after reading the contract. Defaults to Items.</summary>
+    public string? ProtobufMember { get; set; }
 
     /// <summary>The field Nino's <c>NinoNullable&lt;T&gt;</c> form writes (<see cref="NullableForms"/>).</summary>
     public string? NinoNullableValue { get; set; }
@@ -87,6 +98,9 @@ public sealed class BenchCaseAttribute(string name) : Attribute
 
     /// <summary>MessagePack's options for the value (a static field), when its standard ones cannot write it.</summary>
     public string? MessagePackOptions { get; set; }
+
+    /// <summary>Include the case's bytes in the inputs for other runtimes. Defaults to true.</summary>
+    public bool Export { get; set; } = true;
 
     /// <summary>Only in these builds (v4, v3, space separated); none: both.</summary>
     public string? Builds { get; set; }

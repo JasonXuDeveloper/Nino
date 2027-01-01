@@ -2,12 +2,11 @@
 #if !NINO_BENCH_LEGACY
 using System;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using MemoryPack.Formatters;
 #if !NINO_BENCH_V3
 using Nino.Core;
-using ProtoBuf.Meta;
+using P = Nino.Benchmark.Proto;
 #endif
 
 #nullable disable
@@ -19,36 +18,28 @@ namespace Nino.Benchmark;
 /// tuples holding a sealed and a non-sealed class as the type argument, against MemoryPack: a union attribute on the
 /// non-generic base, and a <c>DynamicUnionFormatter</c> registered for each closed generic one, as MemoryPack's union
 /// attribute cannot be put on a generic type (MEMPACK013, MEMPACK014). protobuf-net takes <c>[ProtoInclude]</c> on the
-/// non-generic base and the subtypes of each closed generic one added to its runtime model; MessagePack only the
-/// non-generic base: its unions are attributes on the base type, which cannot name different subtypes for each type
-/// argument.
+/// non-generic base and the subtypes of each closed generic one added to its runtime model (<see cref="ProtobufModel"/>),
+/// Google.Protobuf the messages it writes for them; MessagePack only the non-generic base: its unions are attributes on
+/// the base type, which cannot name different subtypes for each type argument.
 /// The timed methods are GenericPolymorphicTest.Cases.g.cs, generated from the cases below and the adapters (Adapters/,
 /// runtimes/csharp/tools/BenchGen); the v3 build times Nino 3.3.13, which writes every [NinoType] class with its type id
 /// (a base and its subtypes need nothing more), and MemoryPack on the same values.
 /// </summary>
-[BenchCase("NonGenericBase")]
-[BenchCase("GenericIntBase", Quick = true, Without = "MessagePack")]
-[BenchCase("GenericUnmanagedTupleBase", Without = "MessagePack",
-    Broken = "LuminPack throws: writing a generic base over a tuple, Type ProbeTupF is not annotated in ProbeBox<(int, long)>")]
-[BenchCase("GenericManagedTupleBase", Without = "MessagePack",
-    Broken = "LuminPack throws: writing a generic base over a tuple, Type ProbeTupF is not annotated in ProbeBox<(int, long)>")]
-[BenchCase("GenericSealedClassTupleBase", Without = "MessagePack",
-    Broken = "LuminPack throws: writing a generic base over a tuple, Type ProbeTupF is not annotated in ProbeBox<(int, long)>")]
-[BenchCase("GenericOpenClassTupleBase", Without = "MessagePack",
-    Broken = "LuminPack throws: writing a generic base over a tuple, Type ProbeTupF is not annotated in ProbeBox<(int, long)>")]
+[BenchCase("NonGenericBase", Proto = "{Case}List")]
+[BenchCase("GenericIntBase", Quick = true, Without = "MessagePack", Proto = "{Case}List")]
+[BenchCase("GenericUnmanagedTupleBase", Without = "MessagePack", Proto = "{Case}List")]
+[BenchCase("GenericManagedTupleBase", Without = "MessagePack", Proto = "{Case}List")]
+[BenchCase("GenericSealedClassTupleBase", Without = "MessagePack", Proto = "{Case}List")]
+[BenchCase("GenericOpenClassTupleBase", Without = "MessagePack", Proto = "{Case}List")]
 [BenchClass(Buffer = "1 << 16", Bytes = "{Library}{Case}Bytes", Condition = "!NINO_BENCH_LEGACY")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class GenericPolymorphicTest
 {
     private const int N = 1000;
     // First, so that the data below is serialized with them.
+#if !NINO_BENCH_V3
+    private static readonly bool ProtobufReady = ProtobufModel.Ready;
+#endif
     private static readonly bool Unions = RegisterUnions();
     private static readonly string[] Names = Enumerable.Range(0, 8).Select(static i => "name" + i).ToArray();
     private static readonly ProbeSealedItem[] SealedItems =
@@ -70,13 +61,6 @@ public partial class GenericPolymorphicTest
         MemoryPackFormatterProvider.Register(new DynamicUnionFormatter<ProbeBox<(int, string)>>((0, typeof(ProbeStrA)), (1, typeof(ProbeStrB)), (2, typeof(ProbeStrC)), (3, typeof(ProbeStrD)), (4, typeof(ProbeStrE)), (5, typeof(ProbeStrF)), (6, typeof(ProbeStrG)), (7, typeof(ProbeStrH))));
         MemoryPackFormatterProvider.Register(new DynamicUnionFormatter<ProbeBox<(ProbeSealedItem, int)>>((0, typeof(ProbeScA)), (1, typeof(ProbeScB)), (2, typeof(ProbeScC)), (3, typeof(ProbeScD)), (4, typeof(ProbeScE)), (5, typeof(ProbeScF)), (6, typeof(ProbeScG)), (7, typeof(ProbeScH))));
         MemoryPackFormatterProvider.Register(new DynamicUnionFormatter<ProbeBox<(ProbeOpenItem, int)>>((0, typeof(ProbeOcA)), (1, typeof(ProbeOcB)), (2, typeof(ProbeOcC)), (3, typeof(ProbeOcD)), (4, typeof(ProbeOcE)), (5, typeof(ProbeOcF)), (6, typeof(ProbeOcG)), (7, typeof(ProbeOcH))));
-#if !NINO_BENCH_V3
-        ProtobufSubtypes<int>(typeof(ProbeBoxA), typeof(ProbeBoxB), typeof(ProbeBoxC), typeof(ProbeBoxD), typeof(ProbeBoxE), typeof(ProbeBoxF), typeof(ProbeBoxG), typeof(ProbeBoxH));
-        ProtobufSubtypes<(int, long)>(typeof(ProbeTupA), typeof(ProbeTupB), typeof(ProbeTupC), typeof(ProbeTupD), typeof(ProbeTupE), typeof(ProbeTupF), typeof(ProbeTupG), typeof(ProbeTupH));
-        ProtobufSubtypes<(int, string)>(typeof(ProbeStrA), typeof(ProbeStrB), typeof(ProbeStrC), typeof(ProbeStrD), typeof(ProbeStrE), typeof(ProbeStrF), typeof(ProbeStrG), typeof(ProbeStrH));
-        ProtobufSubtypes<(ProbeSealedItem, int)>(typeof(ProbeScA), typeof(ProbeScB), typeof(ProbeScC), typeof(ProbeScD), typeof(ProbeScE), typeof(ProbeScF), typeof(ProbeScG), typeof(ProbeScH));
-        ProtobufSubtypes<(ProbeOpenItem, int)>(typeof(ProbeOcA), typeof(ProbeOcB), typeof(ProbeOcC), typeof(ProbeOcD), typeof(ProbeOcE), typeof(ProbeOcF), typeof(ProbeOcG), typeof(ProbeOcH));
-#endif
         return true;
     }
 
@@ -86,14 +70,6 @@ public partial class GenericPolymorphicTest
         return Enumerable.Range(0, N).Select(_ => create(random.Next(8))).ToArray();
     }
 #if !NINO_BENCH_V3
-
-    /// <summary>protobuf-net's way for a generic base: the subtypes of one closed type, added to its model.</summary>
-    private static void ProtobufSubtypes<T>(params Type[] subtypes)
-    {
-        var meta = RuntimeTypeModel.Default[typeof(ProbeBox<T>)];
-        for (int i = 0; i < subtypes.Length; i++)
-            meta.AddSubType(10 + i, subtypes[i]);
-    }
 
     /// <summary>
     /// Both libraries read back what was written: the values read are written by Nino as the originals are (v3's

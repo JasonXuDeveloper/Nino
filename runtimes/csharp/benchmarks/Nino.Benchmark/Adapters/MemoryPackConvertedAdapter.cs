@@ -1,7 +1,7 @@
 // A BenchGen template (runtimes/csharp/tools/BenchGen), not compiled: MemoryPack's SafeNullable<T> with the copy to and
 // from T? in the timed region, for the cases that time the nullable forms ([BenchCase(NullableForms = true)]): what an
 // application holding T? pays to write MemoryPack's canonical bytes. It reads MemoryPack's bytes, through MemoryPack's
-// buffer; a value with a conversion of its own is written by the class (NullableTest).
+// buffer. SafeNullables and NullableForms provide overloads for the converted values.
 using MemoryPack;
 
 namespace Nino.Benchmark.Adapters;

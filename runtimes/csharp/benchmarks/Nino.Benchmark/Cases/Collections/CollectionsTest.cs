@@ -1,14 +1,15 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Benchmark.Workloads;
 #if !NINO_BENCH_V3
+using System.Collections.ObjectModel;
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Nino.Core;
-using ProtoBuf;
 using P = Nino.Benchmark.Proto;
 #endif
 
@@ -19,7 +20,10 @@ namespace Nino.Benchmark;
 /// Collections of the base class library with 1,000 elements each, serialized to a reused buffer writer and
 /// deserialized into new instances: a list of tuples (packed by Nino, copied with padding by MemoryPack), an array
 /// of key-value pairs, a dictionary of ints, and the hashed, queued, linked, sorted and concurrent collections, whose fast paths depend on
-/// the runtime's collection layouts and on SIMD. Against MemoryPack, MessagePack and protobuf-net. Also a list that
+/// the runtime's collection layouts and on SIMD. Against MemoryPack, MessagePack, protobuf-net and Google.Protobuf
+/// (whose messages know sequences and maps only, so a set, a queue and a list are one message). Also 80 pairs and 80
+/// tuples that each hold a list of 1 to 24 ints (<c>KeyValuePair&lt;int, List&lt;int&gt;&gt;[]</c>,
+/// <c>(int, List&lt;int&gt;)[]</c>), where the inner list's write is inlined below the pair's and the array's. And a list that
 /// holds itself (<see cref="SelfTree"/>, 5,461 lists), which counts the depth at every level: against MemoryPack only
 /// (MessagePack fails to read it back, protobuf-net has no list of lists). And nullable values with every fifth one null
 /// (<c>long?[]</c>, <c>List&lt;int?&gt;</c>, <c>decimal?[]</c> and <c>Vec3?[]</c>, a user's struct of three floats: 16
@@ -45,34 +49,187 @@ namespace Nino.Benchmark;
     Json = "NullableDecimalArray")]
 [BenchCase("NullableVec3s", Quick = true, MemoryPackValue = "{Case}AsSafeNullable", ProtobufValue = "{Case}Protobuf",
     NinoNullableValue = "{Case}AsNinoNullable", NullableForms = true, Proto = "OptionalVec3List", Json = "NullableVec3Array")]
-[BenchCase("TupleList")]
-[BenchCase("KeyValuePairs")]
-[BenchCase("HashSet", Quick = true)]
-[BenchCase("RandomIntSet")]
-[BenchCase("StringSet", Quick = true)]
-[BenchCase("IntDictionary", Quick = true)]
-[BenchCase("Queue")]
-[BenchCase("LinkedList")]
-[BenchCase("SortedSet")]
-[BenchCase("SortedDictionary")]
-[BenchCase("SortedList")]
-[BenchCase("ConcurrentDictionary")]
-[BenchCase("SelfTree", Libraries = "Nino MemoryPack", Builds = "v4",
-    Broken = "LuminPack wrong-read: writes a class derived from List<T> as an object without members, reads back an empty tree")]
+[BenchCase("TupleList", Proto = "IntLongPairList")]
+[BenchCase("DateTimeOffsetTupleList", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("DateTimeOffsetTupleArray", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("DateTimeOffsetTupleDictionary", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("KeyValuePairsOfBlocks", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("KeyValuePairs", Proto = "IntPairList")]
+[BenchCase("HashSet", Quick = true, Proto = "IntList")]
+[BenchCase("RandomIntSet", Proto = "IntList")]
+[BenchCase("StringSet", Quick = true, Proto = "StringList")]
+[BenchCase("IntDictionary", Quick = true, Proto = "IntMap")]
+[BenchCase("Queue", Proto = "IntList")]
+[BenchCase("LinkedList", Proto = "IntList")]
+[BenchCase("SortedSet", Proto = "IntList")]
+[BenchCase("SortedDictionary", Proto = "IntMap")]
+[BenchCase("SortedList", Proto = "IntMap")]
+[BenchCase("ConcurrentDictionary", Proto = "IntMap")]
+[BenchCase("ImmutableArrayStrings", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ImmutableArrayPolymorphic", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ConcurrentStackRaw", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ConcurrentStackStrings", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ConcurrentStackPolymorphic", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ConcurrentStackReferencePairs", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ConcurrentQueue", Builds = "v4", Libraries = "Nino LuminPack MemoryPack", Export = false)]
+[BenchCase("ConcurrentBag", Builds = "v4", Libraries = "Nino LuminPack MemoryPack", Export = false)]
+[BenchCase("SortedListMixed", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SortedListIntLong", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SortedListLongInt", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("PriorityQueueMixed", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("PriorityQueueStrings", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SortedDictionaryPolymorphic", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ConcurrentDictionaryPolymorphic", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ImmutableDictionaryPolymorphic", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("MixedPairsPolymorphicKey", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("MixedPairsStringManaged", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("MixedPairsStringSealed", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("MixedPairsNullableRaw", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("FlatEntriesManagedSet", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("FlatEntriesSealedSet", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("FlatEntriesManagedMap", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ManagedSlotsList", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ManagedSlotsMap", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("NullableManagedStructDictionary", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("ManagedSlotsArrayRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true)]
+[BenchCase("ManagedSlotsListRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true)]
+[BenchCase("ManagedSlotsMapRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true)]
+[BenchCase("ManagedSlotsSetRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true)]
+[BenchCase("ManagedSlotsRawMapRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true)]
+[BenchCase("ObservableCollectionRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("ObservableClassRefill", Builds = "v4", Libraries = "Nino LuminPack MemoryPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("SortedListStringRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("StringListRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("StringIntDictionaryRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true)]
+[BenchCase("HashSetRefill", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false, InPlace = true, DeserializeOnly = true, Value = "HashSet")]
+[BenchCase("DirectSequenceQueueSmall", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("DirectSequenceStackSmall", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("DirectSequenceBagSmall", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("SelfTree", Libraries = "Nino MemoryPack", Builds = "v4")]
+[BenchCase("JaggedInts", Without = "Protobuf", Builds = "v4", Export = false)]
+[BenchCase("NestedLists", Without = "Protobuf", Builds = "v4", Export = false)]
+[BenchCase("NestedStringLists", Without = "Protobuf", Builds = "v4", Export = false)]
+[BenchCase("DictionaryOfLists", Without = "Protobuf", Builds = "v4", Export = false)]
+[BenchCase("KeyValuePairsOfLists", Proto = "IntListPairList", Export = false)]
+[BenchCase("TuplesOfLists", Proto = "IntListTupleList", Export = false)]
 [BenchClass(Buffer = "1 << 16", Bytes = "{Library}{Case}Bytes", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
-public partial class CollectionsTest : IReadBack
+public partial class CollectionsTest
 {
     private const int N = 1000;
     private static readonly List<(int, long)> TupleList = Enumerable.Range(0, N).Select(i => (i, (long)i * 31)).ToList();
+#if !NINO_BENCH_V3
+    private static readonly int[][] JaggedInts = Enumerable.Range(0, 80)
+        .Select(i => Enumerable.Range(i, i % 24 + 1).ToArray()).ToArray();
+    private static readonly List<List<int>> NestedLists = JaggedInts.Select(items => items.ToList()).ToList();
+    private static readonly List<List<string>> NestedStringLists = JaggedInts
+        .Select(items => items.Select(i => i % 2 == 0 ? "member " + i : "成员 " + i).ToList()).ToList();
+    private static readonly Dictionary<int, List<int>> DictionaryOfLists = NestedLists
+        .Select((items, key) => (key, items)).ToDictionary(pair => pair.key, pair => pair.items);
+
+    private static readonly List<(int, DateTimeOffset)> DateTimeOffsetTupleList = Enumerable.Range(0, N)
+        .Select(i => (i, new DateTimeOffset(637_000_000_000_000_000 + i * 1_000_003L,
+            TimeSpan.FromMinutes((i % 29 - 14) * 30)))).ToList();
+    private static readonly (int, DateTimeOffset)[] DateTimeOffsetTupleArray = DateTimeOffsetTupleList.ToArray();
+    private static readonly Dictionary<int, (int, DateTimeOffset)> DateTimeOffsetTupleDictionary =
+        DateTimeOffsetTupleArray.ToDictionary(item => item.Item1);
+    private static readonly KeyValuePair<int, (int, bool)>[] KeyValuePairsOfBlocks = Enumerable.Range(0, N)
+        .Select(i => new KeyValuePair<int, (int, bool)>(i, (i * 7, i % 3 == 0))).ToArray();
+    private static readonly ImmutableArray<string> ImmutableArrayStrings =
+        Enumerable.Range(0, N).Select(i => "member " + i).ToImmutableArray();
+    private static readonly ImmutableArray<PolymorphicFooBase> ImmutableArrayPolymorphic =
+        Enumerable.Range(0, N).Select<int, PolymorphicFooBase>(i => i % 2 == 0 ? new FooA { Id = i } : new FooB { Id = i })
+            .ToImmutableArray();
+    private static readonly ConcurrentStack<int> ConcurrentStackRaw = new(Enumerable.Range(0, N));
+    private static readonly ConcurrentStack<string> ConcurrentStackStrings = new(ImmutableArrayStrings);
+    private static readonly ConcurrentStack<PolymorphicFooBase> ConcurrentStackPolymorphic = new(ImmutableArrayPolymorphic);
+    private static readonly ConcurrentStack<(string, int)> ConcurrentStackReferencePairs =
+        new(Enumerable.Range(0, N).Select(i => (ImmutableArrayStrings[i], i)));
+    private static readonly ConcurrentQueue<int> ConcurrentQueue = new(Enumerable.Range(0, N));
+    private static readonly ConcurrentBag<int> ConcurrentBag = new(Enumerable.Range(0, N));
+    private static readonly Dictionary<int, PolymorphicFooBase> PolymorphicValues =
+        Enumerable.Range(0, N).ToDictionary(i => i, i => ImmutableArrayPolymorphic[i]);
+    private static readonly SortedDictionary<int, PolymorphicFooBase> SortedDictionaryPolymorphic =
+        new(PolymorphicValues);
+    private static readonly ConcurrentDictionary<int, PolymorphicFooBase> ConcurrentDictionaryPolymorphic =
+        new(PolymorphicValues);
+    private static readonly ImmutableDictionary<int, PolymorphicFooBase> ImmutableDictionaryPolymorphic =
+        ImmutableDictionary.CreateRange(PolymorphicValues);
+    private static readonly Dictionary<PolymorphicFooBase, int> MixedPairsPolymorphicKey =
+        Enumerable.Range(0, N).ToDictionary(i => ImmutableArrayPolymorphic[i], i => i);
+    private static readonly Dictionary<string, ManagedStruct> MixedPairsStringManaged =
+        Enumerable.Range(0, N).ToDictionary(i => ImmutableArrayStrings[i], CreateManagedEntry);
+    private static readonly Dictionary<string, ScatteredItem> MixedPairsStringSealed =
+        Enumerable.Range(0, N).ToDictionary(i => ImmutableArrayStrings[i], i => i % 5 == 0 ? null : CreateSealedEntry(i));
+    private static readonly Dictionary<int, int?> MixedPairsNullableRaw =
+        Enumerable.Range(0, N).ToDictionary(i => i, i => i % 5 == 0 ? (int?)null : i * 31);
+    private static readonly HashSet<ManagedStruct> FlatEntriesManagedSet =
+        CreateSparseSet(CreateManagedEntry);
+    private static readonly HashSet<ScatteredItem> FlatEntriesSealedSet =
+        CreateSparseSet(CreateSealedEntry);
+    private static readonly Dictionary<int, ManagedStruct> FlatEntriesManagedMap =
+        Enumerable.Range(0, N).ToDictionary(i => i, CreateManagedEntry);
+    private static readonly ManagedStruct?[] ManagedSlotsArrayRefill = ManagedStruct.CreateNullableArray(N);
+    private static readonly List<ManagedStruct?> ManagedSlotsList = new(ManagedSlotsArrayRefill);
+    private static readonly Dictionary<int, ManagedStruct?> ManagedSlotsMap =
+        Enumerable.Range(0, N).ToDictionary(i => i, i => ManagedSlotsArrayRefill[i]);
+    private static readonly Dictionary<int, ManagedStruct?> NullableManagedStructDictionary =
+        Enumerable.Range(0, N).ToDictionary(i => i, i => i % 3 == 0 ? (ManagedStruct?)null : CreateManagedEntry(i));
+    private static readonly List<ManagedStruct?> ManagedSlotsListRefill = ManagedSlotsList;
+    private static readonly Dictionary<int, ManagedStruct?> ManagedSlotsMapRefill = ManagedSlotsMap;
+    private static readonly HashSet<ManagedStruct> ManagedSlotsSetRefill = FlatEntriesManagedSet;
+    private static readonly Dictionary<int, int?> ManagedSlotsRawMapRefill = MixedPairsNullableRaw;
+
+    private static readonly ObservableCollection<int> ObservableCollectionRefill = new(Enumerable.Range(0, N));
+    private static readonly ObservableCollection<FixedClass> ObservableClassRefill =
+        new(Enumerable.Range(0, N).Select(i => new FixedClass { Id = i, Ticks = i * 19L }));
+    private static readonly SortedList<int, string> SortedListStringRefill =
+        new(Enumerable.Range(0, 500).ToDictionary(i => i, i => "v" + i.ToString(CultureInfo.InvariantCulture)));
+    private static readonly List<string> StringListRefill = CreateRefillStrings();
+    private static readonly Dictionary<string, int> StringIntDictionaryRefill =
+        Enumerable.Range(0, 500).ToDictionary(i => "k" + i.ToString(CultureInfo.InvariantCulture), i => i);
+
+    private static readonly ConcurrentQueue<int> DirectSequenceQueueSmall = new(Enumerable.Range(0, 24));
+    private static readonly ConcurrentStack<int> DirectSequenceStackSmall = new(Enumerable.Range(0, 24));
+    private static readonly ConcurrentBag<int> DirectSequenceBagSmall = new(Enumerable.Range(0, 24));
+
+    private static ManagedStruct CreateManagedEntry(int i) => new() { Id = i, Name = ImmutableArrayStrings[i] };
+
+    private static List<string> CreateRefillStrings()
+    {
+        int[] lengths = [4, 5, 6, 7, 8, 12, 24, 40];
+        return Enumerable.Range(0, 100)
+            .Select(i => i.ToString("D4", CultureInfo.InvariantCulture).PadRight(lengths[i % lengths.Length], 'x'))
+            .ToList();
+    }
+
+    private static ScatteredItem CreateSealedEntry(int i) =>
+        new() { Id = i, Name = ImmutableArrayStrings[i], Value = i * 31L };
+
+    private static HashSet<T> CreateSparseSet<T>(Func<int, T> create)
+    {
+        var items = Enumerable.Range(0, N).Select(create).ToArray();
+        var set = new HashSet<T>(items);
+        for (int i = 0; i < items.Length; i += 5)
+            set.Remove(items[i]);
+        return set;
+    }
+    private static readonly SortedList<short, long> SortedListMixed =
+        new(Enumerable.Range(0, N).ToDictionary(i => (short)i, i => (long)i * 3001));
+    private static readonly SortedList<int, long> SortedListIntLong =
+        new(Enumerable.Range(0, N).ToDictionary(i => i * 3, i => (long)i << 35));
+    private static readonly SortedList<long, int> SortedListLongInt =
+        new(Enumerable.Range(0, N).ToDictionary(i => (long)i << 35, i => i * 3));
+    private static readonly PriorityQueue<long, float> PriorityQueueMixed =
+        new(Enumerable.Range(0, N).Select(i => ((long)i, (i * 7919 % 1009) * 0.5f)));
+    private static readonly PriorityQueue<string, int> PriorityQueueStrings =
+        new(Enumerable.Range(0, N).Select(i => (ImmutableArrayStrings[i], i * 7919 % 1009)));
+#endif
     private static readonly KeyValuePair<int, int>[] KeyValuePairs = Enumerable.Range(0, N).Select(i => new KeyValuePair<int, int>(i, i * 7)).ToArray();
+    private static readonly KeyValuePair<int, List<int>>[] KeyValuePairsOfLists = Enumerable.Range(0, 80)
+        .Select(i => new KeyValuePair<int, List<int>>(i, Enumerable.Range(i, i % 24 + 1).ToList())).ToArray();
+    private static readonly (int, List<int>)[] TuplesOfLists =
+        KeyValuePairsOfLists.Select(pair => (pair.Key, pair.Value)).ToArray();
     private static readonly HashSet<int> HashSet = new(Enumerable.Range(0, N).Select(i => i * 3));
     // The Go, Rust and TypeScript benchmarks' sets: 1,000 distinct non-negative ints in no order, and "member 0" to
     // "member 999" added in no order (HashSet above holds multiples of 3, added in order).
@@ -105,7 +262,6 @@ public partial class CollectionsTest : IReadBack
     private static readonly Vec3?[] NullableVec3s =
         Enumerable.Range(0, N).Select(i => i % 5 == 0 ? null : (Vec3?)new Vec3 { X = i * 0.5f, Y = i * 1.25f, Z = -i }).ToArray();
 
-
 #if !NINO_BENCH_V3
     private static readonly SelfTree SelfTree = SelfTree.Create(6, 4);
 #endif
@@ -128,38 +284,5 @@ public partial class CollectionsTest : IReadBack
     private static readonly NullableDecimalList NullableDecimalsProtobuf = new() { Items = NullableDecimals };
     private static readonly OptionalVec3List NullableVec3sProtobuf = new() { Items = OptionalVec3.From(NullableVec3s) };
 
-    partial void OnSetup() => ProtoFile.Cases.Check();
-
-    /// <summary>Verify.cs: MemoryPack's SafeNullable collections and Google.Protobuf's messages as the nullable collections.</summary>
-    public object ReadBack(object result, Type model) => result switch
-    {
-        P.NullableLongList => ((NullableLongList)ProtobufModel.ReadBack(result, typeof(NullableLongList))).Items,
-        P.NullableIntList => ((NullableIntList)ProtobufModel.ReadBack(result, typeof(NullableIntList))).Items,
-        P.NullableDecimalList => ((NullableDecimalList)ProtobufModel.ReadBack(result, typeof(NullableDecimalList))).Items,
-        P.OptionalVec3List => OptionalVec3.ToNullable(
-            ((OptionalVec3List)ProtobufModel.ReadBack(result, typeof(OptionalVec3List))).Items),
-        OptionalVec3[] items => OptionalVec3.ToNullable(items),
-        _ => NullableForms.ReadBack(result),
-    };
-
-    // protobuf-net reads the nullable collections through their contracts: the collection they hold.
-    [Benchmark, BenchmarkCategory("NullableLongsDeserialize")]
-    public long?[] ProtobufDeserializeNullableLongs() =>
-        Serializer.Deserialize<NullableLongList>(new ReadOnlySpan<byte>(ProtobufNullableLongsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableIntsDeserialize")]
-    public List<int?> ProtobufDeserializeNullableInts() =>
-        Serializer.Deserialize<NullableIntList>(new ReadOnlySpan<byte>(ProtobufNullableIntsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableDecimalsDeserialize")]
-    public decimal?[] ProtobufDeserializeNullableDecimals() =>
-        Serializer.Deserialize<NullableDecimalList>(new ReadOnlySpan<byte>(ProtobufNullableDecimalsBytes)).Items;
-
-    [Benchmark, BenchmarkCategory("NullableVec3sDeserialize")]
-    public OptionalVec3[] ProtobufDeserializeNullableVec3s() =>
-        Serializer.Deserialize<OptionalVec3List>(new ReadOnlySpan<byte>(ProtobufNullableVec3sBytes)).Items;
-#else
-    /// <summary>Verify.cs: MemoryPack's SafeNullable collections as the nullable collections.</summary>
-    public object ReadBack(object result, Type model) => SafeNullables.ReadBack(result);
 #endif
 }

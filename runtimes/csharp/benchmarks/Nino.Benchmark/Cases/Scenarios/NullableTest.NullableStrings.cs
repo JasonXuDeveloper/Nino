@@ -1,9 +1,5 @@
 using System;
 using System.Linq;
-#if !NINO_BENCH_V3
-using BenchmarkDotNet.Attributes;
-using ProtoBuf;
-#endif
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -24,9 +20,5 @@ public partial class NullableTest
 #if !NINO_BENCH_V3
     private static readonly NullableStringList StringsProtobuf = new() { Items = Strings };
 
-    // protobuf-net reads the strings through its contract: the collection it holds.
-    [Benchmark, BenchmarkCategory("NullableStringsDeserialize")]
-    public string[] ProtobufDeserializeNullableStrings() =>
-        Serializer.Deserialize<NullableStringList>(new ReadOnlySpan<byte>(ProtobufNullableStringsBytes)).Items;
 #endif
 }

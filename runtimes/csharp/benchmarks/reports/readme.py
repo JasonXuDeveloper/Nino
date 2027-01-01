@@ -83,7 +83,8 @@ FORM_NOTE_ZH = ("可空值：MemoryPack 写的是模型里已备好的 SafeNulla
 
 # The libraries whose missing cases are n/a (a bar labelled n/a, a "n/a" cell) rather than left out, once a report
 # has any row of theirs: LuminPack runs every case MemoryPack runs in the classes that declare their cases, and a case
-# it leaves out is one its 1.1.9 cannot run (runtimes/csharp/benchmarks/README.md, LuminPack; #356). MessagePack,
+# it leaves out is one it breaks on (bench-cases.json) or, in an older release, one its 1.1.9 could not run
+# (runtimes/csharp/benchmarks/README.md, LuminPack; #356). MessagePack,
 # protobuf and JSON leave out a case they cannot express: no bar.
 NA = ("LuminPack",)
 NA_NOTE = ("LuminPack n/a: a scenario the suite times through each library's own API, which has no LuminPack form "
@@ -311,11 +312,13 @@ def numbers(v4_path, v3_paths, tag=None):
 # charts alike (nino.docs src/lib/benchmarks.ts). (id, title, Chinese title, classes); CollectionsTest's nullable
 # collections are in "nullable", a case of a class no group names in "others".
 GROUPS = [("workloads", "Real workloads", "真实场景", ["WorkloadTest"]),
-          ("basic", "Basic types and structs", "基础类型与结构体", ["SimpleTest", "FixedSizeTest"]),
+          ("basic", "Basic types and structs", "基础类型与结构体",
+           ["SimpleTest", "FixedSizeTest", "CoverageTopLevelTest", "CoverageModelsTest"]),
           ("polymorphism", "Polymorphism", "多态", ["PolymorphicTest", "GenericPolymorphicTest"]),
-          ("nullable", "Nullable values", "可空值", ["NullableTest"]),
+          ("nullable", "Nullable values", "可空值", ["NullableTest", "CoverageNullablesTest"]),
           ("collections", "Collections and common types", "集合与常用类型",
-           ["CollectionsTest", "CommonTypesTest", "BclTypesTest", "StringsTest", "RawArraysTest"]),
+           ["CollectionsTest", "NonGenericCollectionsTest", "OtherAssemblyTest", "CommonTypesTest", "BclTypesTest",
+            "StringsTest", "RawArraysTest", "CoverageValuesTest", "CoverageMapsTest", "CoverageCollectionsTest"]),
           ("reuse", "Reuse and pooling", "复用与对象池", ["PooledTest", "PooledGraphTest"]),
           ("tracking", "Reference tracking and version tolerance", "引用跟踪与版本容错",
            ["ReferenceTest", "VersionTolerantTest"]),
@@ -530,7 +533,7 @@ def tables(v4, v3, v3_runs, env, tag):
         return time(mean(method)) if method in v4 else "—"
 
     out = {}
-    # Every library the report ran; one of NA without a workload shows n/a there (LuminPack's 1.1.9 runs MediaContent).
+    # Every library the report ran; one of NA without a workload shows n/a there (LuminPack runs MediaContent).
     libraries = [("Nino", "Nino")] + [(o, name) for o, _, name in OTHERS if o not in NA or ran(v4, o)]
     names = [o for o, _ in libraries]
     head = [name for _, name in libraries]

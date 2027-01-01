@@ -10,13 +10,14 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Linq;
-using BenchmarkDotNet.Configs;
+using Google.Protobuf;
 using LuminPack;
 using LuminPack.Utility;
 using MemoryPack;
 using MessagePack;
 using Nino.Core;
 using ProtoBuf;
+using P = Nino.Benchmark.Proto;
 
 namespace Nino.Benchmark;
 
@@ -26,31 +27,40 @@ partial class VersionTolerantTest
     private ArrayBufferWriter<byte> _memoryPackBuffer;
     private ArrayBufferWriter<byte> _messagePackBuffer;
     private MemoryStream _protobufStream;
+    private ArrayBufferWriter<byte> _googleProtobufBuffer;
     private LuminBufferWriter _luminPackBuffer;
 
+    private static readonly P.TolerantClass TolerantClassProto;
     private static readonly byte[] NinoTolerantClassBytes;
     private static readonly byte[] MemoryPackTolerantClassBytes;
     private static readonly byte[] MessagePackTolerantClassBytes;
     private static readonly byte[] ProtobufTolerantClassBytes;
+    private static readonly byte[] GoogleProtobufTolerantClassBytes;
     private static readonly byte[] LuminPackTolerantClassBytes;
+    private static readonly P.TolerantClassList TolerantClassesProto;
     private static readonly byte[] NinoTolerantClassesBytes;
     private static readonly byte[] MemoryPackTolerantClassesBytes;
     private static readonly byte[] MessagePackTolerantClassesBytes;
     private static readonly byte[] ProtobufTolerantClassesBytes;
+    private static readonly byte[] GoogleProtobufTolerantClassesBytes;
     private static readonly byte[] LuminPackTolerantClassesBytes;
 
     static VersionTolerantTest()
     {
+        TolerantClassProto = P.TolerantClass.Parser.ParseFrom(ProtobufModel.Serialize(TolerantClass));
         NinoTolerantClassBytes = NinoSerializer.Serialize(TolerantClass);
         MemoryPackTolerantClassBytes = MemoryPackSerializer.Serialize(TolerantClass);
         MessagePackTolerantClassBytes = MessagePackSerializer.Serialize(TolerantClass);
         ProtobufTolerantClassBytes = ProtobufModel.Serialize(TolerantClass);
+        GoogleProtobufTolerantClassBytes = TolerantClassProto.ToByteArray();
         LuminPackTolerantClassBytes = LuminPackBuffers.Bytes(TolerantClass, (v, w) => LuminPackSerializer.Serialize(v, w));
 
+        TolerantClassesProto = P.TolerantClassList.Parser.ParseFrom(ProtobufModel.Serialize(TolerantClasses));
         NinoTolerantClassesBytes = NinoSerializer.Serialize(TolerantClasses);
         MemoryPackTolerantClassesBytes = MemoryPackSerializer.Serialize(TolerantClasses);
         MessagePackTolerantClassesBytes = MessagePackSerializer.Serialize(TolerantClasses);
         ProtobufTolerantClassesBytes = ProtobufModel.Serialize(TolerantClasses);
+        GoogleProtobufTolerantClassesBytes = TolerantClassesProto.ToByteArray();
         LuminPackTolerantClassesBytes = LuminPackBuffers.Bytes(TolerantClasses, (v, w) => LuminPackSerializer.Serialize(v, w));
 
         BenchmarkPayloadRegistry.Register(nameof(NinoSerializeTolerantClass), NinoTolerantClassBytes);
@@ -65,6 +75,9 @@ partial class VersionTolerantTest
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeTolerantClass), ProtobufTolerantClassBytes);
         BenchmarkPayloadRegistry.Register(nameof(ProtobufSerializeTolerantClasses), ProtobufTolerantClassesBytes);
 
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeTolerantClass), GoogleProtobufTolerantClassBytes);
+        BenchmarkPayloadRegistry.Register(nameof(GoogleProtobufSerializeTolerantClasses), GoogleProtobufTolerantClassesBytes);
+
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeTolerantClass), LuminPackTolerantClassBytes);
         BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeTolerantClasses), LuminPackTolerantClassesBytes);
     }
@@ -77,6 +90,7 @@ partial class VersionTolerantTest
         _memoryPackBuffer = new ArrayBufferWriter<byte>(320 * 1024);
         _messagePackBuffer = new ArrayBufferWriter<byte>(320 * 1024);
         _protobufStream = new MemoryStream(320 * 1024);
+        _googleProtobufBuffer = new ArrayBufferWriter<byte>(320 * 1024);
         _luminPackBuffer = LuminPackBuffers.Rent();
     }
 
@@ -116,9 +130,17 @@ partial class VersionTolerantTest
     }
 
     [Benchmark, BenchmarkCategory("TolerantClassSerialize")]
+    public int GoogleProtobufSerializeTolerantClass()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        TolerantClassProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("TolerantClassSerialize")]
     public int LuminPackSerializeTolerantClass()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(TolerantClass, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -156,9 +178,17 @@ partial class VersionTolerantTest
     }
 
     [Benchmark, BenchmarkCategory("TolerantClassesSerialize")]
+    public int GoogleProtobufSerializeTolerantClasses()
+    {
+        _googleProtobufBuffer.ResetWrittenCount();
+        TolerantClassesProto.WriteTo(_googleProtobufBuffer);
+        return _googleProtobufBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("TolerantClassesSerialize")]
     public int LuminPackSerializeTolerantClasses()
     {
-        _luminPackBuffer.ResetCore();
+        _luminPackBuffer.ResetForReuse();
         LuminPackSerializer.Serialize(TolerantClasses, _luminPackBuffer);
         return _luminPackBuffer.CurrentIndex;
     }
@@ -185,6 +215,12 @@ partial class VersionTolerantTest
     public TolerantClass ProtobufDeserializeTolerantClass()
     {
         return Serializer.Deserialize<TolerantClass>(new ReadOnlySpan<byte>(ProtobufTolerantClassBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("TolerantClassDeserialize")]
+    public P.TolerantClass GoogleProtobufDeserializeTolerantClass()
+    {
+        return P.TolerantClass.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufTolerantClassBytes));
     }
 
     [Benchmark, BenchmarkCategory("TolerantClassDeserialize")]
@@ -220,6 +256,12 @@ partial class VersionTolerantTest
     }
 
     [Benchmark, BenchmarkCategory("TolerantClassesDeserialize")]
+    public P.TolerantClassList GoogleProtobufDeserializeTolerantClasses()
+    {
+        return P.TolerantClassList.Parser.ParseFrom(new ReadOnlySpan<byte>(GoogleProtobufTolerantClassesBytes));
+    }
+
+    [Benchmark, BenchmarkCategory("TolerantClassesDeserialize")]
     public TolerantClass[] LuminPackDeserializeTolerantClasses()
     {
         TolerantClass[] result = default;
@@ -230,7 +272,6 @@ partial class VersionTolerantTest
 #else
 using System.Buffers;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using Nino.Core;
 

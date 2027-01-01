@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -17,9 +18,8 @@ namespace Nino.Benchmark;
 /// every case twice (the second call on reused buffers and targets), and checks that
 ///  - each serialize case writes as many bytes as its Payload column says (the byte[] API's length);
 ///  - every case of a category that returns a value returns one deep-equal to the baseline's: Nino, MemoryPack,
-///    MessagePack, protobuf-net, System.Text.Json and LuminPack read back the same data, new or in place; a class that
-///    reads into other types (Google.Protobuf's messages) turns them into the baseline's type first
-///    (<see cref="IReadBack"/>).
+///    MessagePack, protobuf-net, System.Text.Json and LuminPack read back the same data, new or in place; the check
+///    converts Google.Protobuf messages and nullable wrappers before comparing the data.
 /// </summary>
 public static class Verify
 {
@@ -60,8 +60,13 @@ public static class Verify
             object result;
             try
             {
-                method.Invoke(bench, null);
-                result = method.Invoke(bench, null);
+                if (method.GetCustomAttribute<RefillCaseAttribute>() is { } refill)
+                    result = VerifyRefill(type, bench, method, refill, name);
+                else
+                {
+                    method.Invoke(bench, null);
+                    result = method.Invoke(bench, null);
+                }
             }
             catch (TargetInvocationException e)
             {
@@ -78,7 +83,7 @@ public static class Verify
             }
 
             // Pooled cases return a member of a value already back in the pool.
-            if (method.ReturnType == typeof(int)) continue;
+            if (method.ReturnType == typeof(int) && (type == typeof(PooledTest) || type == typeof(PooledGraphTest))) continue;
             if (expectedFrom == null)
             {
                 (expected, expectedFrom) = (result, method.Name);
@@ -86,9 +91,27 @@ public static class Verify
                 continue;
             }
 
-            if (bench is IReadBack readBack) result = readBack.ReadBack(result, expected?.GetType() ?? method.ReturnType);
+#if !NINO_BENCH_V3
+            result = ProtobufModel.ReadBack(result, expected?.GetType() ?? method.ReturnType);
+#endif
             Check($"{name} reads what {expectedFrom} reads", Same(expected, result, new HashSet<(object, object)>()));
         }
+    }
+
+    private static object VerifyRefill(Type type, object bench, MethodInfo method, RefillCaseAttribute refill, string name)
+    {
+        const BindingFlags fields = BindingFlags.Public | BindingFlags.NonPublic;
+        var target = type.GetField(refill.Target, fields | BindingFlags.Instance)!.GetValue(bench);
+        var expected = type.GetField(refill.Value, fields | BindingFlags.Static)!.GetValue(null);
+        object result = null;
+        for (int call = 1; call <= 2; call++)
+        {
+            result = method.Invoke(bench, null);
+            Check($"{name} keeps its target on call {call}", target != null && ReferenceEquals(target, result));
+            Check($"{name} refills its target on call {call}", Same(expected, result, new HashSet<(object, object)>()));
+        }
+
+        return result;
     }
 
     private static void Check(string what, bool ok)
@@ -101,6 +124,8 @@ public static class Verify
 
     private static bool Same(object a, object b, HashSet<(object, object)> seen)
     {
+        a = Normalize(a);
+        b = Normalize(b);
         if (a == null || b == null) return a == null && b == null;
         var type = a.GetType();
         if (!type.IsValueType && !seen.Add((a, b))) return true; // a cycle: compared on the way in
@@ -113,15 +138,15 @@ public static class Verify
                 return b is DateTime u && (t.ToUniversalTime() == u.ToUniversalTime() ||
                                            t.Kind == DateTimeKind.Unspecified && t.Ticks == u.Ticks);
             case StringBuilder s: return b is StringBuilder c && s.ToString() == c.ToString();
+            // The integer bag case preserves multiplicity. Its enumeration order depends on how it was filled.
+            case ConcurrentBag<int> bag:
+                return b is ConcurrentBag<int> other && bag.OrderBy(i => i).SequenceEqual(other.OrderBy(i => i));
             case string or Uri or Version: return a.Equals(b);
         }
 
-        var unwrapped = Unwrap(a);
-        if (unwrapped != null) return Same(unwrapped, Unwrap(b), seen);
         if (Grouping(type) is { } key && !Same(key.GetValue(a), Grouping(b.GetType())?.GetValue(b), seen)) return false;
         if (a is IDictionary da)
-            return b is IDictionary db && da.Count == db.Count &&
-                   da.Keys.Cast<object>().All(k => db.Contains(k) && Same(da[k], db[k], seen));
+            return b is IDictionary db && SameDictionary(da, db, seen);
         if (a is IEnumerable ea)
         {
             if (b is not IEnumerable eb) return false;
@@ -144,11 +169,36 @@ public static class Verify
         return true;
     }
 
-    /// <summary>The elements of a memory or a sequence, the value of a <c>Lazy</c>: null for anything else.</summary>
-    private static object Unwrap(object value)
+    private static bool SameDictionary(IDictionary first, IDictionary second, HashSet<(object, object)> seen)
     {
+        if (first.Count != second.Count) return false;
+        if (first.Keys.Cast<object>().All(second.Contains))
+            return first.Keys.Cast<object>().All(key => Same(first[key], second[key], seen));
+
+        // A read can recreate a key with reference equality. Match each serialized entry exactly once by value.
+        var remaining = new List<DictionaryEntry>(second.Count);
+        foreach (DictionaryEntry entry in second) remaining.Add(entry);
+        foreach (DictionaryEntry entry in first)
+        {
+            int match = remaining.FindIndex(other =>
+            {
+                var candidate = new HashSet<(object, object)>(seen);
+                return Same(entry.Key, other.Key, candidate) && Same(entry.Value, other.Value, candidate);
+            });
+            if (match < 0) return false;
+            remaining.RemoveAt(match);
+        }
+        return true;
+    }
+
+    /// <summary>The underlying value of a nullable wrapper, memory, sequence or lazy value.</summary>
+    private static object Normalize(object value)
+    {
+        if (value == null) return null;
         var type = value.GetType();
-        if (!type.IsGenericType) return null;
+        if (type.GetMethod("ToNullable", BindingFlags.Instance | BindingFlags.Public, Type.EmptyTypes) is { } toNullable)
+            return toNullable.Invoke(value, null);
+        if (!type.IsGenericType) return value;
         var definition = type.GetGenericTypeDefinition();
         if (definition == typeof(Lazy<>)) return type.GetProperty("Value")!.GetValue(value);
         if (definition == typeof(Memory<>) || definition == typeof(ReadOnlyMemory<>))
@@ -156,7 +206,7 @@ public static class Verify
         if (definition == typeof(ReadOnlySequence<>))
             return typeof(BuffersExtensions).GetMethod(nameof(BuffersExtensions.ToArray))!
                 .MakeGenericMethod(type.GetGenericArguments()).Invoke(null, [value]);
-        return null;
+        return value;
     }
 
     private static PropertyInfo Grouping(Type type) => type.GetInterfaces()
@@ -171,16 +221,15 @@ public static class Verify
     }
 }
 
-/// <summary>
-/// A benchmark class whose cases read into types of their own: <see cref="ReadBack"/> turns such a result into the
-/// baseline's <paramref name="model"/> type (outside the timed region), and returns any other result as it is.
-/// </summary>
-public interface IReadBack
-{
-    object ReadBack(object result, Type model);
-}
-
 /// <summary>A baseline case whose value is null (NullableTest's NullableObject): Verify then checks that every other
 /// library reads null too, instead of failing the baseline for returning none.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class ReadsNullAttribute : Attribute;
+
+/// <summary>An in-place read-only benchmark whose target and source value Verify checks on successive calls.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class RefillCaseAttribute(string target, string value) : Attribute
+{
+    public string Target { get; } = target;
+    public string Value { get; } = value;
+}

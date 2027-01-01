@@ -1,10 +1,14 @@
 using System;
 using System.Buffers;
 using System.IO;
-using BenchmarkDotNet.Configs;
 using MemoryPack;
 using MessagePack;
+#if !NINO_BENCH_V3
+using LuminPack;
+using LuminPack.Utility;
 using Nino.Core;
+using System.Collections.Generic;
+#endif
 using ProtoBuf;
 
 #nullable disable
@@ -20,14 +24,7 @@ namespace Nino.Benchmark;
 /// order show what the hardware prefetcher does alone, and 8,192 of them in order, written again and again, stay in
 /// the cache. Against MemoryPack, MessagePack and protobuf-net.
 /// </summary>
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public class ScatteredTest
 {
     private const int Count = 1_000_000;
@@ -41,12 +38,62 @@ public class ScatteredTest
     private static readonly byte[] NinoItems;
     private static readonly byte[] MemoryPackItems;
 
+#if !NINO_BENCH_V3
+    private const int LuminCapacity = Count * 48;
+    private LuminBufferWriter _luminBuffer;
+    private Shape[] _memoryPackShapeTarget, _luminShapeTarget;
+    private ScatteredItem[] _luminItemTarget;
+
+    private static class LuminReadPayloads
+    {
+        internal static readonly byte[] ItemsBytes = LuminPackBuffers.Bytes(Items,
+            (value, writer) => LuminPackSerializer.Serialize(value, writer), LuminCapacity);
+        internal static readonly byte[] ShapesBytes = LuminPackBuffers.Bytes(ScatteredShapes,
+            (value, writer) => LuminPackSerializer.Serialize(value, writer), LuminCapacity);
+    }
+
     private ScatteredItem[] _ninoTarget;
+    private Shape[] _shapeTarget;
+
+    private static class ShapePayload
+    {
+        internal static readonly byte[] Bytes = NinoSerializer.Serialize(ScatteredShapes);
+    }
+
+    private static class LinkedShapeInput
+    {
+        internal static readonly LinkedList<Shape> Shapes = new(ScatteredShapes);
+    }
+
+    private static class SetShapeInput
+    {
+        internal static readonly HashSet<Shape> Shapes = new(ScatteredShapes);
+    }
+
+    private static class MapShapeInput
+    {
+        internal static readonly Dictionary<int, Shape> Shapes = Make();
+
+        private static Dictionary<int, Shape> Make()
+        {
+            var dictionary = new Dictionary<int, Shape>(Count);
+            for (int i = 0; i < Count; i++)
+                dictionary.Add(i, ScatteredShapes[i]);
+            return dictionary;
+        }
+    }
+#endif
     private ScatteredItem[] _memoryPackTarget;
+#if NINO_BENCH_V3
+    private ArrayBufferWriter<byte> _ninoBuffer;
+#else
     private NinoArrayBufferWriter _ninoBuffer;
+#endif
     private ArrayBufferWriter<byte> _memoryPackBuffer;
+#if !NINO_BENCH_V3
     private ArrayBufferWriter<byte> _messagePackBuffer;
     private MemoryStream _protobufStream;
+#endif
 
     static ScatteredTest()
     {
@@ -69,9 +116,23 @@ public class ScatteredTest
             Items[i].Name = "item " + i;
         random.Shuffle(Items);
 
+#if NINO_BENCH_V3
+        NinoItems = NinoGen.Serializer.Serialize(Items);
+#else
         NinoItems = NinoSerializer.Serialize(Items);
+#endif
         MemoryPackItems = MemoryPackSerializer.Serialize(Items);
 
+#if NINO_BENCH_V3
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeScatteredShapes), NinoGen.Serializer.Serialize(ScatteredShapes).Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeScatteredShapes), MemoryPackSerializer.Serialize(ScatteredShapes).Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeInOrderShapes), NinoGen.Serializer.Serialize(InOrderShapes).Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeInOrderShapes), MemoryPackSerializer.Serialize(InOrderShapes).Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeHotShapes), NinoGen.Serializer.Serialize(HotShapes).Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeHotShapes), MemoryPackSerializer.Serialize(HotShapes).Length);
+        BenchmarkPayloadRegistry.Register(nameof(NinoSerializeScatteredItems), NinoItems.Length);
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeScatteredItems), MemoryPackItems.Length);
+#else
         Register(ScatteredShapes, nameof(NinoSerializeScatteredShapes), nameof(MemoryPackSerializeScatteredShapes),
             nameof(MessagePackSerializeScatteredShapes), nameof(ProtobufSerializeScatteredShapes));
         Register(InOrderShapes, nameof(NinoSerializeInOrderShapes), nameof(MemoryPackSerializeInOrderShapes),
@@ -80,8 +141,129 @@ public class ScatteredTest
             nameof(MessagePackSerializeHotShapes), nameof(ProtobufSerializeHotShapes));
         Register(Items, nameof(NinoSerializeScatteredItems), nameof(MemoryPackSerializeScatteredItems),
             nameof(MessagePackSerializeScatteredItems), nameof(ProtobufSerializeScatteredItems));
+#endif
     }
 
+#if !NINO_BENCH_V3
+
+    [Benchmark, BenchmarkCategory("ScatteredShapesSerialize")]
+    public int LuminPackSerializeScatteredShapes()
+    {
+        _luminBuffer ??= LuminPackBuffers.Rent(LuminCapacity);
+        _luminBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(ScatteredShapes, _luminBuffer);
+        return _luminBuffer.CurrentIndex;
+    }
+
+    [Benchmark, BenchmarkCategory("InOrderShapesSerialize")]
+    public int LuminPackSerializeInOrderShapes()
+    {
+        _luminBuffer ??= LuminPackBuffers.Rent(LuminCapacity);
+        _luminBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(InOrderShapes, _luminBuffer);
+        return _luminBuffer.CurrentIndex;
+    }
+
+    [Benchmark, BenchmarkCategory("HotShapesSerialize")]
+    public int LuminPackSerializeHotShapes()
+    {
+        _luminBuffer ??= LuminPackBuffers.Rent(LuminCapacity);
+        _luminBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(HotShapes, _luminBuffer);
+        return _luminBuffer.CurrentIndex;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredItemsSerialize")]
+    public int LuminPackSerializeScatteredItems()
+    {
+        _luminBuffer ??= LuminPackBuffers.Rent(LuminCapacity);
+        _luminBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(Items, _luminBuffer);
+        return _luminBuffer.CurrentIndex;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredLinkedShapesSerialize")]
+    public int LuminPackSerializeScatteredLinkedShapes()
+    {
+        _luminBuffer ??= LuminPackBuffers.Rent(LuminCapacity);
+        _luminBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(LinkedShapeInput.Shapes, _luminBuffer);
+        return _luminBuffer.CurrentIndex;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredShapeSetSerialize")]
+    public int LuminPackSerializeScatteredShapeSet()
+    {
+        _luminBuffer ??= LuminPackBuffers.Rent(LuminCapacity);
+        _luminBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(SetShapeInput.Shapes, _luminBuffer);
+        return _luminBuffer.CurrentIndex;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredShapeMapSerialize")]
+    public int LuminPackSerializeScatteredShapeMap()
+    {
+        _luminBuffer ??= LuminPackBuffers.Rent(LuminCapacity);
+        _luminBuffer.ResetForReuse();
+        LuminPackSerializer.Serialize(MapShapeInput.Shapes, _luminBuffer);
+        return _luminBuffer.CurrentIndex;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredLinkedShapesSerialize")]
+    public int MemoryPackSerializeScatteredLinkedShapes()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, LinkedShapeInput.Shapes);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredShapeSetSerialize")]
+    public int MemoryPackSerializeScatteredShapeSet()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, SetShapeInput.Shapes);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredShapeMapSerialize")]
+    public int MemoryPackSerializeScatteredShapeMap()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, MapShapeInput.Shapes);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredItemsDeserializeInto")]
+    public ScatteredItem[] LuminPackDeserializeScatteredItemsInto()
+    {
+        _luminItemTarget ??= Targets(3);
+        LuminPackSerializer.Deserialize(LuminReadPayloads.ItemsBytes, ref _luminItemTarget);
+        return _luminItemTarget;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredShapesDeserializeInto")]
+    public Shape[] LuminPackDeserializeScatteredShapesInto()
+    {
+        _luminShapeTarget ??= MakeShapeTarget();
+        LuminPackSerializer.Deserialize(LuminReadPayloads.ShapesBytes, ref _luminShapeTarget);
+        return _luminShapeTarget;
+    }
+
+    private static class MemoryPackShapePayload
+    {
+        internal static readonly byte[] Bytes = MemoryPackSerializer.Serialize(ScatteredShapes);
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredShapesDeserializeInto")]
+    public Shape[] MemoryPackDeserializeScatteredShapesInto()
+    {
+        _memoryPackShapeTarget ??= MakeShapeTarget();
+        MemoryPackSerializer.Deserialize(MemoryPackShapePayload.Bytes, ref _memoryPackShapeTarget);
+        return _memoryPackShapeTarget;
+    }
+#endif
+
+#if !NINO_BENCH_V3
     private static void Register<T>(T[] value, string nino, string memoryPack, string messagePack, string protobuf)
     {
         BenchmarkPayloadRegistry.Register(nino, NinoSerializer.Serialize(value).Length);
@@ -89,15 +271,32 @@ public class ScatteredTest
         BenchmarkPayloadRegistry.Register(messagePack, MessagePackSerializer.Serialize(value).Length);
         BenchmarkPayloadRegistry.Register(protobuf, ProtobufModel.Serialize(value).Length);
     }
+#endif
 
     [GlobalSetup]
     public void Setup()
     {
+#if NINO_BENCH_V3
+        _ninoBuffer = new ArrayBufferWriter<byte>(Count * 32);
+#else
         _ninoBuffer = new NinoArrayBufferWriter(Count * 32);
+#endif
         _memoryPackBuffer = new ArrayBufferWriter<byte>(Count * 32);
+#if !NINO_BENCH_V3
         _messagePackBuffer = new ArrayBufferWriter<byte>(Count * 32);
         _protobufStream = new MemoryStream(Count * 32);
         _ninoTarget = Targets(1);
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeScatteredShapes), LuminPackSerializeScatteredShapes());
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeInOrderShapes), LuminPackSerializeInOrderShapes());
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeHotShapes), LuminPackSerializeHotShapes());
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeScatteredItems), LuminPackSerializeScatteredItems());
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeScatteredLinkedShapes), LuminPackSerializeScatteredLinkedShapes());
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeScatteredShapeSet), LuminPackSerializeScatteredShapeSet());
+        BenchmarkPayloadRegistry.Register(nameof(LuminPackSerializeScatteredShapeMap), LuminPackSerializeScatteredShapeMap());
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeScatteredLinkedShapes), MemoryPackSerializeScatteredLinkedShapes());
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeScatteredShapeSet), MemoryPackSerializeScatteredShapeSet());
+        BenchmarkPayloadRegistry.Register(nameof(MemoryPackSerializeScatteredShapeMap), MemoryPackSerializeScatteredShapeMap());
+#endif
         _memoryPackTarget = Targets(2);
     }
 
@@ -115,9 +314,54 @@ public class ScatteredTest
     public int NinoSerializeScatteredShapes()
     {
         _ninoBuffer.ResetWrittenCount();
+#if NINO_BENCH_V3
+        NinoGen.Serializer.Serialize(ScatteredShapes, _ninoBuffer);
+#else
         NinoSerializer.Serialize(ScatteredShapes, _ninoBuffer);
+#endif
         return _ninoBuffer.WrittenCount;
     }
+
+#if !NINO_BENCH_V3
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredLinkedShapesSerialize")]
+    public int NinoSerializeScatteredLinkedShapes()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(LinkedShapeInput.Shapes, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredShapeSetSerialize")]
+    public int NinoSerializeScatteredShapeSet()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(SetShapeInput.Shapes, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredShapeMapSerialize")]
+    public int NinoSerializeScatteredShapeMap()
+    {
+        _ninoBuffer.ResetWrittenCount();
+        NinoSerializer.Serialize(MapShapeInput.Shapes, _ninoBuffer);
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredShapesDeserializeInto")]
+    public Shape[] NinoDeserializeScatteredShapesInto()
+    {
+        _shapeTarget ??= MakeShapeTarget();
+        NinoDeserializer.Deserialize(ShapePayload.Bytes, ref _shapeTarget);
+        return _shapeTarget;
+    }
+
+    private static Shape[] MakeShapeTarget()
+    {
+        var shapes = Array.ConvertAll(InOrderShapes, static shape => shape is Circle ? (Shape)new Circle() : new Rect());
+        new Random(20240607).Shuffle(shapes);
+        return shapes;
+    }
+#endif
 
     [Benchmark, BenchmarkCategory("ScatteredShapesSerialize")]
     public int MemoryPackSerializeScatteredShapes()
@@ -127,6 +371,87 @@ public class ScatteredTest
         return _memoryPackBuffer.WrittenCount;
     }
 
+    [Benchmark(Baseline = true), BenchmarkCategory("InOrderShapesSerialize")]
+    public int NinoSerializeInOrderShapes()
+    {
+        _ninoBuffer.ResetWrittenCount();
+#if NINO_BENCH_V3
+        NinoGen.Serializer.Serialize(InOrderShapes, _ninoBuffer);
+#else
+        NinoSerializer.Serialize(InOrderShapes, _ninoBuffer);
+#endif
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("InOrderShapesSerialize")]
+    public int MemoryPackSerializeInOrderShapes()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, InOrderShapes);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("HotShapesSerialize")]
+    public int NinoSerializeHotShapes()
+    {
+        _ninoBuffer.ResetWrittenCount();
+#if NINO_BENCH_V3
+        NinoGen.Serializer.Serialize(HotShapes, _ninoBuffer);
+#else
+        NinoSerializer.Serialize(HotShapes, _ninoBuffer);
+#endif
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("HotShapesSerialize")]
+    public int MemoryPackSerializeHotShapes()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, HotShapes);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredItemsSerialize")]
+    public int NinoSerializeScatteredItems()
+    {
+        _ninoBuffer.ResetWrittenCount();
+#if NINO_BENCH_V3
+        NinoGen.Serializer.Serialize(Items, _ninoBuffer);
+#else
+        NinoSerializer.Serialize(Items, _ninoBuffer);
+#endif
+        return _ninoBuffer.WrittenCount;
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredItemsSerialize")]
+    public int MemoryPackSerializeScatteredItems()
+    {
+        _memoryPackBuffer.ResetWrittenCount();
+        MemoryPackSerializer.Serialize(_memoryPackBuffer, Items);
+        return _memoryPackBuffer.WrittenCount;
+    }
+
+    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredItemsDeserializeInto")]
+    public ScatteredItem[] NinoDeserializeScatteredItemsInto()
+    {
+#if NINO_BENCH_V3
+        // A new array and new items: v3 has no overload that reads into an existing array or [NinoType] object.
+        NinoGen.Deserializer.Deserialize(NinoItems, out ScatteredItem[] ret);
+        return ret;
+#else
+        NinoDeserializer.Deserialize(NinoItems, ref _ninoTarget);
+        return _ninoTarget;
+#endif
+    }
+
+    [Benchmark, BenchmarkCategory("ScatteredItemsDeserializeInto")]
+    public ScatteredItem[] MemoryPackDeserializeScatteredItemsInto()
+    {
+        MemoryPackSerializer.Deserialize(MemoryPackItems, ref _memoryPackTarget);
+        return _memoryPackTarget;
+    }
+
+#if !NINO_BENCH_V3
     [Benchmark, BenchmarkCategory("ScatteredShapesSerialize")]
     public int MessagePackSerializeScatteredShapes()
     {
@@ -141,22 +466,6 @@ public class ScatteredTest
         _protobufStream.SetLength(0);
         Serializer.Serialize(_protobufStream, ScatteredShapes);
         return (int)_protobufStream.Length;
-    }
-
-    [Benchmark(Baseline = true), BenchmarkCategory("InOrderShapesSerialize")]
-    public int NinoSerializeInOrderShapes()
-    {
-        _ninoBuffer.ResetWrittenCount();
-        NinoSerializer.Serialize(InOrderShapes, _ninoBuffer);
-        return _ninoBuffer.WrittenCount;
-    }
-
-    [Benchmark, BenchmarkCategory("InOrderShapesSerialize")]
-    public int MemoryPackSerializeInOrderShapes()
-    {
-        _memoryPackBuffer.ResetWrittenCount();
-        MemoryPackSerializer.Serialize(_memoryPackBuffer, InOrderShapes);
-        return _memoryPackBuffer.WrittenCount;
     }
 
     [Benchmark, BenchmarkCategory("InOrderShapesSerialize")]
@@ -175,22 +484,6 @@ public class ScatteredTest
         return (int)_protobufStream.Length;
     }
 
-    [Benchmark(Baseline = true), BenchmarkCategory("HotShapesSerialize")]
-    public int NinoSerializeHotShapes()
-    {
-        _ninoBuffer.ResetWrittenCount();
-        NinoSerializer.Serialize(HotShapes, _ninoBuffer);
-        return _ninoBuffer.WrittenCount;
-    }
-
-    [Benchmark, BenchmarkCategory("HotShapesSerialize")]
-    public int MemoryPackSerializeHotShapes()
-    {
-        _memoryPackBuffer.ResetWrittenCount();
-        MemoryPackSerializer.Serialize(_memoryPackBuffer, HotShapes);
-        return _memoryPackBuffer.WrittenCount;
-    }
-
     [Benchmark, BenchmarkCategory("HotShapesSerialize")]
     public int MessagePackSerializeHotShapes()
     {
@@ -205,22 +498,6 @@ public class ScatteredTest
         _protobufStream.SetLength(0);
         Serializer.Serialize(_protobufStream, HotShapes);
         return (int)_protobufStream.Length;
-    }
-
-    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredItemsSerialize")]
-    public int NinoSerializeScatteredItems()
-    {
-        _ninoBuffer.ResetWrittenCount();
-        NinoSerializer.Serialize(Items, _ninoBuffer);
-        return _ninoBuffer.WrittenCount;
-    }
-
-    [Benchmark, BenchmarkCategory("ScatteredItemsSerialize")]
-    public int MemoryPackSerializeScatteredItems()
-    {
-        _memoryPackBuffer.ResetWrittenCount();
-        MemoryPackSerializer.Serialize(_memoryPackBuffer, Items);
-        return _memoryPackBuffer.WrittenCount;
     }
 
     [Benchmark, BenchmarkCategory("ScatteredItemsSerialize")]
@@ -238,18 +515,5 @@ public class ScatteredTest
         Serializer.Serialize(_protobufStream, Items);
         return (int)_protobufStream.Length;
     }
-
-    [Benchmark(Baseline = true), BenchmarkCategory("ScatteredItemsDeserializeInto")]
-    public ScatteredItem[] NinoDeserializeScatteredItemsInto()
-    {
-        NinoDeserializer.Deserialize(NinoItems, ref _ninoTarget);
-        return _ninoTarget;
-    }
-
-    [Benchmark, BenchmarkCategory("ScatteredItemsDeserializeInto")]
-    public ScatteredItem[] MemoryPackDeserializeScatteredItemsInto()
-    {
-        MemoryPackSerializer.Deserialize(MemoryPackItems, ref _memoryPackTarget);
-        return _memoryPackTarget;
-    }
+#endif
 }

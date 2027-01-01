@@ -1,8 +1,8 @@
 using System;
 using System.Linq;
-using BenchmarkDotNet.Configs;
 #if !NINO_BENCH_V3
 using Nino.Core;
+using P = Nino.Benchmark.Proto;
 #endif
 
 #nullable disable
@@ -12,25 +12,24 @@ namespace Nino.Benchmark;
 /// Types of fixed size (<see cref="NinoSerializer.GetFixedSize{T}"/> is not -1): <c>Serialize(value)</c> returns a new
 /// <c>byte[]</c> allocated at exactly that size and writes the value straight into it, with no scratch buffer, writer
 /// or copy. Measured through the <c>byte[]</c> APIs of both serializers (the allocation of the result is part of every
-/// serialize call), plus an array of 100 of the classes, whose length varies and which takes the regular path.
-/// MessagePack through its <c>byte[]</c> API too; protobuf-net has none, so it writes to a reused stream and copies
-/// the result into a new array of its size.
+/// serialize call), plus an array of 100 of the classes, whose length varies and which takes the regular path, and
+/// single values made of fixed items, for which it returns -1: a tuple, a tuple object, a DateTimeOffset and a closed
+/// generic struct.
+/// MessagePack and Google.Protobuf through their <c>byte[]</c> APIs too; protobuf-net has none, so it writes to a
+/// reused stream and copies the result into a new array of its size.
 /// The timed methods are FixedSizeTest.Cases.g.cs, generated from the cases below and the adapters (Adapters/,
 /// runtimes/csharp/tools/BenchGen); the v3 build times Nino 3.3.13 (its regular path: it has no fixed-size one) and
 /// MemoryPack on the same values.
 /// </summary>
-[BenchCase("FixedStruct")]
-[BenchCase("FixedClass")]
-[BenchCase("FixedClasses", Quick = true)]
+[BenchCase("FixedStruct", Proto = "FixedStruct")]
+[BenchCase("FixedClass", Proto = "FixedClass")]
+[BenchCase("FixedClasses", Quick = true, Proto = "FixedClassList")]
+[BenchCase("FixedTuple", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("FixedReferenceTuple", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("FixedDateTimeOffset", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("FixedGeneric", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchClass(Buffer = "16 * 1024", Serialize = "array", Bytes = "{Library}{Case}Bytes")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class FixedSizeTest
 {
 #if !NINO_BENCH_V3
@@ -42,6 +41,10 @@ public partial class FixedSizeTest
     private static readonly FixedClass[] FixedClasses =
         Enumerable.Range(0, 100).Select(i => FixedClass.Create(new Random(6 + i))).ToArray();
 #if !NINO_BENCH_V3
+    private static readonly (int, long) FixedTuple = (123456, -10000000001L);
+    private static readonly Tuple<int, long> FixedReferenceTuple = Tuple.Create(123456, -10000000001L);
+    private static readonly DateTimeOffset FixedDateTimeOffset = CoverageData.Offset(7);
+    private static readonly CoverageStamped<long> FixedGeneric = new() { Version = 3, Item = -10000000001L, Final = true };
 
     static partial void OnStaticInit()
     {

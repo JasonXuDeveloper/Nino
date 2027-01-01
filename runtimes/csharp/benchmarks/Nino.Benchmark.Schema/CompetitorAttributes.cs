@@ -52,11 +52,17 @@ namespace ProtoBuf
 
 namespace LuminPack.Attribute
 {
-    public enum GeneratorType { Object, VersionTolerant, CircularReference }
-    public sealed class LuminPackableAttribute : System.Attribute { public LuminPackableAttribute(GeneratorType type = GeneratorType.Object) { } }
+    public enum GeneratorType { Object, Version }
+    public sealed class LuminPackableAttribute : System.Attribute { }
     [AttributeUsage(AttributeTargets.All, AllowMultiple = true)]
     public sealed class LuminPackUnionAttribute : System.Attribute { public LuminPackUnionAttribute(ushort tag, Type type) { } }
     public sealed class LuminPackOrderAttribute : System.Attribute { public LuminPackOrderAttribute(int order) { } }
+    public sealed class LuminPackIgnoreAttribute : System.Attribute { }
+    public sealed class LuminPackOptionAttribute : System.Attribute
+    {
+        public GeneratorType GeneratorType { get; set; }
+        public bool TrackReferences { get; set; }
+    }
 }
 
 namespace MemoryPack

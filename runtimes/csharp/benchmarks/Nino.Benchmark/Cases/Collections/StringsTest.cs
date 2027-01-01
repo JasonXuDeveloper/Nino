@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using BenchmarkDotNet.Configs;
+#if !NINO_BENCH_V3
+using P = Nino.Benchmark.Proto;
+#endif
 
 #nullable disable
 namespace Nino.Benchmark;
@@ -16,33 +18,27 @@ namespace Nino.Benchmark;
 ///    ASCII chars (a byte a char in Nino), of CJK chars (UTF-16 after the narrowing stops at the first char), the
 ///    ASCII ones as [NinoUtf8] (whose ASCII the kernels copy) and 1,000 CJK chars as [NinoUtf8] (all of it .NET's
 ///    encoder), and a list of 1,000 ASCII words of 8 to 40 chars.
-/// Against MemoryPack (UTF-8 by default), MessagePack (UTF-8), protobuf-net (UTF-8) and LuminPack. The [NinoUtf8]
-/// cases only in v4 (3.3.13 has no [NinoUtf8]). The timed methods are StringsTest.Cases.g.cs (Adapters/,
+/// Against MemoryPack (UTF-8 by default), MessagePack, protobuf-net and Google.Protobuf (UTF-8) and LuminPack. The
+/// [NinoUtf8] cases only in v4 (3.3.13 has no [NinoUtf8]). The timed methods are StringsTest.Cases.g.cs (Adapters/,
 /// runtimes/csharp/tools/BenchGen).
 /// </summary>
-[BenchCase("AsciiStrings")]
-[BenchCase("MixedStrings", Quick = true)]
-[BenchCase("Utf8MixedStrings", Builds = "v4")]
-[BenchCase("AsciiString32")]
-[BenchCase("AsciiString1000")]
-[BenchCase("AsciiString100000", Quick = true)]
-[BenchCase("CjkString32")]
-[BenchCase("CjkString1000", Quick = true)]
-[BenchCase("CjkString100000")]
-[BenchCase("Utf8AsciiString32", Builds = "v4")]
-[BenchCase("Utf8AsciiString1000", Builds = "v4")]
-[BenchCase("Utf8AsciiString100000", Builds = "v4")]
-[BenchCase("Utf8CjkString1000", Builds = "v4")]
-[BenchCase("AsciiWords")]
+// The default LuminPack adapter writes UTF-16. Omit it from the explicit UTF-8 cases.
+[BenchCase("AsciiStrings", Proto = "StringList")]
+[BenchCase("MixedStrings", Quick = true, Proto = "StringList")]
+[BenchCase("Utf8MixedStrings", Builds = "v4", Without = "LuminPack", Proto = "Utf8Strings")]
+[BenchCase("AsciiString32", Proto = "Text")]
+[BenchCase("AsciiString1000", Proto = "Text")]
+[BenchCase("AsciiString100000", Quick = true, Proto = "Text")]
+[BenchCase("CjkString32", Proto = "Text")]
+[BenchCase("CjkString1000", Quick = true, Proto = "Text")]
+[BenchCase("CjkString100000", Proto = "Text")]
+[BenchCase("Utf8AsciiString32", Builds = "v4", Without = "LuminPack", Proto = "Utf8Text")]
+[BenchCase("Utf8AsciiString1000", Builds = "v4", Without = "LuminPack", Proto = "Utf8Text")]
+[BenchCase("Utf8AsciiString100000", Builds = "v4", Without = "LuminPack", Proto = "Utf8Text")]
+[BenchCase("Utf8CjkString1000", Builds = "v4", Without = "LuminPack", Proto = "Utf8Text")]
+[BenchCase("AsciiWords", Proto = "StringList")]
 [BenchClass(Buffer = "1 << 20", Bytes = "{Library}{Case}Bytes", Order = "case")]
-[PayloadColumn]
-[HideColumns("StdDev", "RatioSD", "Error")]
-[MinColumn, MaxColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
 [NinoJob]
-[GcServer(true)]
-[MemoryDiagnoser]
-[MarkdownExporterAttribute.GitHub]
 public partial class StringsTest
 {
     private static readonly string[] AsciiStrings = Enumerable.Range(0, 1000).Select(i => "string " + i).ToArray();

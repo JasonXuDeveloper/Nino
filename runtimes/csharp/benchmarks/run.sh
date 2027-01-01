@@ -29,10 +29,9 @@ git -C "$ROOT" rev-parse HEAD > "$OUT/v4-commit.txt"
 (cd "$BENCH" && dotnet "$V4_DLL" --verify) | tee "$OUT/verify_v4.txt"
 
 echo "v3 $(date)"
-# v3's cases: the v3 globs of the release report's shards (runtimes/csharp/benchmarks/shards.json), every class's Nino and MemoryPack
-# cases that 3.3.13 can express (V3/).
-V3_GLOBS='import json, sys; [print(g) for s in json.load(open(sys.argv[1]))["report"] for g in s.get("v3", [])]'
-mapfile -t V3_FILTERS < <(python3 -c "$V3_GLOBS" "$ROOT/benchmarks/shards.json")
+# Use the same Nino and MemoryPack filters as the release report.
+V3_GLOBS=$(jq -r -f "$ROOT/benchmarks/reports/report_shards.jq" "$ROOT/benchmarks/shards.json" | jq -r '.[] | .v3[]?')
+mapfile -t V3_FILTERS <<< "$V3_GLOBS"
 (cd "$BENCH" && NINO_BENCH_V3=true dotnet "$V3_DLL" --filter "${V3_FILTERS[@]}" --artifacts "$OUT/v3" > "$OUT/v3.log")
 echo "v4 $(date)"
 (cd "$BENCH" && dotnet "$V4_DLL" --filter "${FILTERS[@]}" --artifacts "$OUT/v4" > "$OUT/v4.log")

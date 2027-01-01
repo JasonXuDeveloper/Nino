@@ -29,7 +29,7 @@ namespace Nino.Benchmark
     /// wire leaves out), 4 + 4 + 6 + 1 = 15 bytes, 20 in memory.
     /// </summary>
     [NinoType]
-    [MemoryPackable]
+    [MemoryPackable, LuminPackable]
     [MessagePackObject]
     [ProtoContract]
     public partial struct Waypoint
@@ -88,13 +88,13 @@ namespace Nino.Benchmark
         [Key(1)] public string Label;
         [Key(2)] public List<TreeNode> Children;
 
-        public static TreeNode Create(Random r, int depth) => new()
+        public static TreeNode Create(Random r, int depth, int children = 4) => new()
         {
             Value = r.Next(),
             Label = "node" + r.Next(1000),
             Children = depth == 0
                 ? new List<TreeNode>()
-                : Enumerable.Range(0, 4).Select(_ => Create(r, depth - 1)).ToList()
+                : Enumerable.Range(0, children).Select(_ => Create(r, depth - 1, children)).ToList()
         };
     }
 }

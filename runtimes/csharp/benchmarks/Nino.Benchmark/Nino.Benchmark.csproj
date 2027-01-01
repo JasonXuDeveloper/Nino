@@ -14,14 +14,6 @@
         <!-- The v3 build (NINO_BENCH_V3=true): Program.cs without the proto writer, the shared models without their v4-only
              attributes. -->
         <DefineConstants Condition="'$(NinoBenchV3)' == 'true'">$(DefineConstants);NINO_BENCH_V3</DefineConstants>
-        <!-- LuminPack's generator writes the types reachable from [LuminPackable] types and its serializer's calls, and
-             the public types (its default writes every type of the project); the code for a type is the same in every
-             mode. Light, the narrower mode, writes no top-level arrays (SimpleClass[]: no overload, no dispatch). -->
-        <LuminPackGenerationMode>Medium</LuminPackGenerationMode>
-        <!-- The code LuminPack 1.1.9's generator writes declares #nullable enable without keeping to it, has unused
-             locals and fields and always-true null checks; the compiler applies no .editorconfig section to generated
-             files, so these are off project-wide in the v4 build. -->
-        <NoWarn Condition="'$(NinoBenchV3)' != 'true'">$(NoWarn);CS0219;CS0472;CS0649;CS8600;CS8601;CS8602;CS8604;CS8619;CS8620;CS8624;CS8625</NoWarn>
     </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="BenchmarkDotNet" />
@@ -48,7 +40,9 @@
         <ProjectReference Include="..\..\src\Nino.Immutable\Nino.Immutable.csproj"/>
         <ProjectReference Include="..\..\src\Nino.Generator.Roslyn4.12\Nino.Generator.Roslyn4.12.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
-        <Compile Remove="V3/**"/>
+        <!-- OtherAssemblyTest's models. -->
+        <ProjectReference Include="OtherAssembly\Nino.Benchmark.OtherAssembly.csproj"/>
+        <Compile Remove="V3/**;OtherAssembly/**"/>
         <!-- BenchGen's templates (runtimes/csharp/tools/BenchGen), expanded into each class's .Cases.g.cs. -->
         <Compile Remove="Adapters/**"/>
         <!-- The Nino.Core build the benchmarks must load (Harness/NinoCoreBuild.cs): BenchmarkDotNet's runner project
@@ -57,7 +51,7 @@
         <AssemblyMetadata Include="NinoCoreTfm" Value="$(NinoCoreTfm)" Condition="'$(NinoCoreTfm)' != ''"/>
         <AssemblyMetadata Include="NinoCoreTfm" Value="net10.0" Condition="'$(NinoCoreTfm)' == ''"/>
         <Protobuf Include="Workloads/workloads.proto" GrpcServices="None"/>
-        <!-- SimpleTest's and PolymorphicTest's messages import protobuf-net's bcl.proto (DateTime, Guid) from Fixtures/. -->
+        <!-- The cases' messages import protobuf-net's bcl.proto (DateTime, Guid) from Fixtures/. -->
         <Protobuf Include="Fixtures/cases.proto;Fixtures/protobuf-net/bcl.proto" ProtoRoot="Fixtures" GrpcServices="None"/>
         <!-- The classes check them against what the models' protobuf-net contracts generate (ProtoFile, Nino.Benchmark
              with write-proto). -->
@@ -66,28 +60,18 @@
     </ItemGroup>
 
     <!-- The v3 run (NINO_BENCH_V3=true, runtimes/csharp/Directory.Build.props): Nino 3.3.13 from nuget.org and every benchmark class
-         ported to its API (V3/, as far as 3.3.13 can express each case), with this project's data, models, job,
+         with a call site for its API where 3.3.13 can express the case, with this project's data, models, job,
          columns and checks; the two runs differ only in the library they call. One project for both, so
          BenchmarkDotNet finds one Nino.Benchmark.csproj. -->
     <ItemGroup Condition="'$(NinoBenchV3)' == 'true'">
         <PackageReference Include="Nino" VersionOverride="3.3.13"/>
-        <Compile Remove="**/*.cs"/>
-        <Compile Include="Program.cs;Harness/Verify.cs;Harness/PayloadColumn.cs;Harness/NinoJobAttribute.cs;Harness/BenchCase.cs;V3/*.cs"/>
-        <!-- The classes whose cases BenchGen writes: the same file for both builds, the v3 part under NINO_BENCH_V3. -->
-        <Compile Include="Cases/Scenarios/SimpleTest*.cs;Cases/Graphs/PolymorphicTest*.cs;Workloads/WorkloadTest*.cs;Cases/Collections/CollectionsTest*.cs;Cases/Collections/CommonTypesTest*.cs;Cases/Collections/FixedSizeTest*.cs;Cases/Collections/BclTypesTest*.cs;Cases/Scenarios/NullableTest*.cs;Cases/Graphs/GenericPolymorphicTest*.cs;Cases/Scenarios/VersionTolerantTest*.cs;Cases/Scenarios/AppDataTest*.cs;Cases/Collections/StringsTest*.cs;Cases/Collections/RawArraysTest*.cs"/>
-        <!-- The data and models every class shares with v4, but protobuf's and JSON's (CaseFormats.cs,
-             ProtobufModel.cs: the v3 run times Nino and MemoryPack) and TolerantClass.cs (built by V3/Versioned). -->
-        <Compile Include="Fixtures/*.cs" Exclude="Fixtures/CaseFormats.cs;Fixtures/ProtobufModel.cs;Fixtures/TolerantClass.cs"/>
-        <!-- The workloads' models, shared with v4 (their v4-only attributes behind #if NINO_BENCH_V3); the versioned
-             ones and Common.cs from their own project, which turns on v3's version tolerance (see there). -->
-        <Compile Include="Workloads/StandardModels.cs;Workloads/ServiceModels.cs;Workloads/GameModels.cs"/>
+        <Compile Remove="Adapters/**;Formats/**;OtherAssembly/**;V3/**;bin/**;obj/**"/>
+        <Compile Remove="Harness/CpuProbe.cs;Harness/LuminPackBuffers.cs;Harness/NinoCoreBuild.cs"/>
+        <Compile Remove="Fixtures/TolerantClass.cs;Workloads/Common.cs;Workloads/VersionedModels.cs"/>
         <ProjectReference Include="V3/Versioned/Nino.Benchmark.V3Versioned.csproj"/>
     </ItemGroup>
 
     <ItemGroup>
-        <CompilerVisibleProperty Include="LuminPackGenerationMode"/>
-        <!-- LuminPack 1.1.9 writes ImmutableQueue<T>.CreateRange(segment.AsEnumerable()) without System.Linq's using. -->
-        <Using Include="System.Linq" Condition="'$(NinoBenchV3)' != 'true'"/>
         <Using Include="BenchmarkDotNet.Attributes"/>
     </ItemGroup>
     <Import Project="..\..\src\Nino.Generator\build\Nino.Generator.props" Condition="'$(NinoBenchV3)' != 'true'"/>

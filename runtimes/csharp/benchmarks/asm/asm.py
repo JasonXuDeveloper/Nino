@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The machine code of the Nino benchmark cases, and what changed in it between two commits.
 
-usage: asm.py dump [--ref REF] [--filter TEXT] [--runs N] [--asm FILE] OUT.json
+usage: asm.py dump [--ref REF] [--filter TEXT] [--runs N] [--asm FILE] [--inline] [--boxes] OUT.json
        asm.py diff BASE.json HEAD.json
-       asm.py compare [--filter TEXT] REF          (dump REF and the working tree, then diff them)
+       asm.py compare [--filter TEXT] [--inline] REF    (dump REF and the working tree, then diff them)
 
 `dump` builds runtimes/csharp/benchmarks/Nino.Benchmark (of the working tree, or of REF in a temporary git worktree) and runs it with the
 startup hook in jitwarm/: every Nino case (or those whose name contains TEXT) is called until it is compiled at Tier1,
@@ -21,6 +21,17 @@ the methods each calls that it did not call before (one the JIT no longer inline
 purpose). Dump both sides on the same machine (DOTNET_EnableAVX512=0 gives the code of a machine without AVX-512;
 .NET 10 ignores DOTNET_EnableAVX512F); a method listed alone, in code the change does not reach, is usually the
 variation above: dump again to tell.
+
+`--inline` also writes OUT.inline.json: per root (the method being compiled, Nino's only), the inlines the JIT gave
+up with its reason ({root: {"inlinee | reason": count}}), from the runtime's MethodJitInliningFailed events (jitwarm's
+NINO_JIT_INLINE), kept when every run reported them (the fewest times of any run). `diff` then lists the failures
+head has and base has not, as it lists new calls (when both OUT.inline.json files exist). The reason says which fix
+applies: `optimize`, references/jit.md, "Inlining budget".
+
+`--boxes` lists every box in the listings, per method, and exits with 1 when there is one (Nino boxes nothing on a
+read or write path: `optimize`, "Never box"): the boxing helpers, and the allocations of a value type's method table
+that the JIT expands a box into inline (jitwarm names each address's type in the process: NINO_JIT_BOXES; x64). With DOTNET_TieredCompilation=0 in the environment both
+the listings and the failures are FullOpts (what NativeAOT and the first calls compile), one round per case.
 """
 import argparse
 import glob
@@ -44,13 +55,22 @@ CALL = re.compile(r"\b(call|bl|blr)\s+(.*)$")
 ADDRESS = re.compile(r"0x[0-9A-Fa-f]{6,}")
 
 
-def parse(listing):
-    """-> {method: {size, stack, calls}} from DOTNET_JitDisasm output; the last Tier1 listing of each wins."""
-    methods, name, current = {}, None, None
+# An allocation helper and the method table address loaded for it on the line before (x64).
+LOAD = re.compile(r"^\s+mov\s+(rdi|rcx), (0x[0-9A-F]+)\s*$")
+ALLOCATE = re.compile(r"^\s+call\s+\[?CORINFO_HELP_(NEWSFAST|NEWSFAST_ALIGN8|BOX|BOX_NULLABLE)\]?")
+
+
+def parse(listing, types=None):
+    """-> {method: {size, stack, calls}} from DOTNET_JitDisasm output; the last Tier1 listing of each wins. With
+    types ({address: (kind, name)} from jitwarm's NINO_JIT_BOXES), each method also gets "boxes": the value types it
+    boxes (a boxing helper's, or an inline allocation of a value type's method table)."""
+    methods, name, current, loaded = {}, None, None, None
     for line in listing.splitlines():
         match = LISTING.match(line)
         if match:
             name, current = HASH.sub("", match.group(1)), {"size": 0, "stack": 0, "calls": {}}
+            if types is not None:
+                current["boxes"] = []
         elif current is None:
             continue
         elif line.startswith("; Assembly listing"):
@@ -61,6 +81,13 @@ def parse(listing):
             methods[name], current = current, None
         elif STACK.search(line):
             current["stack"] += 1
+        if current is not None and types is not None:
+            if (allocate := ALLOCATE.match(line)) and (allocate.group(1).startswith("BOX") or loaded in types):
+                kind, type_name = types.get(loaded, ("value", "?"))
+                if kind == "value":
+                    current["boxes"].append(type_name)
+            load = LOAD.match(line)
+            loaded = load.group(2) if load else None
         if current is not None and (call := CALL.search(line)) and not call.group(2).startswith("G_M"):
             target = HASH.sub("", ADDRESS.sub("", call.group(2))).strip()
             current["calls"][target] = current["calls"].get(target, 0) + 1
@@ -84,7 +111,29 @@ def hook():
     return os.path.join(project, "bin", "Release", "net11.0", "JitWarm.dll")
 
 
-def dump(ref, text, keep, runs=3):
+def inline_path(out):
+    """-> where the inline failures of the dump OUT.json go: OUT.inline.json."""
+    return (out[:-5] if out.endswith(".json") else out) + ".inline.json"
+
+
+def parse_inline(table):
+    """-> {root: {"inlinee | reason": count}} from jitwarm's lines "root\tinlinee\treason\tcount"."""
+    failures = {}
+    for line in table.splitlines():
+        root, inlinee, reason, count = line.split("\t")
+        key = f"{HASH.sub('', inlinee)} | {reason}"
+        root = failures.setdefault(HASH.sub("", root), {})
+        root[key] = root.get(key, 0) + int(count)
+    return failures
+
+
+def parse_types(table):
+    """-> {address: (kind, name)} from jitwarm's lines "address\tvalue|class\tname"."""
+    return {address: (kind, name) for address, kind, name in (line.split("\t") for line in table.splitlines())}
+
+
+def dump(ref, text, keep, runs=3, inline=False, boxes=False):
+    """-> ({method: code}, {root: {failure: count}} or None)."""
     dotnet_env = dict(os.environ, NINO_BENCH_QUICK="1")
     tree, worktree = REPO, None
     if ref:
@@ -101,28 +150,81 @@ def dump(ref, text, keep, runs=3):
         if build.returncode != 0:
             sys.exit(f"build of {ref or 'the working tree'} failed:\n{build.stdout[-4000:]}")
         startup_hook = hook()
-        methods = {}
+        methods, failures, boxed = {}, None, {}
         for run in range(runs):
             with tempfile.TemporaryDirectory() as tmp:
                 out = os.path.join(tmp, "jit.asm")
                 env = dict(dotnet_env, DOTNET_JitStdOutFile=out, DOTNET_JitDisasm=METHODS,
                            DOTNET_STARTUP_HOOKS=startup_hook, NINO_JIT_FILTER=text or "")
+                if inline:
+                    env["NINO_JIT_INLINE"] = os.path.join(tmp, "inline.tsv")
+                if boxes:
+                    env["NINO_JIT_BOXES"] = os.path.join(tmp, "boxes.tsv")
                 subprocess.run(["dotnet", newest_build(project, "Nino.Benchmark.dll")],
                                env=env, cwd=project, check=True)
                 with open(out, encoding="utf-8") as f:
                     listing = f.read()
+                types = None
+                if boxes:
+                    with open(env["NINO_JIT_BOXES"], encoding="utf-8") as f:
+                        types = parse_types(f.read())
+                if inline:
+                    with open(env["NINO_JIT_INLINE"], encoding="utf-8") as f:
+                        found = parse_inline(f.read())
+                    # Kept when every run reported it: the fewest times of any run.
+                    failures = found if failures is None else {
+                        root: kept for root in failures.keys() & found.keys()
+                        if (kept := {k: min(n, found[root][k]) for k, n in failures[root].items()
+                                     if k in found[root]})}
             if keep and run == 0:
                 with open(keep, "w", encoding="utf-8") as f:
                     f.write(listing)
             # What the JIT inlines also depends on the profile data of the methods it inlines, gathered while the
             # process ran: of a few runs, the leanest code of each method (the one with the fewest stack accesses).
-            for name, code in parse(listing).items():
+            for name, code in parse(listing, types).items():
+                if boxes:
+                    # A box in any run's code is kept, whichever run's code is: the JIT may compile it so.
+                    boxed[name] = max(boxed.get(name, []), code.pop("boxes"), key=len)
                 if name not in methods or (code["stack"], code["size"]) < (methods[name]["stack"], methods[name]["size"]):
                     methods[name] = code
-        return methods
+        for name, types in boxed.items():
+            methods[name]["boxes"] = types
+        return methods, failures
     finally:
         if worktree:
             subprocess.run(["git", "-C", ROOT, "worktree", "remove", "--force", worktree], check=False)
+
+
+# The boxes that are not Nino's to remove, each with why; every other box fails --boxes.
+BOXES_BY_DESIGN = [
+    # A C# union holds its case as `object` (the language's layout): reading a value-type case boxes it.
+    (re.compile(r"^NinoGen\.\w+:__ReadExact\d+\("), "a C# union stores its case as object"),
+    # A benchmark case that returns object (BclTypesTest) boxes its result for BenchmarkDotNet, not Nino.
+    (re.compile(r"^Nino\.Benchmark\.\w+:Nino\w+\(\):System\.Object:this$"), "the case returns object"),
+    # Once per process or per type: startup checks with object keys, reflection, the raw-array formatter object.
+    (re.compile(r"^Nino\.Core\.Internal\.(ConcurrentTables|CollectionViews|HashTables)[:+].*(Check|ReferenceKeys)"),
+     "a startup check"),
+    (re.compile(r"^Nino\.Core\.NinoPolymorphic:RegisterGeneric\("), "registration by reflection, once per type"),
+    (re.compile(r":get_RawArray\(\):Nino\.Core\.INinoRawArrayFormatter"), "the raw-array formatter, once per type"),
+    # The runtime's BlockingCollection constructor, inlined into the read that builds one.
+    (re.compile(r"^Nino\.Core\.BlockingCollectionFormatter`2\[[^:]*:ReadQueue\("), "BlockingCollection's constructor"),
+]
+
+
+def report_boxes(methods):
+    """Prints every method that boxes, with the value types, those by design apart; -> how many are not."""
+    boxing = {m: c["boxes"] for m, c in sorted(methods.items()) if c.get("boxes")}
+    designed = {m: why for m in boxing for pattern, why in BOXES_BY_DESIGN if pattern.search(m)}
+    for method, types in boxing.items():
+        if method in designed:
+            continue
+        counts = {t: types.count(t) for t in types}
+        print(f"{method}\n    boxes " + "; ".join(f"{t} x{n}" if n > 1 else t for t, n in sorted(counts.items())))
+    if designed:
+        print(f"{len(designed)} by design: " + "; ".join(sorted({why for why in designed.values()})))
+    worse = len(boxing) - len(designed)
+    print(f"{worse} of {len(methods)} methods box" if worse else f"no method boxes ({len(methods)} listed)")
+    return worse
 
 
 def diff(base, head):
@@ -152,6 +254,33 @@ def diff(base, head):
     return worse
 
 
+def diff_inline(base, head):
+    """Prints the inlines head gave up and base did not (root, inlinee, reason), sorted by root. Leaves out the
+    callees marked NoInlining, and those an earlier verdict marked so ("noinline per IL/cached result"): a call
+    that was not one before is in the calls diff above."""
+    new = [(root, failure) for root in sorted(head) for failure in sorted(head[root])
+           if failure not in base.get(root, {}) and not failure.endswith("| noinline per IL/cached result")]
+    if not new:
+        print("no new inline failures")
+        return
+    print(f"{len(new)} new inline failures (inlinee | reason):")
+    for root in sorted({root for root, _ in new}):
+        print(f"{root}\n    " + "\n    ".join(f for r, f in new if r == root))
+
+
+def write(out, methods, failures):
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(methods, f, indent=1, sort_keys=True)
+    if failures is not None:
+        with open(inline_path(out), "w", encoding="utf-8") as f:
+            json.dump(failures, f, indent=1, sort_keys=True)
+
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -160,27 +289,35 @@ def main():
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--filter")
     p.add_argument("--asm")
+    p.add_argument("--inline", action="store_true")
+    p.add_argument("--boxes", action="store_true")
     p.add_argument("out")
     p = commands.add_parser("diff")
     p.add_argument("base")
     p.add_argument("head")
     p = commands.add_parser("compare")
     p.add_argument("--filter")
+    p.add_argument("--inline", action="store_true")
     p.add_argument("ref")
     args = parser.parse_args()
 
     if args.command == "dump":
-        with open(args.out, "w", encoding="utf-8") as f:
-            json.dump(dump(args.ref, args.filter, args.asm, args.runs), f, indent=1, sort_keys=True)
+        methods, failures = dump(args.ref, args.filter, args.asm, args.runs, args.inline, args.boxes)
+        write(args.out, methods, failures)
+        if args.boxes and report_boxes(methods):
+            sys.exit(1)
     elif args.command == "diff":
-        with open(args.base, encoding="utf-8") as f:
-            base = json.load(f)
-        with open(args.head, encoding="utf-8") as f:
-            head = json.load(f)
-        sys.exit(1 if diff(base, head) else 0)
+        worse = diff(load(args.base), load(args.head))
+        if os.path.exists(inline_path(args.base)) and os.path.exists(inline_path(args.head)):
+            diff_inline(load(inline_path(args.base)), load(inline_path(args.head)))
+        sys.exit(1 if worse else 0)
     else:
-        base = dump(args.ref, args.filter, None)
-        sys.exit(1 if diff(base, dump(None, args.filter, None)) else 0)
+        base, base_failures = dump(args.ref, args.filter, None, inline=args.inline)
+        head, head_failures = dump(None, args.filter, None, inline=args.inline)
+        worse = diff(base, head)
+        if args.inline:
+            diff_inline(base_failures, head_failures)
+        sys.exit(1 if worse else 0)
 
 
 if __name__ == "__main__":

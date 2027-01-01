@@ -1,5 +1,5 @@
 // A BenchGen template (runtimes/csharp/tools/BenchGen), not compiled: System.Text.Json, source generated, UTF-8. A case
-// names its type info ([BenchCase(Json = ...)]), a property of its JsonContext (CaseJson, Fixtures/CaseFormats.cs,
+// names its type info ([BenchCase(Json = ...)]), a property of its JsonContext (CaseJson, Formats/CaseFormats.cs,
 // unless the class or the case names another).
 using System.Buffers;
 using System.Text.Json;

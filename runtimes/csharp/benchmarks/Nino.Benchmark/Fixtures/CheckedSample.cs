@@ -1,4 +1,5 @@
 using System;
+using LuminPack.Attribute;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -14,7 +15,8 @@ namespace Nino.Benchmark
     // UntrustedTest's element, shared with its v3 port (V3/UntrustedTest.cs).
 
     /// <summary>A raw struct (no [NinoType]) with fields Untrusted mode checks: a DateTime and a bool.</summary>
-    public struct CheckedSample
+    [LuminPackable]
+    public partial struct CheckedSample
     {
         public DateTime At;
         public double Value;
