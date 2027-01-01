@@ -124,7 +124,7 @@ impl ReadDeferrals {
         self.log.len()
     }
 
-    pub(crate) fn defer<T: NinoReadBody>(&mut self, position: usize, _regions: u32) {
+    pub(crate) fn defer<T: NinoReadBody>(&mut self, position: usize) {
         let inside = self.objects_open > 0;
         self.defer_with(position, read_deferred::<T>, attach::<T>, inside);
     }

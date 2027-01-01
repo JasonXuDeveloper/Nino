@@ -401,6 +401,88 @@ func TestUniqueFloatsAsDotNet(t *testing.T) {
 	}
 }
 
+// TestUniqueHalfAndDateTimeAsDotNet: Half.Equals has every NaN equal and -0 equal to 0, DateTime.Equals compares the
+// ticks without the kind, where Go's == compares the bits of both.
+func TestUniqueHalfAndDateTimeAsDotNet(t *testing.T) {
+	const tick, utc, local = DateTime(1), DateTime(1 << 62), DateTime(1 << 63)
+	half := func(i int) Half { return Half(i + 1) } // from the smallest subnormal number: no zero
+	dateTime := func(i int) DateTime { return DateTime(i+2) | DateTime(i%4)<<62 }
+	// 0x7C01 and 0xFE02 are NaNs (signalling, and negative and quiet), 0x7C00 and 0xFC00 the infinities.
+	equalAsDotNet(t, half, [][2]Half{{0, 0x8000}, {0x7E01, 0x7E02}, {0x7C01, 0xFE02}, {0x7C01, 0x7C01}, {5000, 5000}}, true)
+	equalAsDotNet(t, half, [][2]Half{{0x7C00, 0xFC00}, {0x7C00, 0x7C01}, {0, 0x8001}, {0x8000, 0x7E00}}, false)
+	equalAsDotNet(t, dateTime, [][2]DateTime{{tick, tick | utc}, {tick | local, tick | utc}, {0, local}, {0, utc | local}, {tick, tick}}, true)
+	equalAsDotNet(t, dateTime, [][2]DateTime{{0, tick}, {utc, tick}, {0, 1 << 61}}, false)
+	// The integers of the same sizes keep every bit.
+	equalAsDotNet(t, func(i int) uint16 { return uint16(i + 1) }, [][2]uint16{{0, 0x8000}, {0x7E01, 0x7E02}}, false)
+	equalAsDotNet(t, func(i int) uint64 { return uint64(i + 2) }, [][2]uint64{{1, 1 | 1<<62}, {0, 1 << 63}}, false)
+}
+
+// equalAsDotNet reads n keys, the first and last those of a pair and the others key(i), as every set and dictionary
+// of the runtime: two equal keys fail, and keys that differ are read.
+func equalAsDotNet[K Primitive](t *testing.T, key func(int) K, pairs [][2]K, equal bool) {
+	t.Helper()
+	for _, n := range []int{2, 16, 17, 300} {
+		for _, pair := range pairs {
+			keys := make([]K, n)
+			slots := make([]NullableSlot[K], n+1)
+			entries := make([]Entry[K, int32], n)
+			slotEntries := make([]Entry[NullableSlot[K], int32], n)
+			for i := range keys {
+				keys[i] = key(i)
+				if i == 0 {
+					keys[i] = pair[0]
+				} else if i == n-1 {
+					keys[i] = pair[1]
+				}
+				slots[i] = NullableSlot[K]{HasValue: true, Value: keys[i]} // and a null last
+				entries[i], slotEntries[i] = Entry[K, int32]{keys[i], int32(i)}, Entry[NullableSlot[K], int32]{slots[i], int32(i)}
+			}
+			check := func(what string, err error, read int) {
+				t.Helper()
+				var e *Error
+				if equal && (!errors.As(err, &e) || e.Code != CodeDuplicateKey) || !equal && (err != nil || read < n) {
+					t.Errorf("%s of %d %T with %#x and %#x: %d read, %v", what, n, pair[0], pair[0], pair[1], read, err)
+				}
+			}
+			r := NewReader(nil)
+			read := len(CheckUniqueValues(r, keys))
+			check("CheckUniqueValues", r.Err(), read)
+			r = NewReader(nil)
+			read = len(CheckUniqueValues(r, slots))
+			check("CheckUniqueValues of slots", r.Err(), read)
+			r, prepared := NewReader(nil), PrepareKeyCheck[NullableSlot[K]]()
+			read = len(CheckUniqueKeysWith(r, slotEntries, &prepared))
+			check("CheckUniqueKeysWith of slots", r.Err(), read)
+			kind := kindOf[K]()
+			if got := repeatedSorted(unsafe.Pointer(unsafe.SliceData(keys)), n, kind.size, kind.size, kind.form); got != equal {
+				t.Errorf("repeatedSorted of %d %T with %#x and %#x: %v", n, pair[0], pair[0], pair[1], got)
+			}
+
+			w := NewWriter(0)
+			WritePrimitiveEntries(w, entries)
+			data := w.Bytes()
+			r = NewReader(data)
+			read = len(ReadPrimitiveEntries[K, int32](r))
+			check("ReadPrimitiveEntries", r.Err(), read)
+			r = NewReader(data)
+			read = len(ReadPrimitiveMap[K, int32](r))
+			check("ReadPrimitiveMap", r.Err(), read)
+			r = NewReader(data)
+			read = len(readMap(r, kind.size+4, readPrimitive[K], (*Reader).I32))
+			check("readMap", r.Err(), read)
+			var m map[K]int32
+			err := Unmarshal(data, &m)
+			check("struct tags", err, len(m))
+
+			w = NewWriter(0)
+			WriteNullableSlots(w, slots)
+			var set map[NullableSlot[K]]struct{}
+			err = Unmarshal(w.Bytes(), &set)
+			check("struct tags, a set of slots", err, len(set))
+		}
+	}
+}
+
 // TestUniqueStrings: sets of nullable strings (CheckUniqueStrings) and of strings, small and large, distinct, with a
 // repeated string or null at both ends and in the middle, and the fallbacks (a sort, a map) against the tables.
 func TestUniqueStrings(t *testing.T) {
@@ -458,11 +540,11 @@ func TestUniqueFallbacks(t *testing.T) {
 			v[i] = rng.Int63()
 		}
 		p := unsafe.Pointer(unsafe.SliceData(v))
-		if repeatedSorted(p, n, 8, 8, false) || repeatedBits(p, n, 8, 8, false, new([]uint64)) {
+		if repeatedSorted(p, n, 8, 8, formBits) || repeatedBits(p, n, 8, 8, formBits, new([]uint64)) {
 			t.Fatalf("%d distinct keys found repeated", n)
 		}
 		v[n-1] = v[n/3]
-		if !repeatedSorted(p, n, 8, 8, false) || !repeatedBits(p, n, 8, 8, false, new([]uint64)) {
+		if !repeatedSorted(p, n, 8, 8, formBits) || !repeatedBits(p, n, 8, 8, formBits, new([]uint64)) {
 			t.Fatalf("%d keys with a repeat not found", n)
 		}
 	}

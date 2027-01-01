@@ -32,6 +32,11 @@ const texts = [
     [ascii(n), latin1(n), wide(n), ascii(n) + "中", "中" + latin1(n), ascii(n) + "\ud800"]),
 ];
 
+/** Lengths around every bound of the UTF-8 paths (one pass in JavaScript, Node's methods, the encoder, the kernels). */
+const utf8Lengths = [
+  ...Array.from({ length: 80 }, (_, i) => i + 1), 127, 128, 129, 255, 256, 257, 1023, 1024, 1025, 4097,
+];
+
 /** The bytes Nino writes for `text` in the default encoding. */
 function expected(text: string): string {
   if ([...text].every((c) => c.length === 1 && c.charCodeAt(0) <= 0xff))
@@ -90,6 +95,56 @@ for (const [name, load] of [["Node", async () => node], ["browser", browser]] as
 
     it("writes an unpaired surrogate as U+FFFD in UTF-8, as .NET does", () => {
       assert.equal(toHex(write((w) => w.utf8("a\ud800"))), "03" + "04" + "61efbfbd");
+    });
+
+    it("writes and reads [NinoUtf8] text of every length, with a char past ASCII first, in the middle and last", () => {
+      const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+      for (const n of utf8Lengths) {
+        const half = n >> 1, chars = ["\u00e9", "\u4e2d", "\ud83d\ude00", "\ud800", "\udc00", "\ufffd", "\ufeff"];
+        for (const text of [ascii(n), latin1(n), wide(n),
+          ...chars.flatMap((c) => [c + ascii(n), ascii(half) + c + ascii(n - half), ascii(n) + c])]) {
+          const utf8 = new TextEncoder().encode(text);
+          const name = `${text.length} chars: ${JSON.stringify(text.slice(0, 20))}`;
+          // Another value after it: the text ends where the next begins.
+          const bytes = write((w) => { w.utf8(text); w.u8(0x7f); });
+          assert.equal(toHex(bytes),
+            toHex(Uint8Array.from([...strHeader(text.length + 1), ...strHeader(utf8.length), ...utf8, 0x7f])), name);
+          assert.deepEqual(read(bytes, (r) => [r.utf8(), r.u8()]), [decoder.decode(utf8), 0x7f], name);
+        }
+      }
+    });
+
+    it("rejects invalid UTF-8 of every length, for the char counts a decoder without the check would find", () => {
+      const lenient = new TextDecoder("utf-8", { ignoreBOM: true });
+      /** The chars of a decoder that trusts each first byte. */
+      const trusting = (utf8: Uint8Array) => {
+        let chars = 0;
+        for (let i = 0; i < utf8.length; i += utf8[i] < 0x80 ? 1 : utf8[i] < 0xe0 ? 2 : utf8[i] < 0xf0 ? 3 : 4)
+          chars += utf8[i] < 0xf0 ? 1 : 2;
+        return chars;
+      };
+      const rejects = (utf8: Uint8Array, chars: number) => {
+        const bytes = Uint8Array.from([...strHeader(chars + 1), ...strHeader(utf8.length), ...utf8]);
+        assert.throws(() => read(bytes, (r) => r.utf8()), NinoError, `${chars} chars: ${toHex(utf8.subarray(0, 60))}`);
+      };
+      // Alone or cut, a next byte that is none, overlong, a surrogate, past U+10FFFF.
+      const invalid = [
+        "80", "ff", "c3", "e4b8", "f09f98", "c328", "e42880", "e4b828", "f0289880", "f09f2880", "f09f9828", "c0af",
+        "c1bf", "e080af", "e09fbf", "f08080af", "f08fbfbf", "eda080", "edbfbf", "f4908080",
+      ].map((b) => hex(b));
+      for (const n of utf8Lengths) {
+        const text = new TextEncoder().encode(ascii(n));
+        for (const bad of invalid)
+          for (const at of [0, n >> 1, n]) {
+            const utf8 = Uint8Array.from([...text.subarray(0, at), ...bad, ...text.subarray(at)]);
+            rejects(utf8, lenient.decode(utf8).length);
+            rejects(utf8, trusting(utf8));
+          }
+        // Valid text, one char fewer and one more: as many chars as bytes.
+        const valid = Uint8Array.from([...text, 0xc3, 0xa9]);
+        rejects(valid, n);
+        rejects(valid, n + 2);
+      }
     });
 
     it("rejects UTF-8 that is not, or does not fill the char count", () => {

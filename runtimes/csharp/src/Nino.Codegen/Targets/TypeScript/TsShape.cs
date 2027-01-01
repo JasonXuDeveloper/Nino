@@ -56,6 +56,12 @@ namespace Nino.Codegen.Targets
 
         public NamedCollection? Named { get; internal set; }
 
+        /// <summary>
+        /// A <c>named</c> item whose level the loop over the items counts (<see cref="CodegenModel.CountedLoop"/>):
+        /// read and written as the collection it is.
+        /// </summary>
+        public bool LevelCounted { get; internal set; }
+
         /// <summary>A type's header: <c>none</c>, <c>null</c> (presence byte) or <c>typeid</c>.</summary>
         public string? Header { get; internal set; }
 
@@ -80,7 +86,8 @@ namespace Nino.Codegen.Targets
         /// How a set's element or a map's key of this shape passes through <c>NinoKeyGuard</c> (the runtime's bound on
         /// hash flooding for the keys V8 hashes without a seed): <c>int</c> (an int32 value), <c>number</c>,
         /// <c>bigint</c>, <c>string</c> (V8 hashes an array index such as "42" by its value), <c>key</c> (a nullable
-        /// number or bigint, checked by its type at run time), or null for keys it does not guard (objects).
+        /// number or bigint, checked by its type at run time), <c>dateTime</c> (through <c>NinoDateTimeKeys</c>, which
+        /// finds equal ones too), or null for keys it does not guard (other objects).
         /// </summary>
         public string? Guard => Kind switch
         {
@@ -89,11 +96,12 @@ namespace Nino.Codegen.Targets
                 "u8" or "i8" or "i16" or "u16" or "i32" => "int",
                 "u32" or "f32" or "f64" => "number",
                 "i64" or "u64" or "timeSpan" => "bigint",
+                "dateTime" => "dateTime",
                 _ => null,
             },
             "string" or "utf8" => "string",
             "enum" => Inner?.Guard,
-            "nullable" or "rawnullable" => Inner?.Guard == null ? null : "key",
+            "nullable" or "rawnullable" => Inner?.Guard is null or "dateTime" ? Inner?.Guard : "key",
             _ => null,
         };
 

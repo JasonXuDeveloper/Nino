@@ -89,8 +89,10 @@ element. The reader copies from an aligned view of the data when the data is ali
 bytes. What it returns never refers to the data: typed arrays of 65 bytes to 8 KB are views of a shared 64 KB buffer
 (as Node's small `Buffer`s share a pool, since an `ArrayBuffer` for each costs more than the copy).
 
-JavaScript engines may canonicalize a NaN held in a `number`, so a floating-point NaN can round-trip with a
-different sign or payload when read into a plain array.
+A typed array keeps the bits of each `float` and `double`, a NaN's sign and payload included, as .NET writes them; so
+do the grids and the arrays of a fixed length below, which are typed arrays too. A `number` need not: an engine may
+give a NaN held in one other bits, so a single `float` or `double` member and the elements of a plain `number[]` come
+back as a NaN, but maybe not the same one.
 
 ## Rectangular arrays
 
@@ -120,7 +122,8 @@ check is in the specification's §9. Every failure is a `NinoError`, never anoth
 - Arrays and the hash-flooding guards of maps and sets are presized from one budget per read: 16 bytes per byte of
   data plus 16 KB, an element counted as 8 bytes (`NinoReader.capacity`). Past it they grow as they are read, so
   nested collections that each claim the bytes left cannot each allocate them.
-- A repeated key or element in a map or set (§9.8) is found with one size comparison after it is read.
+- A repeated key or element in a map or set (§9.8) is found with one size comparison after it is read. `DateTime` keys,
+  each a `Date` of its own, are compared by their ticks (`NinoDateTimeKeys`).
 - Hash flooding (§9.8): V8 hashes strings with a per-process seed but numbers and `bigint`s without one, so for a map
   or set of more than 128 number or `bigint` keys, generated code passes each key through `NinoKeyGuard`, which counts
   the keys of each bucket of the table V8 ends with and throws when a key would find more than 100 keys in its bucket

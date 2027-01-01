@@ -22,8 +22,41 @@ pub enum DateTimeKind {
 /// the repeated hour of a daylight saving change (.NET writes it from `ToLocalTime`): [`DateTime::kind`] reports it as
 /// `Local`, [`DateTime::is_ambiguous_local`] tells it apart, and it is written back as read. Reading rejects ticks past
 /// `DateTime.MaxValue` (.NET reads them; see the README).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
+///
+/// Two are equal, and ordered, by their ticks whatever their kinds, as .NET's `DateTime.Equals` and `CompareTo` have it
+/// (so a set or a dictionary rejects the same repeated keys).
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DateTime(u64);
+
+impl PartialEq for DateTime {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.ticks() == other.ticks()
+    }
+}
+
+impl Eq for DateTime {}
+
+impl core::hash::Hash for DateTime {
+    #[inline]
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.ticks().hash(state);
+    }
+}
+
+impl PartialOrd for DateTime {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for DateTime {
+    #[inline]
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.ticks().cmp(&other.ticks())
+    }
+}
 
 impl DateTime {
     /// 0 when the high 32 bits of the ticks are below those of [`MAX_TICKS`] (a 32-bit compare: x86_64's SSE2 has

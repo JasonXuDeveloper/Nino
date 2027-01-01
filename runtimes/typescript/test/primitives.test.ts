@@ -105,9 +105,20 @@ describe("decimal", () => {
   it("writes -0 as 0 and accepts a sign and a trailing point", () => {
     assert.equal(bytes((w) => w.decimal("-0")), bytes((w) => w.decimal("0.")));
     assert.equal(bytes((w) => w.decimal("+1.")), bytes((w) => w.decimal("1")));
+    assert.equal(bytes((w) => w.decimal(" 1.50\n")), bytes((w) => w.decimal("1.50")));
+  });
+  it("writes and reads every number of digits at every scale", () => {
+    for (let bits = 0; bits <= 96; bits++) for (let scale = 0; scale <= 28; scale++) {
+      const units = (1n << BigInt(bits)) - 1n, digits = units.toString().padStart(scale + 1, "0");
+      const text = scale === 0 ? digits : digits.slice(0, -scale) + "." + digits.slice(-scale);
+      const wire = bytes((w) => w.decimal("-" + text)), view = new DataView(hex(wire).buffer);
+      assert.equal(view.getInt32(0, true), (scale << 16) | (units === 0n ? 0 : 0x80000000), text);
+      assert.equal((BigInt(view.getUint32(4, true)) << 64n) | view.getBigUint64(8, true), units, text);
+      assert.equal(reader(wire).decimal(), units === 0n ? text : "-" + text);
+    }
   });
   it("rejects what a decimal cannot hold", () => {
-    for (const bad of ["", ".", "1e5", "abc", "79228162514264337593543950336", "0." + "1".repeat(29)])
+    for (const bad of ["", ".", "-", "-.", "1e5", "1.2.3", "1-", "abc", "79228162514264337593543950336", "0." + "1".repeat(29)])
       assert.throws(() => bytes((w) => w.decimal(bad)), NinoError);
   });
   it("reads every scale and sign a decimal can have", () => {
@@ -116,6 +127,26 @@ describe("decimal", () => {
   it("rejects a scale past 28 and flag bits other than the sign and the scale, as the writer does (§9.10)", () => {
     for (const flags of ["00001d00", "00ff0000", "01000000", "00000140"])
       assert.throws(() => reader(flags + " 00000000 01000000 00000000").decimal(), NinoError, flags);
+  });
+});
+
+describe("nullable slots", () => {
+  it("rejects every byte that must be zero, and looks at no byte past the slot", () => {
+    // Where the value starts and the slot's size: T? of each alignment, then NinoNullable<T>, whose presence is as
+    // wide as T.
+    for (const [offset, size] of [[1, 2], [1, 4], [2, 4], [4, 8], [4, 16], [8, 16], [8, 24], [16, 32], [3, 6], [6, 12], [12, 24]]) {
+      const present = (first: number, value: number, set = 0) => {
+        const data = new Uint8Array(3 + size + 8).fill(0xff);
+        data.fill(0, 3, 3 + offset).fill(value, 3 + offset, 3 + size)[3] = first;
+        if (set > 0) data[3 + set] = 0x80;
+        return new NinoReader(data).nullableSlotAt(3, offset, size);
+      };
+      assert.equal(present(1, 0xff), true);
+      assert.equal(present(0, 0), false);
+      for (const first of [2, 0x81, 0xff]) assert.throws(() => present(first, 0), /presence byte/, `${first} in ${size}`);
+      for (let at = 1; at < offset; at++) assert.throws(() => present(1, 0xff, at), NinoError, `byte ${at} of ${size}`);
+      for (let at = 1; at < size; at++) assert.throws(() => present(0, 0, at), NinoError, `byte ${at} of ${size}`);
+    }
   });
 });
 

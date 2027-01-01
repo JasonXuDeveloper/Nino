@@ -123,6 +123,120 @@ func TestStickyError(t *testing.T) {
 	}
 }
 
+// TestInlinedFailures: the reads that Go inlines record a failure without its offset, and Err adds it (Reader.stop).
+// The error is the one Fail would have recorded at that place, whatever is called on the failed reader before Err.
+func TestInlinedFailures(t *testing.T) {
+	cases := []struct {
+		name, data string // read is called after two bytes of the data
+		read       func(r *Reader)
+		want       Error
+	}{
+		{"u8", "", func(r *Reader) { r.U8() }, Error{CodeEndOfData, 2, ""}},
+		{"u16", "03", func(r *Reader) { r.U16() }, Error{CodeEndOfData, 2, ""}},
+		{"u32", "030405", func(r *Reader) { r.U32() }, Error{CodeEndOfData, 2, ""}},
+		{"u64", "03040506070809", func(r *Reader) { r.U64() }, Error{CodeEndOfData, 2, ""}},
+		{"later", "03040506", func(r *Reader) { r.U8(); r.U16(); r.U16() }, Error{CodeEndOfData, 5, ""}},
+		{"take", "0304", func(r *Reader) { r.Take(3) }, Error{CodeEndOfData, 2, ""}},
+		{"take negative", "0304", func(r *Reader) { r.Take(-1) }, Error{CodeEndOfData, 2, ""}},
+		{"skip", "0304", func(r *Reader) { r.Skip(3) }, Error{CodeEndOfData, 2, ""}},
+		{"bool at the end", "", func(r *Reader) { r.Bool() }, Error{CodeEndOfData, 2, ""}},
+		{"bool", "02", func(r *Reader) { r.Bool() }, Error{CodeInvalidData, 2, "invalid bool or presence byte 2"}},
+		{"presence", "01FF00", func(r *Reader) { r.Present(); r.Present() }, Error{CodeInvalidData, 3, "invalid bool or presence byte 255"}},
+		{"bool of a block", "0304", func(r *Reader) { r.BoolAt(r.Take(2)[0]) }, Error{CodeInvalidData, 4, "invalid bool 3"}},
+		{"struct", "03", func(r *Reader) {
+			for r.EnterStruct() {
+			}
+		}, Error{CodeTooDeep, 2, "512 open bodies"}},
+		{"self collection", "00000000", func(r *Reader) {
+			for range MaxDepth {
+				r.EnterStruct()
+			}
+			r.EnterSelfCollection()
+		}, Error{CodeTooDeep, 2, "512 open bodies"}},
+		// A region's end is not the data's: the offset is the place in the data, and a member's end stays after it.
+		{"region", "03000000 010203 04050607", func(r *Reader) { g := r.BeginRegion(); r.U32(); r.EndRegion(g) }, Error{CodeEndOfData, 6, ""}},
+		{"member", "0E000000 01000000 02000000 0102 02000000 03", func(r *Reader) {
+			g := r.BeginRegion()
+			r.I32()
+			m := r.BeginMember()
+			r.U8()
+			r.Bool()
+			r.EndMember(m)
+			r.EndRegion(g)
+		}, Error{CodeInvalidData, 15, "invalid bool or presence byte 2"}},
+		{"member twice", "0304", func(r *Reader) {
+			var seen uint64
+			r.KeyedSeen(&seen, 3)
+			r.U8()
+			r.KeyedSeen(&seen, 3)
+		}, Error{CodeDuplicateKey, 3, "keyed member repeated"}},
+	}
+	for _, c := range cases {
+		for _, calls := range []bool{false, true} {
+			r := NewReader(hx("FFFF" + c.data))
+			r.U16()
+			c.read(r)
+			if calls {
+				callAll(r)
+			}
+			err := r.Err()
+			if got, ok := err.(*Error); !ok || *got != c.want {
+				t.Errorf("%s, more calls %v: got %v, want %v", c.name, calls, err, &c.want)
+			}
+			if r.Err() != err || !r.Failed() {
+				t.Errorf("%s: the error changed", c.name)
+			}
+		}
+	}
+	// The next failure of another reader is complete too: nothing of the first stays in what they share.
+	r := NewReader(nil)
+	if r.U8(); *r.Err().(*Error) != (Error{Code: CodeEndOfData}) {
+		t.Fatal(r.Err())
+	}
+}
+
+// callAll calls every way to move a reader; on a failed one, none may.
+func callAll(r *Reader) {
+	var seen uint64
+	g := r.BeginRegion()
+	m := r.BeginMember()
+	r.U8()
+	r.Bool()
+	r.U16()
+	r.U32()
+	r.U64()
+	r.Take(0)
+	r.Take(1)
+	r.Take(-1)
+	r.Skip(0)
+	r.Skip(1)
+	r.Length(1)
+	r.ByteArray()
+	r.NullableString()
+	r.NullableUTF8()
+	r.UTF16()
+	r.Decimal()
+	r.Guid()
+	r.DateTime()
+	r.BigInteger()
+	r.TypeID()
+	ReadPrimitives[int32](r)
+	ReadNullableSlots[int32](r)
+	r.BoolAt(7)
+	r.KeyedSeen(&seen, 1)
+	r.KeyedSeen(&seen, 1)
+	r.EnterStruct()
+	r.ExitStruct()
+	r.EnterSelfCollection()
+	if d, ok := r.EnterBody(); ok {
+		r.ExitBody(d)
+	}
+	r.SkipMember(m)
+	r.EndMember(m)
+	r.EndRegion(g)
+	r.Fail(CodeCycle, "later")
+}
+
 func TestBoolAndPresence(t *testing.T) {
 	expectCode(t, []byte{2}, CodeInvalidData, func(r *Reader) { r.Bool() })
 	expectCode(t, []byte{0xFF}, CodeInvalidData, func(r *Reader) { r.Present() })
@@ -775,11 +889,22 @@ func TestWriterBasics(t *testing.T) {
 	if w.Err() == nil {
 		t.Fatal("negative length")
 	}
+	// The bytes of an earlier write are cleared, whether the compiler knows their number or not.
+	w.Reset()
+	w.Raw(bytes.Repeat([]byte{0xFF}, 64))
 	w.Reset()
 	z := w.ExtendZero(3)
 	if len(z) != 3 || z[0]|z[1]|z[2] != 0 {
 		t.Fatal(z)
 	}
+	w.Reset()
+	for _, n := range []int{0, 1, 24} {
+		if z := w.ExtendZero(n); !bytes.Equal(z, make([]byte, n)) {
+			t.Fatal(n, z)
+		}
+	}
+	w.Reset()
+	w.ExtendZero(3)
 	if b := w.Extend(1000); len(b) != 1000 || w.Len() != 1003 {
 		t.Fatal("grow")
 	}
@@ -818,6 +943,34 @@ func TestSerializeAPI(t *testing.T) {
 	}
 	if _, err := Serialize(DateTimeOffset{OffsetMinutes: 2000}, (*Writer).DateTimeOffset); err == nil {
 		t.Fatal("failed serialize")
+	}
+	// The pooled reader and writer keep nothing of a call: neither its failure nor the bodies it left open.
+	leaveOpen := func(w *Writer, _ int32) {
+		for w.EnterStruct() {
+		}
+	}
+	if _, err := Serialize(0, leaveOpen); !errors.Is(err, ErrTooDeep) {
+		t.Fatal(err)
+	}
+	if _, err := Deserialize(nil, func(r *Reader) (_ int32) {
+		for r.EnterStruct() {
+		}
+		return
+	}); !errors.Is(err, ErrTooDeep) {
+		t.Fatal(err)
+	}
+	data, err = Serialize(int32(1), func(w *Writer, v int32) {
+		w.EnterStruct()
+		w.I32(v)
+	})
+	if err != nil || !bytes.Equal(data, hx("01000000")) {
+		t.Fatal(data, err)
+	}
+	if v, err := Deserialize(data, func(r *Reader) int32 {
+		r.EnterStruct()
+		return r.I32()
+	}); err != nil || v != 1 {
+		t.Fatal(v, err)
 	}
 	allocs := testing.AllocsPerRun(100, func() {
 		dst, _ = Append(dst[:0], "hello", (*Writer).String)
@@ -893,17 +1046,23 @@ func expectOK(t *testing.T, data []byte, f func(r *Reader)) {
 }
 
 // TestEnterBody: bodies open in place below InlineDepth and not from it on, on both sides, and ExitBody restores
-// the depth EnterBody returned.
+// the depth EnterBody returned. BelowInlineDepth answers as EnterBody does, for a body nobody needs to count.
 func TestEnterBody(t *testing.T) {
 	r, w := NewReader(nil), NewWriter(0)
 	var rd, wd []int32
 	for i := int32(0); i < InlineDepth; i++ {
+		if !r.BelowInlineDepth() || !w.BelowInlineDepth() {
+			t.Fatalf("depth %d: not below InlineDepth", i)
+		}
 		d, ok := r.EnterBody()
 		e, wok := w.EnterBody()
 		if !ok || !wok || d != i || e != i {
 			t.Fatalf("depth %d: reader %d %v, writer %d %v", i, d, ok, e, wok)
 		}
 		rd, wd = append(rd, d), append(wd, e)
+	}
+	if r.BelowInlineDepth() || w.BelowInlineDepth() {
+		t.Fatal("past InlineDepth")
 	}
 	if d, ok := r.EnterBody(); ok || d != InlineDepth {
 		t.Fatalf("reader past InlineDepth: %d %v", d, ok)

@@ -33,7 +33,7 @@ use core::fmt;
 use std::rc::{Rc, Weak};
 
 use crate::error::{Error, ErrorKind, Result};
-use crate::reader::{Reader, INLINE_DEPTH, MAX_DEPTH};
+use crate::reader::{Reader, INLINE_DEPTH};
 use crate::traits::{NinoRead, NinoReadBody, NinoWrite, NinoWriteBody};
 use crate::writer::Writer;
 
@@ -244,9 +244,7 @@ impl Reader<'_> {
                 self.deferrals().defer_shared::<T>(position);
                 return Ok(shared);
             }
-            if depth.saturating_add(self.structs) >= MAX_DEPTH {
-                return Err(Error::of(ErrorKind::TooDeep));
-            }
+            self.check_depth()?;
         }
         let position = self.position();
         let (mark, log_mark) = match self.defer.as_deref() {

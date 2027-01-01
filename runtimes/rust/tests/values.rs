@@ -350,6 +350,36 @@ fn maps_and_sets() {
     round(None::<HashMap<u8, u8>>, "FFFFFFFF");
 }
 
+/// `Half.Equals` has -0 equal to 0 and every NaN equal to every other, `DateTime.Equals` compares the ticks: a set or a
+/// dictionary rejects two such keys, and a value keeps its bits.
+#[test]
+fn keys_equal_with_other_bits() {
+    for (a, b) in [("0000", "0080"), ("017E", "02FE"), ("017C", "007E")] {
+        assert_eq!(kind::<HashSet<Half>>(&format!("02000000 {a} {b}")), ErrorKind::DuplicateKey);
+        assert_eq!(kind::<HashMap<Half, u8>>(&format!("02000000 {a} 01 {b} 02")), ErrorKind::DuplicateKey);
+        let slots = format!("03000000 0100 {a} 00000000 0100 {b}");
+        assert_eq!(kind::<HashSet<NullableSlot<Half>>>(&slots), ErrorKind::DuplicateKey);
+    }
+    // The infinities, the smallest numbers of both signs, 0 and a NaN: six keys.
+    let halves = "06000000 007C 00FC 0100 0180 0080 017E";
+    assert_eq!(read::<HashSet<Half>>(halves).len(), 6);
+    assert_eq!(serialize(&read::<Vec<Half>>(halves)).unwrap(), hex(halves));
+
+    let (tick, next) = ("0100000000000000", "0200000000000000");
+    for other in ["0100000000000040", "0100000000000080", "01000000000000C0"] {
+        assert_eq!(kind::<HashSet<DateTime>>(&format!("02000000 {tick} {other}")), ErrorKind::DuplicateKey);
+        assert_eq!(kind::<BTreeSet<DateTime>>(&format!("02000000 {tick} {other}")), ErrorKind::DuplicateKey);
+        assert_eq!(kind::<HashMap<DateTime, u8>>(&format!("02000000 {tick} 01 {other} 02")), ErrorKind::DuplicateKey);
+        assert_eq!(kind::<BTreeMap<DateTime, u8>>(&format!("02000000 {tick} 01 {other} 02")), ErrorKind::DuplicateKey);
+        let slots = format!("02000000 0100000000000000 {tick} 0100000000000000 {other}");
+        assert_eq!(kind::<HashSet<NullableSlot<DateTime>>>(&slots), ErrorKind::DuplicateKey);
+        assert_eq!(read::<HashSet<DateTime>>(&format!("02000000 {next} {other}")).len(), 2);
+        // Ordered by the ticks, not by the kind, and written back with it.
+        assert!(read::<DateTime>(other) < read::<DateTime>(next));
+        assert_eq!(serialize(&read::<DateTime>(other)).unwrap(), hex(other));
+    }
+}
+
 #[test]
 fn grids() {
     let g = Grid::<i32, 2>::new([2, 3], (1..=6).collect()).unwrap();
