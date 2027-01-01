@@ -66,6 +66,30 @@ public partial class AnalyzerTests
     }
 
     [TestMethod]
+    public async Task NINO046_InsideInterfacesAndImmutableCollections()
+    {
+        var code = """
+            using System.Collections.Generic;
+            using System.Collections.Immutable;
+            using Nino.Core;
+
+            [NinoType]
+            public class Holder
+            {
+                public IList<Dictionary<int, string>.ValueCollection> {|#0:Interface|};
+                public ImmutableList<Dictionary<int, string>.ValueCollection> {|#1:Immutable|};
+                public ImmutableArray<Dictionary<int, string>.ValueCollection>.Builder {|#2:Builder|};
+                public ImmutableList<Dictionary<int, string>.KeyCollection> Keys;
+            }
+            """;
+
+        await SetUpImmutableTest(code,
+            Verify.Diagnostic("NINO046").WithLocation(0).WithArguments("Interface", "Holder"),
+            Verify.Diagnostic("NINO046").WithLocation(1).WithArguments("Immutable", "Holder"),
+            Verify.Diagnostic("NINO046").WithLocation(2).WithArguments("Builder", "Holder")).RunAsync();
+    }
+
+    [TestMethod]
     public async Task NINO046_KeyAndPriorityQueueViewsDoNotReport()
     {
         var code = """

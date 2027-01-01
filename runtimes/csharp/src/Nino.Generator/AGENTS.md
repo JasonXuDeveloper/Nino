@@ -30,8 +30,13 @@ Properties/launchSettings.json  debug profile: runs the generator on runtimes/cs
 NinoAnalyzer.cs              the DiagnosticAnalyzer: registration, assembly attributes ([NinoFormatter], the layout
                              baseline), top-level calls (the generator reports nothing); its other parts:
 NinoAnalyzer.Formatters.cs     Nino.Core's generic formatters made by hand over Vector<T> (NINO029)
-NinoAnalyzer.Types.cs          what ModelBuilder finds for a type, the layout baseline check of it, NINO032
+NinoAnalyzer.Types.cs          what ModelBuilder finds for a type, the layout baseline check of it, NINO032, and what
+                               the collections of its members hold (CollectionSearch)
 NinoAnalyzer.Callbacks.cs      methods marked as serialization callbacks (NINO038-NINO044)
+CollectionSearch.cs          what a value's collections are searched for, in one walk down the formatters that write
+                             them: a dictionary's view of its values (NINO046), a table whose keys hash one field
+                             (NINO048)
+HashKeys.cs                  which types hash keys when Nino reads them, and whether with the default comparer (NINO048)
 NinoDiagnostics.cs           every NINO0xx descriptor, grouped by id range (also compiled into the code fixes)
 NinoSuppressor.cs            suppresses "never used / never assigned / make readonly" on private members Nino serializes
 LayoutCheck.cs               the layout baseline of a compilation as the analyzer checks it (NINO034-NINO037): parsed
@@ -130,6 +135,7 @@ TypeNames.cs                 type names as generated code and the runtime spell 
 LayoutTypes.cs               unmanaged structs whose layout the runtime measures ([DynamicDependency] for NativeAOT)
 RawLayout.cs                 whether a struct's memory is the same on every runtime (the canonical layout); its
                              canonical size, alignment and padding (Canonical, for the flat blocks of #444)
+RawLayout.Hash.cs            the one field .NET hashes of a struct that inherits ValueType.GetHashCode (NINO048)
 SplitLayouts.cs              generic structs IL2CPP lays out in two ways (Pack; Nino.Core's IsSplitGeneric over symbols):
                              the registry registers their compiled offsets, top-level calls their raw formatters
 RawRules.cs                  which values are written as raw bytes, memoized per compilation
