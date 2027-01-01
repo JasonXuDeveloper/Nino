@@ -7,7 +7,7 @@ namespace Nino.Generator.Analysis;
 
 /// <summary>
 /// Every diagnostic Nino reports, shared by the analyzer, the model builder and the code fixes. Ids are grouped:
-/// the type (001-003), how it is constructed (004-006, 021, 025), its members (007-013, 022-023, 028-031, 033, 047), features (014-017, 024, 026-027, 032), pooling
+/// the type (001-003), how it is constructed (004-006, 021, 025), its members (007-013, 022-023, 028-031, 033, 046-048), features (014-017, 024, 026-027, 032), pooling
 /// (018-019), formatter registrations (020), the layout baseline (034-037).
 /// </summary>
 internal static class NinoDiagnostics
@@ -95,7 +95,10 @@ internal static class NinoDiagnostics
         "Attribute on an interface member has no effect",
         "[{0}] on member '{1}' of interface '{2}' has no effect: implementing types write their own member, with its own attributes; put it on the implementing member instead (an explicit implementation writes the interface's member, with these attributes)");
 
-    /// <summary>The <c>{0}</c> of <see cref="HostSizedVector"/> and <see cref="UnwrittenElements"/> for a member.</summary>
+    /// <summary>
+    /// The <c>{0}</c> of <see cref="HostSizedVector"/>, <see cref="UnwrittenElements"/> and
+    /// <see cref="PoorKeyHash"/> for a member.
+    /// </summary>
     public static string MemberOf(INamedTypeSymbol type, ISymbol member) =>
         $"Member '{member.Name}' of NinoType '{type.ToDisplayString()}'";
 
@@ -245,6 +248,10 @@ internal static class NinoDiagnostics
     /// parameter that takes them).</summary>
     public static string ManagedElements(ITypeSymbol array) =>
         $"'{array.ToDisplayString()}' is an inline array, and Nino writes only those of unmanaged values; use an array, or declare a formatter for it";
+
+    public static readonly DiagnosticDescriptor PoorKeyHash = Warning("NINO048",
+        "Struct key hashes only one field",
+        "{0} may not read back: the keys of '{1}' are '{2}', which inherits ValueType.GetHashCode, and .NET hashes only '{3}' of it, so keys with the same '{3}' collide and Nino refuses more than NinoSettings.MaxHashCollisions of them; override GetHashCode and Equals in '{2}', or use a record struct");
 
     /// <summary>Every descriptor above, which the analyzer reports. Last: static fields initialize in order.</summary>
     public static readonly ImmutableArray<DiagnosticDescriptor> All = typeof(NinoDiagnostics)

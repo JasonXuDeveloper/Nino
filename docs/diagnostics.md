@@ -56,6 +56,7 @@ Severities can be changed per project in `.editorconfig`, e.g. `dotnet_diagnosti
 | [NINO045](#nino045) | Error | Union case cannot be serialized |
 | [NINO046](#nino046) | Warning | A dictionary value view cannot be deserialized |
 | [NINO047](#nino047) | Error | An inline array or fixed-size buffer that cannot be written whole 🔧 |
+| [NINO048](#nino048) | Warning | A dictionary or set is keyed by a struct of which .NET hashes only one field |
 
 Besides these, `NinoSuppressor` hides the compiler's "field is never used / never assigned" (CS0169, CS0414,
 CS0649) and the IDE's "remove unused private member" / "make field readonly" (IDE0051, IDE0052, IDE0044) for
@@ -543,6 +544,27 @@ which it could write only a part, or nothing:
   the analyzer does not see the type (generic code). Use an array, or declare a formatter for the type.
 - **A fixed-size buffer over 1 MiB**, the size .NET itself allows an inline array. Use an array.
 - **`[NinoMemberFormatter]` on a fixed-size buffer.** No formatter can name the buffer's type. Remove the attribute.
+
+### NINO048
+
+The keys of a dictionary, set or lookup are a struct that inherits `ValueType.GetHashCode`, and .NET hashes only the
+field of it that the message names: the struct has padding, for example, or holds a reference
+([the exact rule](pitfalls.md#what-net-hashes-of-a-struct)). Keys with the same value there collide, and a read refuses
+more than `NinoSettings.MaxHashCollisions` of them, so what was written may not read back. Override `GetHashCode` and
+`Equals` in the struct, or make it a `record struct`; neither changes the bytes. A table with a comparer of its own
+[works too](pitfalls.md#struct-keys-of-dictionaries-and-sets). There is no code fix, because which of these is right is
+yours to decide.
+
+It is reported on a member of a `[NinoType]`, wherever in the member's type the table stands, and on a
+`NinoDeserializer` call that returns such a table. It is not reported
+
+- where the table may have a comparer: the initializer of the member, a constructor that assigns the member, or a
+  constructor of a class derived from the table passes more than literals, or the member is a property with code in its
+  accessors. A comparer that the member gets elsewhere (in a `[NinoFactory]` method, a callback or a derived class) is
+  not seen: suppress the warning there;
+- for sorted collections, which compare their keys and do not hash them;
+- for a table of a type parameter (`HashSet<T>` in a `[NinoType]` class `Box<T>`), whatever `T` stands for;
+- in Unity projects, where .NET's rule does not hold.
 
 ## Code generation for other languages
 

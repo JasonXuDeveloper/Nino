@@ -152,6 +152,12 @@ namespace Nino.Core.Internal
         /// </summary>
         public const int MaxRepeated = 1 << 20;
 
+        /// <summary>
+        /// How deep structs lie in each other: one that holds itself, which no runtime loads, is laid out by the
+        /// generator while the code is typed, and would never end.
+        /// </summary>
+        public const int MaxNesting = 128;
+
         /// <summary>The attribute of an inline array, by the name the runtime finds it by: a library may declare its own.</summary>
         public const string InlineArrayAttribute = "System.Runtime.CompilerServices.InlineArrayAttribute";
 
@@ -246,11 +252,12 @@ namespace Nino.Core.Internal
         /// repeats (<see cref="INinoLayoutView{TType}.TryGetFields"/>) once per element, as the leaves are. An
         /// auto-layout struct with more than one field is laid out by the rule of 64-bit CoreCLR (<see cref="PlaceAuto"/>)
         /// when <see cref="NinoLayoutModel.AutoPointerSize"/> gives its pointer size, and not at all (false) when it is 0;
-        /// neither is a field that repeats over more than <see cref="MaxRepeated"/> bytes.
+        /// neither is a field that repeats over more than <see cref="MaxRepeated"/> bytes, nor one inside more than
+        /// <see cref="MaxNesting"/> structs (<paramref name="depth"/>, which no caller gives).
         /// </summary>
         public static bool Measure<TType, TView>(TView view, TType type, in NinoLayoutModel model, int baseOffset,
             List<Leaf> leaves, out int size, out int align, List<int>? fieldOffsets = null,
-            List<KeyValuePair<TType, int>>? placedFields = null)
+            List<KeyValuePair<TType, int>>? placedFields = null, int depth = 0)
             where TView : INinoLayoutView<TType>
         {
             var leafKind = view.Leaf(type);
@@ -287,11 +294,13 @@ namespace Nino.Core.Internal
 
             size = align = 0;
             var fields = placedFields ?? new List<KeyValuePair<TType, int>>();
-            if (!view.TryGetFields(type, fields, out var kind, out int pack, out int minSize, out int repeats))
+            if (depth > MaxNesting ||
+                !view.TryGetFields(type, fields, out var kind, out int pack, out int minSize, out int repeats))
                 return false;
             if (kind == LayoutKind.Auto && fields.Count > 1)
                 return model.AutoPointerSize > 0 &&
-                       PlaceAuto(view, fields, model, baseOffset, leaves, out size, out align, fieldOffsets, placedFields != null);
+                       PlaceAuto(view, fields, model, baseOffset, leaves, out size, out align, fieldOffsets,
+                           placedFields != null, depth);
             if (pack <= 0)
                 pack = int.MaxValue;
 
@@ -301,7 +310,8 @@ namespace Nino.Core.Internal
             {
                 var field = fields[index];
                 int start = leaves.Count;
-                if (!Measure(view, field.Key, model, 0, leaves, out int fieldSize, out int fieldAlign))
+                if (!Measure(view, field.Key, model, 0, leaves, out int fieldSize, out int fieldAlign,
+                        depth: depth + 1))
                     return false;
                 fieldAlign = fieldAlign < pack ? fieldAlign : pack;
                 int offset;
@@ -376,7 +386,7 @@ namespace Nino.Core.Internal
         /// </summary>
         private static bool PlaceAuto<TType, TView>(TView view, List<KeyValuePair<TType, int>> fields,
             in NinoLayoutModel model, int baseOffset, List<Leaf> leaves, out int size, out int align,
-            List<int>? fieldOffsets, bool recordFields)
+            List<int>? fieldOffsets, bool recordFields, int depth)
             where TView : INinoLayoutView<TType>
         {
             int autoPointerSize = model.AutoPointerSize;
@@ -390,7 +400,7 @@ namespace Nino.Core.Internal
             for (int i = 0; i < count; i++)
             {
                 own[i] = new List<Leaf>();
-                if (!Measure(view, fields[i].Key, model, 0, own[i], out sizes[i], out aligns[i]))
+                if (!Measure(view, fields[i].Key, model, 0, own[i], out sizes[i], out aligns[i], depth: depth + 1))
                     return false;
                 primitive[i] = view.IsAutoPrimitive(fields[i].Key);
                 int required = primitive[i] ? autoPointerSize : aligns[i];

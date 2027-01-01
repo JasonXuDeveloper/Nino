@@ -53,6 +53,7 @@ warning here usually means data is dropped. Full text: https://nino.xgamedev.net
 | NINO045 | Error | A case of a `[NinoType]` C# `union` has no Nino formatter | Mark the case type `[NinoType]`, use a supported type, or register a formatter with `[assembly: NinoFormatter(...)]` |
 | NINO046 | Warning | A member's type holds a dictionary's `ValueCollection`: written as a sequence, but reading it throws `NotSupportedException` (no keys) | Use `List<TValue>` or the dictionary itself |
 | NINO047 | Error | An inline array or fixed-size buffer Nino cannot write whole: a `[NinoType]` inline array that is not raw, an inline array of a type that is not unmanaged (`string`) without a formatter, a buffer over 1 MiB, `[NinoMemberFormatter]` on a buffer | Remove `[NinoType]` 🔧 (an inline array of unmanaged values is written without it), or use an array |
+| NINO048 | Warning | The keys of a dictionary, set or lookup are a struct without a `GetHashCode` of its own, of which .NET hashes only the field named (padding, a reference, a `float`, a nested struct ...): keys with the same value there collide, and a read refuses more than `MaxHashCollisions` (100) of them | Make it a `record struct`, or override `GetHashCode` and `Equals` (same bytes); for a struct that is not yours, start the member with a table that has a comparer |
 
 `NinoSuppressor` also hides CS0169/CS0414/CS0649 and IDE0051/IDE0052/IDE0044 for private members Nino serializes.
 
@@ -70,8 +71,13 @@ warning here usually means data is dropped. Full text: https://nino.xgamedev.net
 - `Nino: no formatter for T`: mark `T` `[NinoType]`, declare a formatter, and install `Nino` in the project declaring
   it (in Unity, reference `Nino.Core`). Under Native AOT, name the exact closed type in code the generator sees.
 - A type id that is not a registered subtype: load the assembly first, rename with `[NinoFormerName]`, or
-  `NinoPolymorphic.TryRegister<Closed<T>>()` for a closed generic only read. On write: the runtime type is not a
-  `[NinoType]` (base with `inheritedBySubtypes: false`, or no generator in its assembly).
+  `NinoPolymorphic.TryRegister<Closed<T>>()` for a closed generic only read. Where the message names a type instead of
+  an id ("the data holds a X where a Y is expected"), the program knows it, but it is no `Y`: read the data as the base
+  it was written as. On write: the runtime type is not a `[NinoType]` (base with `inheritedBySubtypes: false`, or no
+  generator in its assembly).
 - A cycle while serializing: `trackReferences: true` on the types of the cycle. Nested deeper than `MaxDepth`: give
   the recursive type a parameterless constructor and settable members so it can be deferred.
+- More than `NinoSettings.MaxHashCollisions` keys of the data share a hash bucket: hostile data, or keys with a poor
+  hash code, which a struct often inherits (NINO048). Give it one of all its fields: the bytes stay the same, so the
+  data that was refused reads back.
 - Old data unreadable or wrong values: the type is positional and its members changed; see the formats table.

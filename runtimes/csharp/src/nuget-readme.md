@@ -39,7 +39,7 @@ For .NET, Unity (Mono and IL2CPP), Godot, Native AOT and HybridCLR, with Go, Rus
   which read and write your types through the code `nino-gen` generates. [Other languages](https://nino.xgamedev.net/en/docs/v4/advanced/codegen)
 - **Rich types that evolve.** Polymorphism without tags, version-tolerant and keyed types, reference tracking,
   serialization callbacks, every BCL collection. [Supported types](https://nino.xgamedev.net/en/docs/v4/types)
-- **Mistakes caught as you type.** 47 analyzer diagnostics, many with a one-click fix, and a
+- **Mistakes caught as you type.** 48 analyzer diagnostics, many with a one-click fix, and a
   [layout baseline](https://nino.xgamedev.net/en/docs/v4/evolving-data#layout-baseline) that flags any change to a saved
   or sent type that old data or old builds could not read. [Analyzers](https://nino.xgamedev.net/en/docs/v4/analyzers)
 

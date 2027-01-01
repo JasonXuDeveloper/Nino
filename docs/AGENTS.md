@@ -28,8 +28,9 @@ codegen.md                   nino-gen for contributors: where it lives, the pipe
                              site's codegen pages
 diagnostics.md               every NINO diagnostic with its fix (the analyzer's help links point here), and nino-gen's
                              NINOGEN ones
-pitfalls.md                  problems met building v4 (memory layouts across runtimes, the generator, benchmarking)
-                             and what Nino does about them; read before changing the wire format or raw fast paths
+pitfalls.md                  problems met building v4 (reads into existing values, struct keys of hash tables, memory
+                             layouts across runtimes, the generator, benchmarking) and what Nino does about them; read
+                             before changing the wire format or raw fast paths
 layouts.md                   the layout of every unmanaged BCL struct on every runtime CI runs (size, field offsets),
                              against the canonical one, from runtimes/csharp/tests/Nino.RuntimeTests' `# layout` lines
 v4-benchmarks.md             build-time and runtime numbers against v3 3.3.13 and MemoryPack; the build and runtime
