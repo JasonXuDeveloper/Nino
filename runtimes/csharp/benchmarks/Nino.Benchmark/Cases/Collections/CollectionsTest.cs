@@ -21,7 +21,9 @@ namespace Nino.Benchmark;
 /// deserialized into new instances: a list of tuples (packed by Nino, copied with padding by MemoryPack), an array
 /// of key-value pairs, a dictionary of ints, and the hashed, queued, linked, sorted and concurrent collections, whose fast paths depend on
 /// the runtime's collection layouts and on SIMD. Against MemoryPack, MessagePack, protobuf-net and Google.Protobuf
-/// (whose messages know sequences and maps only, so a set, a queue and a list are one message). Also a list that
+/// (whose messages know sequences and maps only, so a set, a queue and a list are one message). Also 80 pairs and 80
+/// tuples that each hold a list of 1 to 24 ints (<c>KeyValuePair&lt;int, List&lt;int&gt;&gt;[]</c>,
+/// <c>(int, List&lt;int&gt;)[]</c>), where the inner list's write is inlined below the pair's and the array's. And a list that
 /// holds itself (<see cref="SelfTree"/>, 5,461 lists), which counts the depth at every level: against MemoryPack only
 /// (MessagePack fails to read it back, protobuf-net has no list of lists). And nullable values with every fifth one null
 /// (<c>long?[]</c>, <c>List&lt;int?&gt;</c>, <c>decimal?[]</c> and <c>Vec3?[]</c>, a user's struct of three floats: 16
@@ -108,6 +110,8 @@ namespace Nino.Benchmark;
 [BenchCase("NestedLists", Without = "Protobuf", Builds = "v4", Export = false)]
 [BenchCase("NestedStringLists", Without = "Protobuf", Builds = "v4", Export = false)]
 [BenchCase("DictionaryOfLists", Without = "Protobuf", Builds = "v4", Export = false)]
+[BenchCase("KeyValuePairsOfLists", Proto = "IntListPairList", Export = false)]
+[BenchCase("TuplesOfLists", Proto = "IntListTupleList", Export = false)]
 [BenchClass(Buffer = "1 << 16", Bytes = "{Library}{Case}Bytes", Order = "case")]
 [NinoJob]
 public partial class CollectionsTest
@@ -222,6 +226,10 @@ public partial class CollectionsTest
         new(Enumerable.Range(0, N).Select(i => (ImmutableArrayStrings[i], i * 7919 % 1009)));
 #endif
     private static readonly KeyValuePair<int, int>[] KeyValuePairs = Enumerable.Range(0, N).Select(i => new KeyValuePair<int, int>(i, i * 7)).ToArray();
+    private static readonly KeyValuePair<int, List<int>>[] KeyValuePairsOfLists = Enumerable.Range(0, 80)
+        .Select(i => new KeyValuePair<int, List<int>>(i, Enumerable.Range(i, i % 24 + 1).ToList())).ToArray();
+    private static readonly (int, List<int>)[] TuplesOfLists =
+        KeyValuePairsOfLists.Select(pair => (pair.Key, pair.Value)).ToArray();
     private static readonly HashSet<int> HashSet = new(Enumerable.Range(0, N).Select(i => i * 3));
     // The Go, Rust and TypeScript benchmarks' sets: 1,000 distinct non-negative ints in no order, and "member 0" to
     // "member 999" added in no order (HashSet above holds multiples of 3, added in order).

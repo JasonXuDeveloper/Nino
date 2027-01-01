@@ -116,7 +116,16 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            WriteEach<TA, TB, TFormatterA, TFormatterB>(run, first, second, ref writer);
+            // Classes after a key the loop of values can write take that loop, on the caller's writer: a class's body may
+            // end in a call that takes the writer's address (a subtype's handler), so one of WriteMixedValues' own would
+            // stay in memory and only cost its moves (three under strings: 17 ns for 23, under ints 15 for 21, Apple M4).
+            if (!typeof(TB).IsValueType && NinoKind<TFormatterB>.Flat &&
+                NinoRuns.KeyOf<TA, TFormatterA>() != NinoRun.NoKey)
+                NinoRuns.WriteLoop<TB, TFormatterB>(ref Unsafe.Add(ref run.First, second), run.Count, run.Stride,
+                    NinoRuns.KeyOf<TA, TFormatterA>() + ((first - second) << 8), NinoRun.Rebase(run.InUse, second),
+                    ref writer);
+            else
+                WriteEach<TA, TB, TFormatterA, TFormatterB>(run, first, second, ref writer);
         }
 
         /// <summary>
@@ -150,8 +159,7 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Whether the first item's loop writes the second item as the key in front of its values for less than a write
         /// of its own: a <see cref="TakesKeys"/> loop any key, a polymorphic base's one of four or eight bytes (strings
-        /// took 1.2 to 1.5 of the pair loop's cycles there, a <see cref="Guid"/> 1.7). Lists, whose loop writes the key by
-        /// itself, took 1.1 to 1.2.
+        /// took 1.2 to 1.5 of the pair loop's cycles there, a <see cref="Guid"/> 1.7).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool Shifts<TA, TB, TFormatterA, TFormatterB>()
@@ -191,6 +199,10 @@ namespace Nino.Core.Internal
         private struct Dense { }
         private struct Sparse { }
 
+        /// <summary>
+        /// The loop of <see cref="WriteEach"/>, through a writer of its own, whose position stays in registers: the
+        /// caller's came by reference and was loaded and stored for every item.
+        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteMixedValues<TA, TB, TFormatterA, TFormatterB, TStorage>(scoped ref byte key,
             int count, nint stride, nint valueOffset, int inUse, ref Writer writer)
@@ -198,30 +210,34 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
             where TStorage : struct
         {
+            Writer local = default;
+            writer.CopyTo(ref local);
             for (; count != 0; count--, key = ref Unsafe.Add(ref key, stride))
             {
                 if (typeof(TStorage) == typeof(Sparse) && NinoRun.Skips(ref key, inUse))
                     continue;
 
-                default(TFormatterA).Serialize(Unsafe.As<byte, TA>(ref key), ref writer);
+                default(TFormatterA).Serialize(Unsafe.As<byte, TA>(ref key), ref local);
                 if (RawFormatter.Is<TB, TFormatterB>())
                 {
                     int size = Unsafe.SizeOf<TB>();
                     // Retain the free-byte count across the raw write so advancing cannot reload it.
-                    ref byte destination = ref writer.FreeSpace(out int available);
+                    ref byte destination = ref local.FreeSpace(out int available);
                     if ((uint)available < (uint)size)
                     {
-                        writer.UnsafeGrowAt(available, 0, size);
-                        destination = ref writer.FreeSpace(out available);
+                        local.UnsafeGrowAt(available, 0, size);
+                        destination = ref local.FreeSpace(out available);
                     }
                     NinoBlocks.WriteItem<TB, TFormatterB>(
                         in Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)), ref destination);
-                    writer.UnsafeSetCursor(ref Unsafe.Add(ref destination, size), available - size);
+                    local.UnsafeSetCursor(ref Unsafe.Add(ref destination, size), available - size);
                 }
                 else
                     default(TFormatterB).Serialize(Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)),
-                        ref writer);
+                        ref local);
             }
+
+            local.ReturnTo(ref writer);
         }
 
         internal readonly struct OwnedReader { }
