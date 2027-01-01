@@ -151,3 +151,9 @@ value check in a runtime or a template.
 - Expect Rust's `Default` for arrays, and serde's impls, to end at 32 values, and `core::array::try_from_fn` to be
   unstable: a generated type with a longer array writes its `Default` and uses `nino::serde_array`, and reading a
   `[T; N]` needs `T: Default` (#617).
+- TypeScript: keep a NaN's bits in a short `float` or `double` array by asking once per array, not once per element:
+  sum `value - value` over the elements (0 for every finite number), and copy the whole array as bytes when the sum is
+  not 0 (a NaN or an infinity). V8 may quiet a signalling NaN it moves through a `number` (#400). The sum is within the
+  spread of the plain loop for 2 to 16 elements; a branch per element took a quarter longer for 16 floats, and always
+  copying (`slice`, or `set` through a scratch buffer) up to 2.8 times as long for the smallest (local Arm64, Node, a
+  decision only).

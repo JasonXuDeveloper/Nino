@@ -39,7 +39,10 @@ call, a helper that takes a function, or a `read_into` / `deserializeInto` path.
   it every container around the value marks and trails the bodies that may be deferred past depth 128, an element at a
   time. A collection of itself (`Tree(Vec<Tree>)`, #381's `SelfTree`) read 16 % slower with a constant `true` and as
   fast as before with the exact flag (Criterion's `compare`, local Arm64, a decision only). It cannot be a constant
-  expression over the value's own type there (a const cycle), so nino-gen writes the answer.
+  expression over the value's own type there (a const cycle), so nino-gen writes the answer. The derive sees one type
+  at a time and cannot (#636): the type itself adds nothing to its constant, a type held inline gives its own (it
+  cannot lead back), and only another user type behind a collection or a `Box` is `true`, which costs a list of such
+  structs a mark and a trail an element. No bench type is one; before widening what is `true`, check that again.
 
 - Generate a direct fixed-stride fallback when `TryReadRaw` or `TryWriteRaw` declines a Go layout. Apple Arm64
   disassembly of the padded Gappy and Marked fixtures had direct decode and encode calls on the fallback.
