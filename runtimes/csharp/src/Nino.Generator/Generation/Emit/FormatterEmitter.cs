@@ -481,9 +481,9 @@ internal static class FormatterEmitter
         string t = m.TypeName;
         string self = m.Self;
         // Every class that dispatches its subtypes has dispatch methods (DispatchEmitter): a root's cover its
-        // hierarchy; a class below it tests its own subtypes, or forwards to a base's and checks that the type read is
-        // one of its own (DispatchEmitter.ForwardTarget). A generic type is its own root: its dispatch selects one of
-        // its closed instances.
+        // hierarchy; a class below it tests its own subtypes, or forwards to a base's the ids of its own types
+        // (DispatchEmitter.ForwardTarget). A generic type is its own root: its dispatch selects one of its closed
+        // instances.
         const string write = "__WriteSubtype(value, ref writer);";
         const string read = "__ReadSubtype(id, ref reader, ref value, prefixChecked);";
         w.Line(names.Inline);
