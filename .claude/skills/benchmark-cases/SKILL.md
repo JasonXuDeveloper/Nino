@@ -181,7 +181,8 @@ each harness                          -->  reads cases.json, looks the codec up 
 - Go, Rust, TypeScript: the same data in each `bench` against that language's competitors, each timed between bytes
   and the value its users keep, with no conversion inside the timing: Go's and Rust's other formats the generated
   types, Protocol Buffers its own messages (as Google.Protobuf in .NET), TypeScript's MessagePack and JSON plain data
-  (sets as arrays, `bigint`s in JSON as strings). A TypeScript scenario whose codec the generated code lacks is
+  (sets as arrays, `bigint`s in JSON as strings; a set case there times Nino's checked `Set` against an array, so its
+  ratio is not a gap of the runtime). A TypeScript scenario whose codec the generated code lacks is
   skipped, so runtime-ab can run the head's `bench.ts` on an older base.
 - In `runtimes/*/bench` ([references/runtime-inputs.md](references/runtime-inputs.md), before adding or changing such a case, or when
   a TypeScript number moves without a code change): rotate the inputs of any microbenchmark that parses (K variants,

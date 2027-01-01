@@ -61,7 +61,7 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<TEntry>.WriteFixed(in TEntry value, ref byte destination) =>
-            NinoBlocks.WriteItem<T, TFormatter>(default(TEntry).Value(ref Unsafe.AsRef(in value)), ref destination);
+            default(TFormatter).WriteFixed(default(TEntry).Value(ref Unsafe.AsRef(in value)), ref destination);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         void INinoFormatter<TEntry>.ReadBlock(ref TEntry value, ref byte source) =>
@@ -72,7 +72,7 @@ namespace Nino.Core.Internal
         {
             if (Fixed)
             {
-                NinoBlocks.WriteItem<T, TFormatter>(default(TEntry).Value(ref value), ref writer.Reserve(Size));
+                default(TFormatter).WriteFixed(default(TEntry).Value(ref value), ref writer.Reserve(Size));
                 return;
             }
 
@@ -116,7 +116,7 @@ namespace Nino.Core.Internal
                 NinoUnsafe.Copy(ref Unsafe.As<T, byte>(ref value), ref source, (uint)NinoBlockPlan<T, TFormatter>.ReadSize);
 #endif
             else
-                NinoBlocks.ReadItem<T, TFormatter>(ref value, ref source);
+                default(TFormatter).ReadBlock(ref value, ref source);
         }
     }
 
@@ -179,8 +179,8 @@ namespace Nino.Core.Internal
         void INinoFormatter<CollectionFields.MapEntry<TKey, TValue>>.WriteFixed(
             in CollectionFields.MapEntry<TKey, TValue> value, ref byte destination)
         {
-            NinoBlocks.WriteItem<TKey, TKeyFormatter>(value.Key, ref destination);
-            NinoBlocks.WriteItem<TValue, TValueFormatter>(value.Value, ref Unsafe.Add(ref destination, KeySize));
+            default(TKeyFormatter).WriteFixed(value.Key, ref destination);
+            default(TValueFormatter).WriteFixed(value.Value, ref Unsafe.Add(ref destination, KeySize));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -273,8 +273,8 @@ namespace Nino.Core.Internal
             if (Fixed)
             {
                 ref byte destination = ref writer.Reserve(Size);
-                NinoBlocks.WriteItem<TKey, TKeyFormatter>(value.Key, ref destination);
-                NinoBlocks.WriteItem<TValue, TValueFormatter>(value.Value, ref Unsafe.Add(ref destination, KeySize));
+                default(TKeyFormatter).WriteFixed(value.Key, ref destination);
+                default(TValueFormatter).WriteFixed(value.Value, ref Unsafe.Add(ref destination, KeySize));
                 return;
             }
 

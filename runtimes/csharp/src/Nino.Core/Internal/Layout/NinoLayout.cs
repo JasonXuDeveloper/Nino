@@ -229,6 +229,9 @@ namespace Nino.Core.Internal
 
         private static readonly ConcurrentDictionary<Type, Info> Cache = NinoUnload.Cache<Info>();
 
+        // Initializes that class with this one, before any NinoLayout<T>: only then does the JIT fold its field.
+        private static readonly bool CompilerKnown = NinoCompiler.AheadOfTime;
+
         internal sealed class Info
         {
             /// <summary>Whether the memory layout equals the canonical layout (raw copies are valid).</summary>
@@ -627,6 +630,22 @@ namespace Nino.Core.Internal
     }
 
     /// <summary>
+    /// Whether NativeAOT compiled this code. It folds no field of <see cref="NinoLayout{T}"/>, so what a type does not
+    /// need stays in each of its reads and writes: 338 instructions to write one raw value, 44 without the clearing of
+    /// padding most types have not. There the rare parts are calls. A field of a class that has nothing else: NativeAOT
+    /// computes it while it compiles, and the JIT folds it as it imports the test, where .NET 8 left calls of
+    /// <see cref="RuntimeFeature"/>'s property in the write of a struct with padding.
+    /// </summary>
+    internal static class NinoCompiler
+    {
+#if NET8_0_OR_GREATER
+        internal static readonly bool AheadOfTime = !RuntimeFeature.IsDynamicCodeCompiled;
+#else
+        internal static bool AheadOfTime => false;
+#endif
+    }
+
+    /// <summary>
     /// Canonical layout of <typeparamref name="T"/> (see <see cref="NinoLayout"/>). The flags are JIT-time constants:
     /// on runtimes where the layout is canonical and the type has no padding, raw writes cost nothing extra.
     /// </summary>
@@ -709,6 +728,19 @@ namespace Nino.Core.Internal
         {
             if (!HasPadding)
                 return;
+            if (NinoCompiler.AheadOfTime)
+                ClearApart(ref destination, count);
+            else
+                ClearInline(ref destination, count);
+        }
+
+        // For a compiler that folds none of the fields below (NinoCompiler.AheadOfTime).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ClearApart(ref byte destination, int count) => ClearInline(ref destination, count);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ClearInline(ref byte destination, int count)
+        {
             // A single value with at most four padding runs and two Nullable fields (a struct of a few T? fields):
             // constant stores and tests, inlined. Mask.Clear's loops over the tables took 9.6 ns for a 40-byte
             // struct of an int, a long? and a double?, against 3.3 for MemoryPack's copy (local, AVX-512 Xeon).
@@ -783,11 +815,18 @@ namespace Nino.Core.Internal
                 NinoUnsafe.WriteIn(ref destination, in value);
                 ClearPadding(ref destination);
             }
+            else if (NinoCompiler.AheadOfTime)
+            {
+                WriteApart(ref destination, in value);
+            }
             else
             {
                 WriteConverted(ref destination, value);
             }
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void WriteApart(ref byte destination, in T value) => WriteConverted(ref destination, value);
 
 #if !NET8_0_OR_GREATER
         // A noncanonical NinoNullable<T> is still a raw struct. Its layout map can feed the existing byte
@@ -844,16 +883,19 @@ namespace Nino.Core.Internal
         public static T Read(ref byte source) =>
             CopiesAsIs ? NinoUnsafe.Read<T>(ref source)
             : typeof(T) == typeof(bool) ? ReadBool(ref source)
+            : NinoCompiler.AheadOfTime ? ReadApart(ref source)
             : ReadConverted(ref source);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static T ReadApart(ref byte source) => ReadConverted(ref source);
 
         // A bool's byte is checked (0 or 1), which the other types never pay for. Inlined, only the throw is a call: a
         // call per value kept registers, and the vectors of the run around it, across it.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static T ReadBool(ref byte source)
         {
-            if (source > 1)
-                NinoThrow.InvalidBool(source);
-            return NinoUnsafe.Read<T>(ref source);
+            bool value = NinoUnsafe.CheckedBool(source);
+            return Unsafe.As<bool, T>(ref value);
         }
 
         // Its own method, as WriteConverted: where CopiesAsIs does not fold (Tier0, Mono, IL2CPP), a local whose

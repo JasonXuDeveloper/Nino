@@ -99,7 +99,7 @@ func rfn(s)
   case s.kind
   when "prim"
     ret "(*nino.Reader)." + s.primitive
-  when "rawstruct", "emptystruct", "named"
+  when "rawstruct", "emptystruct"
     ret "read" + gotype(s)
   when "string"
     ret "(*nino.Reader).StringPtr"
@@ -223,8 +223,11 @@ func wfn(s)
   case s.kind
   when "prim"
     ret "(*nino.Writer)." + s.primitive
-  when "rawstruct", "emptystruct", "named"
+  when "rawstruct", "emptystruct"
     ret "write" + gotype(s)
+  when "named"
+    # The loop it is an item of counts its level.
+    ret s.level_counted ? wfn(s.named.value) : helper(s, "write")
   when "string"
     ret "(*nino.Writer).StringPtr"
   when "utf8"
@@ -394,7 +397,8 @@ func array_loop(s, o, x, each)
   ret array.add $loop "}"
 end
 
-# The statements (lines) encoding the raw value `x` at offset `o` of `b`, whose bytes are zero.
+# The statements (lines) encoding the raw value `x` at offset `o` of `b`, whose bytes are zero where `s` needs them so
+# (`needs_zero`).
 func encode(s, o, x)
   case s.kind
   when "rawarray"

@@ -12,7 +12,7 @@ import (
 const highBits = 0x8080808080808080
 
 // isASCII reports whether every byte of b is below 0x80: up to 16 bytes as one or two words that may overlap (no
-// loop), longer text eight bytes at a time.
+// loop), longer text 64 bytes at a time, then eight.
 func isASCII(b []byte) bool {
 	n := len(b)
 	if n > 16 {
@@ -31,13 +31,23 @@ func isASCII(b []byte) bool {
 	return or < 0x80
 }
 
-// isASCIILong is [isASCII] past 16 bytes. It stops at the first word with a byte of 0x80 or above, so text that is
-// not ASCII (written as Latin-1 or UTF-16 next) is not read to its end first.
+// isASCIILong is [isASCII] past 16 bytes. It stops at the first step with a byte of 0x80 or above, so text that is
+// not ASCII (written as Latin-1 or UTF-16 next) is not read to its end first. One test for the eight words of a step:
+// with a test a word, checking a long text took longer than copying it.
 //
 //go:noinline
 func isASCIILong(b []byte) bool {
 	if binary.LittleEndian.Uint64(b[len(b)-8:])&highBits != 0 {
 		return false
+	}
+	for ; len(b) >= 64; b = b[64:] {
+		s := (*[64]byte)(b)
+		if (binary.LittleEndian.Uint64(s[:])|binary.LittleEndian.Uint64(s[8:])|
+			binary.LittleEndian.Uint64(s[16:])|binary.LittleEndian.Uint64(s[24:])|
+			binary.LittleEndian.Uint64(s[32:])|binary.LittleEndian.Uint64(s[40:])|
+			binary.LittleEndian.Uint64(s[48:])|binary.LittleEndian.Uint64(s[56:]))&highBits != 0 {
+			return false
+		}
 	}
 	for ; len(b) >= 8; b = b[8:] {
 		if binary.LittleEndian.Uint64(b)&highBits != 0 {
@@ -131,13 +141,32 @@ func (r *Reader) latin1Above(b []byte) string {
 	return unsafe.String(unsafe.SliceData(t), m)
 }
 
-// latin1Text writes the Latin-1 bytes b as UTF-8 to t (room for 2*len(b)) and returns the bytes written.
+// latin1Text writes the Latin-1 bytes b as UTF-8 to t, which holds it, and returns the bytes written.
 func latin1Text(t, b []byte) int {
-	if useRead && len(t) >= 2*len(b)+wireSlack {
-		// The vector path (strings_wire_amd64.s), with room for its stores.
-		return readLatin1(unsafe.Pointer(unsafe.SliceData(t)), unsafe.Pointer(unsafe.SliceData(b)), len(b))
+	at := 0
+	if useRead {
+		if len(t) >= 2*len(b)+wireSlack {
+			// The vector path (strings_wire_amd64.s), with room for its stores.
+			return readLatin1(unsafe.Pointer(unsafe.SliceData(t)), unsafe.Pointer(unsafe.SliceData(b)), len(b))
+		}
+		at, b = latin1Parts(t, b)
 	}
-	return latin1UTF8(t, b)
+	return at + latin1UTF8(t[at:], b)
+}
+
+// latin1Parts is the vector path of [latin1Text] where t has no room for two bytes a byte and for its stores past them,
+// but is about as long as the text: it takes as much at a time as surely fits, about half of what is left, and returns
+// the bytes written and the end of b it left.
+func latin1Parts(t, b []byte) (int, []byte) {
+	at := 0
+	for {
+		n := min(len(b), (len(t)-at-wireSlack)/2)
+		if n < wireRun {
+			return at, b
+		}
+		at += readLatin1(unsafe.Pointer(&t[at]), unsafe.Pointer(unsafe.SliceData(b)), n)
+		b = b[n:]
+	}
 }
 
 // utf16Short returns the text of UTF-16 code units (0 < len(b)/2 <= textShort/3) as WTF-8, in r.text.
@@ -158,6 +187,37 @@ func (r *Reader) utf16Short(b []byte) string {
 	return unsafe.String(unsafe.SliceData(t), m)
 }
 
+// utf16Text writes the UTF-16 code units b (2 bytes each, little-endian) as WTF-8 to t, which holds it, and returns
+// the bytes written.
+func utf16Text(t, b []byte) int {
+	at := 0
+	if useRead {
+		if len(t) >= 3*(len(b)/2)+wireSlack {
+			return readUTF16(unsafe.Pointer(unsafe.SliceData(t)), unsafe.Pointer(unsafe.SliceData(b)), len(b)/2)
+		}
+		at, b = utf16Parts(t, b)
+	}
+	return at + utf16UTF8(t[at:], b)
+}
+
+// utf16Parts is to [utf16Text] what [latin1Parts] is to latin1Text, at three bytes a unit: text of three bytes a unit
+// (CJK) is nearly all one call where t is as long as the text.
+func utf16Parts(t, b []byte) (int, []byte) {
+	at := 0
+	for {
+		n := min(len(b)/2, (len(t)-at-wireSlack)/3)
+		if n < wireRun {
+			return at, b
+		}
+		if b[2*n-1]&0xFC == 0xD8 {
+			// Not between the halves of a pair, which are one char.
+			n--
+		}
+		at += readUTF16(unsafe.Pointer(&t[at]), unsafe.Pointer(unsafe.SliceData(b)), n)
+		b = b[2*n:]
+	}
+}
+
 // stringBytes is the bytes of s, without a copy (never written to).
 func stringBytes(s string) []byte {
 	return unsafe.Slice(unsafe.StringData(s), len(s))
@@ -171,9 +231,9 @@ func latin1String(b []byte) string {
 	return latin1Wide(b)
 }
 
-// shortText is the most bytes of UTF-8 a short text read takes: it is converted on the stack in one pass and
-// copied into its string (one allocation, not cleared first). Longer text is measured first, then converted into
-// its own allocation.
+// shortText is the most bytes of UTF-8 a short text read takes: it is converted on the stack in one pass (with room
+// for the vector path's stores) and copied into its string (one allocation, not cleared first). Longer text is
+// measured first, then converted into its own allocation.
 const shortText = 192
 
 // latin1Wide is [latin1String] of text with a byte of 0x80 or above: each such byte is two bytes of UTF-8.
@@ -181,8 +241,8 @@ const shortText = 192
 //go:noinline
 func latin1Wide(b []byte) string {
 	if len(b) <= shortText/2 {
-		var buf [shortText]byte
-		return string(buf[:latin1UTF8(buf[:], b)])
+		var buf [shortText + wireSlack]byte
+		return string(buf[:latin1Text(buf[:], b)])
 	}
 	high := 0
 	p := b
@@ -193,7 +253,7 @@ func latin1Wide(b []byte) string {
 		high += int(c >> 7)
 	}
 	out := make([]byte, len(b)+high)
-	return unsafe.String(unsafe.SliceData(out), latin1UTF8(out, b))
+	return unsafe.String(unsafe.SliceData(out), latin1Text(out, b))
 }
 
 // latin1UTF8 writes Latin-1 bytes as UTF-8 to dst and returns how many bytes it wrote (all of them when dst holds
@@ -254,34 +314,62 @@ func utf16String(b []byte) string {
 	b = b[:len(b)&^1]
 	if len(b) <= 2*shortText/3 {
 		// At most 3 bytes of UTF-8 a unit.
-		var buf [shortText]byte
-		return string(buf[:utf16UTF8(buf[:], b)])
+		var buf [shortText + wireSlack]byte
+		return string(buf[:utf16Text(buf[:], b)])
 	}
+	out := make([]byte, utf16Size(b))
+	return unsafe.String(unsafe.SliceData(out), utf16Text(out, b))
+}
+
+// utf16Size returns the bytes that UTF-16 code units (2 bytes each, little-endian) take as WTF-8: a byte each, one more
+// from U+0080 on and another from U+0800 on, less two for the halves of a pair, which are one char of four. Four units
+// are counted at a time (four ASCII units, most of a text with few other chars, by a test of their own).
+func utf16Size(b []byte) int {
+	const (
+		ones = 0x0001000100010001
+		tops = 0x8000800080008000 // the top bit of each unit
+	)
 	size := 0
-	for p := b; len(p) >= 2; {
-		if len(p) >= 8 && binary.LittleEndian.Uint64(p)&asciiUnits == 0 {
+	for ; len(b) >= 10; b = b[8:] {
+		word := binary.LittleEndian.Uint64(b)
+		if word&asciiUnits == 0 {
 			size += 4
-			p = p[8:]
 			continue
 		}
-		u := uint32(p[0]) | uint32(p[1])<<8
-		p = p[2:]
+		// Adding to the bits from U+0080 (U+0800) up carries into a unit's top bit exactly when one of them is set, unless
+		// it is the top bit itself.
+		two := (word&0x7F807F807F807F80 + 0x7F807F807F807F80 | word) & tops
+		three := (word&0x7800780078007800 + 0x7800780078007800 | word) & tops
+		more := two>>15 + three>>15
+		// A unit of zero is a surrogate (D800 to DFFF); the borrow of the test reaches only units above one.
+		if s := word&0xF800F800F800F800 ^ 0xD800D800D800D800; (s-ones)&^s&tops != 0 {
+			// A pair is a high one (D800 to DBFF) with a low one (DC00 to DFFF) after it, maybe the first of the next four:
+			// off has none of the six bits above 0x3FF there (the same carry tells).
+			off := (word ^ 0xD800D800D800D800) | (binary.LittleEndian.Uint64(b[2:]) ^ 0xDC00DC00DC00DC00)
+			pairs := ^(off&0x7C007C007C007C00 + 0x7C007C007C007C00 | off) & tops
+			more -= pairs >> 14
+		}
+		// The product's top unit is the sum of the four.
+		size += 4 + int(more*ones>>48)
+	}
+	for len(b) >= 2 {
+		u := uint32(b[0]) | uint32(b[1])<<8
+		b = b[2:]
 		switch {
 		case u < 0x80:
 			size++
 		case u < 0x800:
 			size += 2
-		case u&0xFC00 == 0xD800 && len(p) >= 2 && p[1]&0xFC == 0xDC:
+		case u&0xFC00 == 0xD800 && len(b) >= 2 && b[1]&0xFC == 0xDC:
 			// A pair: one char of 4 bytes.
 			size += 4
-			p = p[2:]
+			b = b[2:]
 		default:
-			// Any other char, or an unpaired surrogate (in WTF-8): 3 bytes.
+			// Any other char, half of a pair counted above, or an unpaired surrogate (in WTF-8): 3 bytes.
 			size += 3
 		}
 	}
-	out := make([]byte, size)
-	return unsafe.String(unsafe.SliceData(out), utf16UTF8(out, b))
+	return size
 }
 
 // utf16UTF8 writes UTF-16 code units (2 bytes each, little-endian) as WTF-8 to dst and returns how many bytes it

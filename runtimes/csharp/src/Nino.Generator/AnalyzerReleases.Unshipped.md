@@ -27,3 +27,4 @@ NINO044 | Nino | Error | Serialization callback on a struct copied as raw memory
 NINO045 | Nino | Error | Union case cannot be serialized
 NINO046 | Nino | Warning | A dictionary value view cannot be deserialized
 NINO047 | Nino | Error | Inline array or fixed-size buffer cannot be serialized
+NINO048 | Nino | Warning | Struct key hashes only one field

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	nino "github.com/JasonXuDeveloper/Nino/runtimes/go/v4"
+	"github.com/JasonXuDeveloper/Nino/runtimes/go/v4/internal/corpustest"
 )
 
 // Depth, deferral, regions and polymorphism, checked against the spec's examples and by round trips, without the
@@ -193,6 +194,13 @@ func TestSelfNestingCollection(t *testing.T) {
 	if _, err := nino.Serialize(&TreeHolder{Tree: tree}, WriteTreeHolder); !errors.Is(err, nino.ErrTooDeep) {
 		t.Fatalf("600 levels: %v", err)
 	}
+}
+
+func TestSelfNestingLimit(t *testing.T) {
+	corpustest.SelfNesting(t, corpustest.NestedTree, ReadTreeHolder, WriteTreeHolder,
+		func(v *TreeHolder) { v.Tree = Tree{v.Tree} })
+	corpustest.SelfNesting(t, corpustest.NestedDictTree, ReadTreeHolder, WriteTreeHolder,
+		func(v *TreeHolder) { v.DictTree = DictTree{{Value: v.DictTree}} })
 }
 
 // TestCycle: an untracked cycle would be deferred forever; the writer finds it.

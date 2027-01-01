@@ -368,6 +368,22 @@ fn deep_non_deferrable() {
 }
 
 #[test]
+fn counted_bodies_close_with_or_without_the_outer_count() {
+    let mut r = nino::Reader::new(&[]);
+    for _ in 0..512 {
+        r.enter_struct().unwrap();
+    }
+    assert_eq!(r.enter_struct().unwrap_err().kind(), ErrorKind::TooDeep);
+    // Each way of closing a body makes room for one more, and for no second.
+    r.exit_struct();
+    let outer = r.enter_struct().unwrap();
+    assert_eq!(r.enter_struct().unwrap_err().kind(), ErrorKind::TooDeep);
+    r.leave_struct(outer);
+    r.enter_struct().unwrap();
+    assert_eq!(r.enter_struct().unwrap_err().kind(), ErrorKind::TooDeep);
+}
+
+#[test]
 fn deep_inline_deferrable_is_read_lazily() {
     // 1 000 000 presence bytes of a deferrable chain, then nothing: deferred, not recursed into, and an error.
     let bytes = vec![1u8; 1_000_000];

@@ -264,7 +264,7 @@ func (w *Writer) EndMember(pos int) { w.patchLength(pos) }
 func (r *Reader) KeyedSeen(seen *uint64, i uint) bool {
 	bit := uint64(1) << (i & 63)
 	if *seen&bit != 0 {
-		r.Fail(CodeDuplicateKey, "keyed member repeated")
+		r.stop(errTwice)
 		return false
 	}
 	*seen |= bit

@@ -240,9 +240,9 @@ fn shapes_round_trip() {
     assert_eq!(back.as_deref(), Some(&forest));
 }
 
-/// A collection of itself counts each level it opens. An empty one and a null open none, but are written and refused
-/// where a reader, which counts them before it has their length, reads and refuses them: at the last level and the
-/// next, alone and after a sibling as deep.
+/// A collection of itself counts each level it opens. An empty one and a null open none, but are read, written and
+/// refused where .NET, which counts them before it has their length, does: at the last level and the next, alone and
+/// after a sibling as deep.
 #[test]
 fn self_collections_end_at_the_depth_limit() {
     use shapes::Forest;

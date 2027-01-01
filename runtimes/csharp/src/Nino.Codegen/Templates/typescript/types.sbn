@@ -362,17 +362,44 @@ func union_type(c)
   ret $o + "}\n\n"
 end
 
-# A set's element or a map's key read by `code`, through the hash-flooding guard when its shape has one.
-func guarded(shape, code)
+# A set's element or a map's key read by `code`, whose bytes end at `end`, through the guard its shape has: against
+# hash flooding, or for DateTime keys, which no Map or Set compares by value.
+func guarded(shape, code, end)
   if !shape.guard
     ret code
+  else if shape.guard == "dateTime"
+    ret "guard.key(" + code + ", " + end + ")"
   end
   ret "guard === null ? " + code + " : guard." + shape.guard + "(" + code + ")"
 end
 
-# The guard of a set or map whose elements or keys have the shape (see NinoReader.keyGuard), else nothing.
+# The guard of a set or map whose elements or keys have the shape (see NinoReader.keyGuard, dateTimeKeys), else nothing.
 func guard_decl(shape)
-  ret shape.guard ? "  const guard = r.keyGuard(length);\n" : ""
+  if !shape.guard
+    ret ""
+  end
+  ret "  const guard = r." + (shape.guard == "dateTime" ? "dateTimeKeys" : "keyGuard") + "(length);\n"
+end
+
+# Whether the shape is a typed array of float or double. An engine may change the bits of a NaN it holds in a `number`,
+# so the loops over a short one sum `value - value`, which is NaN after a NaN (or an infinity) and 0 after any other
+# number, and such an array is then copied again as bytes: a test of each element cost the loop more.
+func holds_nan(s)
+  ret s.array_type && (s.element.primitive == "f32" || s.element.primitive == "f64")
+end
+
+# After a loop over the whole array (`rw`: r or w), whose `at` is past it.
+func copy_nan(s, rw)
+  ret holds_nan(s) ? "  if (nan !== 0) " + rw + ".numbersAt(at - values.byteLength, values);\n" : ""
+end
+
+# The loop reading the `length` elements of a typed array, which start at `take` ("": at the parameter `at`).
+func read_numbers(s, length, take)
+  $step = "; i < " + length + "; i++, at += " + s.element.size + ") "
+  if !holds_nan(s)
+    ret "  for (let i = 0" + (take == "" ? "" : ", at = " + take) + $step + "values[i] = " + read_at(s.element, 0) + ";\n"
+  end
+  ret (take == "" ? "" : "  let at = " + take + ";\n") + "  let nan = 0;\n  for (let i = 0" + $step + "{\n    const value = " + read_at(s.element, 0) + ";\n    values[i] = value;\n    nan += value - value;\n  }\n" + copy_nan(s, "r")
 end
 
 # The grid dimensions take the place of a sequence's count. The elements follow with the same stride.
@@ -390,7 +417,9 @@ func grid_helper(h)
     else
       $o = $o + "  const reuse = cur != null && lengths.length === cur.lengths.length && lengths.every((n, i) => n === cur.lengths[i]);\n  const values = reuse ? cur.data : new Array<" + ts($e) + ">(r.capacity(count));\n"
     end
-    if $e.fixed
+    if $s.array_type
+      $o = $o + read_numbers($s, "count", "r.take(count * " + $e.size + ")")
+    else if $e.fixed
       $o = $o + "  for (let i = 0, at = r.take(count * " + $e.size + "); i < count; i++, at += " + $e.size + ") values[i] = " + read_at($e, 0) + ";\n"
     else
       $o = $o + "  for (let i = 0; i < count; i++) values[i] = " + read_into($e, "values[i]") + ";\n"
@@ -405,9 +434,10 @@ func grid_helper(h)
   if $s.array_type
     $o = $o + "  if (values.length > " + $s.inline_length + ") { w.numberBlock(values); return; }\n"
   end
-  $loop = "  for (let i = 0; i < values.length; i++) {\n    const value = values[i];\n"
+  $nan = holds_nan($s)
+  $loop = ($nan ? "  let nan = 0;\n" : "") + "  for (let i = 0; i < values.length; i++) {\n    const value = values[i];\n" + ($nan ? "    nan += value - value;\n" : "")
   if $e.fixed
-    $o = $o + "  let at = " + reserve("values.length * " + $e.size, $e.zeroed) + ";\n" + $loop + "    " + stmt(write_at($e, 0, "value")) + "\n    at += " + $e.size + ";\n  }\n"
+    $o = $o + "  let at = " + reserve("values.length * " + $e.size, $e.zeroed) + ";\n" + $loop + "    " + stmt(write_at($e, 0, "value")) + "\n    at += " + $e.size + ";\n  }\n" + copy_nan($s, "w")
   else
     $o = $o + $loop + "    " + stmt(write($e, "value")) + "\n  }\n"
   end
@@ -421,13 +451,32 @@ func array_helper(h)
   $t = seq_ts($s)
   $new = "new " + ($s.array_type ? $s.array_type : "Array<" + ts($s.element) + ">") + "(" + $s.count + ")"
   $block = $s.array_type && $s.count > $s.inline_length
+  $nan = holds_nan($s)
   $loop = "  for (let i = 0; i < " + $s.count + "; i++, at += " + $s.element.size + ") "
   if h.mode == "read"
     $o = "function " + h.name + "(r: NinoReader, at: number, values: " + $t + "): " + $t + " {\n  if (values?.length !== " + $s.count + ") values = " + $new + ";\n"
-    ret $o + ($block ? "  r.numbersAt(at, values);\n" : $loop + "values[i] = " + read_at($s.element, 0) + ";\n") + "  return values;\n}\n"
+    ret $o + ($block ? "  r.numbersAt(at, values);\n" : $s.array_type ? read_numbers($s, $s.count, "") : $loop + "values[i] = " + read_at($s.element, 0) + ";\n") + "  return values;\n}\n"
   end
   $o = "function " + h.name + "(w: NinoWriter, at: number, values: " + ($s.array_type ? "" : "readonly ") + $t + "): void {\n  if (values.length !== " + $s.count + ") throw w.wrongLength(values.length, " + $s.count + ");\n"
-  ret $o + ($block ? "  w.numbersAt(at, values);\n" : $loop + "{\n    const value = values[i];\n    " + stmt(write_at($s.element, 0, "value")) + "\n  }\n") + "}\n"
+  ret $o + ($block ? "  w.numbersAt(at, values);\n" : ($nan ? "  let nan = 0;\n" : "") + $loop + "{\n    const value = values[i];\n" + ($nan ? "    nan += value - value;\n" : "") + "    " + stmt(write_at($s.element, 0, "value")) + "\n  }\n" + copy_nan($s, "w")) + "}\n"
+end
+
+# A collection of itself where no loop counts its level (CodegenModel.CountedLoop): in a pair, a tuple, a nullable, a
+# grid or a map whose keys count too.
+func named_helper(h)
+  $s = h.shape
+  if h.mode == "read"
+    ret "function " + h.name + "(r: NinoReader): " + ts($s) + " {\n  r.enterStruct();\n  const v = " + read($s.named.value) + ";\n  r.exitStruct();\n  return v;\n}\n"
+  end
+  ret "function " + h.name + "(w: NinoWriter, v: " + ts($s) + "): void {\n  w.enterStruct();\n  " + stmt(write($s.named.value, "v")) + "\n  w.exitStruct();\n}\n"
+end
+
+# The loop over `length` items, `loop`, which counts one level around them where the items are a collection of itself.
+func counted(item, rw, length, loop)
+  if !item.level_counted
+    ret loop
+  end
+  ret "  if (" + length + " !== 0) {\n    " + rw + ".enterStruct();\n  " + (loop | string.replace "\n  " "\n    ") + "    " + rw + ".exitStruct();\n  }\n"
 end
 
 # A function shared by every value of one shape.
@@ -437,6 +486,8 @@ func helper_body(h)
     ret grid_helper(h)
   else if $s.kind == "rawarray"
     ret array_helper(h)
+  else if $s.kind == "named"
+    ret named_helper(h)
   end
   $n = h.name
   $o = ""
@@ -449,25 +500,25 @@ func helper_body(h)
       if $s.set
         $o = $o + "  values.clear();\n" + guard_decl($s.element)
         if $s.element.fixed
-          $o = $o + "  for (let i = 0, at = r.take(length * " + $s.element.size + "); i < length; i++, at += " + $s.element.size + ") values.add(" + guarded($s.element, read_at($s.element, 0)) + ");\n"
+          $o = $o + "  for (let i = 0, at = r.take(length * " + $s.element.size + "); i < length; i++, at += " + $s.element.size + ") values.add(" + guarded($s.element, read_at($s.element, 0), "at + " + $s.element.size) + ");\n"
         else
-          $o = $o + "  for (let i = 0; i < length; i++) values.add(" + guarded($s.element, read($s.element)) + ");\n"
+          $o = $o + counted($s.element, "r", "length", "  for (let i = 0; i < length; i++) values.add(" + guarded($s.element, read($s.element), "r.pos") + ");\n")
         end
         ret $o + "  if (values.size !== length) throw r.duplicateKey();\n  return values;\n}\n"
       end
       if $s.element.fixed
         $o = $o + "  for (let i = 0, at = r.take(length * " + $s.element.size + "); i < length; i++, at += " + $s.element.size + ") values[i] = " + read_at($s.element, 0) + ";\n"
       else
-        $o = $o + "  for (let i = 0; i < length; i++) values[i] = " + read_into($s.element, "values[i]") + ";\n"
+        $o = $o + counted($s.element, "r", "length", "  for (let i = 0; i < length; i++) values[i] = " + read_into($s.element, "values[i]") + ";\n")
       end
       ret $o + "  if (values.length !== length) values.length = length;\n  return values;\n}\n"
     end
     $o = "function " + $n + h.type_params + "(r: NinoReader" + h.codecs + ", cur: " + map_ts($s) + "): " + map_ts($s) + " | null {\n  const length = r.length();\n  if (length < 0) return null;\n  const map = cur;\n  map.clear();\n" + guard_decl($s.key)
     if $s.key.fixed && $s.value.fixed
       $size = $s.key.size + $s.value.size
-      $o = $o + "  for (let i = 0, at = r.take(length * " + $size + "); i < length; i++, at += " + $size + ") map.set(" + guarded($s.key, read_at($s.key, 0)) + ", " + read_at($s.value, $s.key.size) + ");\n"
+      $o = $o + "  for (let i = 0, at = r.take(length * " + $size + "); i < length; i++, at += " + $size + ") map.set(" + guarded($s.key, read_at($s.key, 0), "at + " + $s.key.size) + ", " + read_at($s.value, $s.key.size) + ");\n"
     else
-      $o = $o + "  for (let i = 0; i < length; i++) {\n    const key = " + read($s.key) + ";\n    map.set(" + guarded($s.key, "key") + ", " + read($s.value) + ");\n  }\n"
+      $o = $o + counted($s.value, "r", "length", "  for (let i = 0; i < length; i++) {\n    const key = " + read($s.key) + ";\n    map.set(" + guarded($s.key, "key", "r.pos") + ", " + read($s.value) + ");\n  }\n")
     end
     ret $o + "  if (map.size !== length) throw r.duplicateKey();\n  return map;\n}\n"
   end
@@ -483,20 +534,20 @@ func helper_body(h)
       else if $s.array_type
         # A typed array: longer ones in one block, shorter ones one by one on V8's heap.
         $o = $o + "  if (length > " + $s.inline_length + ") return r.numbers(" + $s.array_type + ", length);\n  const values = new " + $s.array_type + "(length);\n"
-        $add = "values[i] = "
-        $close = ""
       else
         # Presized from the read's budget (NinoReader.capacity); past it, assigning at the end grows the array.
         $o = $o + "  const values = new Array<" + ts($s.element) + ">(r.capacity(length));\n"
         $add = "values[i] = "
         $close = ""
       end
-      if $s.element.fixed
+      if $s.array_type
+        $o = $o + read_numbers($s, "length", "r.take(length * " + $s.element.size + ")")
+      else if $s.element.fixed
         $e = read_at($s.element, 0)
-        $o = $o + "  for (let i = 0, at = r.take(length * " + $s.element.size + "); i < length; i++, at += " + $s.element.size + ") " + $add + ($guard ? guarded($s.element, $e) : $e) + $close + ";\n"
+        $o = $o + "  for (let i = 0, at = r.take(length * " + $s.element.size + "); i < length; i++, at += " + $s.element.size + ") " + $add + ($guard ? guarded($s.element, $e, "at + " + $s.element.size) : $e) + $close + ";\n"
       else
         $e = read($s.element)
-        $o = $o + "  for (let i = 0; i < length; i++) " + $add + ($guard ? guarded($s.element, $e) : $e) + $close + ";\n"
+        $o = $o + counted($s.element, "r", "length", "  for (let i = 0; i < length; i++) " + $add + ($guard ? guarded($s.element, $e, "r.pos") : $e) + $close + ";\n")
       end
       if $s.set
         # An element read twice (the set holds fewer than were read) is invalid data, as in .NET.
@@ -507,9 +558,9 @@ func helper_body(h)
       $o = "function " + $n + h.type_params + "(r: NinoReader" + h.codecs + "): " + map_ts($s) + " | null {\n  const length = r.length();\n  if (length < 0) return null;\n  const map = new " + map_ts($s) + "();\n" + guard_decl($s.key)
       if $s.key.fixed && $s.value.fixed
         $size = $s.key.size + $s.value.size
-        $o = $o + "  for (let i = 0, at = r.take(length * " + $size + "); i < length; i++, at += " + $size + ") map.set(" + guarded($s.key, read_at($s.key, 0)) + ", " + read_at($s.value, $s.key.size) + ");\n"
+        $o = $o + "  for (let i = 0, at = r.take(length * " + $size + "); i < length; i++, at += " + $size + ") map.set(" + guarded($s.key, read_at($s.key, 0), "at + " + $s.key.size) + ", " + read_at($s.value, $s.key.size) + ");\n"
       else
-        $o = $o + "  for (let i = 0; i < length; i++) {\n    const key = " + read($s.key) + ";\n    map.set(" + guarded($s.key, "key") + ", " + read($s.value) + ");\n  }\n"
+        $o = $o + counted($s.value, "r", "length", "  for (let i = 0; i < length; i++) {\n    const key = " + read($s.key) + ";\n    map.set(" + guarded($s.key, "key", "r.pos") + ", " + read($s.value) + ");\n  }\n")
       end
       # A key read twice (the map holds fewer than were read) is invalid data, as in .NET.
       ret $o + "  if (map.size !== length) throw r.duplicateKey();\n  return map;\n}\n"
@@ -527,7 +578,8 @@ func helper_body(h)
     else
       $input = "readonly " + paren(ts($s.element)) + "[]"
       $length = "values.length"
-      $loop = "  for (let i = 0; i < values.length; i++) {\n    const value = values[i];\n"
+      $nan = holds_nan($s)
+      $loop = ($nan ? "  let nan = 0;\n" : "") + "  for (let i = 0; i < values.length; i++) {\n    const value = values[i];\n" + ($nan ? "    nan += value - value;\n" : "")
     end
     if $s.array_type
       $input = $s.array_type
@@ -539,9 +591,9 @@ func helper_body(h)
     end
     $o = $o + "  w.i32(" + $length + ");\n"
     if $s.element.fixed
-      $o = $o + "  let at = " + reserve($length + " * " + $s.element.size, $s.element.zeroed) + ";\n" + $loop + "    " + stmt(write_at($s.element, 0, "value")) + "\n    at += " + $s.element.size + ";\n  }\n"
+      $o = $o + "  let at = " + reserve($length + " * " + $s.element.size, $s.element.zeroed) + ";\n" + $loop + "    " + stmt(write_at($s.element, 0, "value")) + "\n    at += " + $s.element.size + ";\n  }\n" + copy_nan($s, "w")
     else
-      $o = $o + $loop + "    " + stmt(write($s.element, "value")) + "\n  }\n"
+      $o = $o + counted($s.element, "w", $length, $loop + "    " + stmt(write($s.element, "value")) + "\n  }\n")
     end
     ret $o + "}\n"
   else if $s.kind == "map"
@@ -553,7 +605,7 @@ func helper_body(h)
       $size = $s.key.size + $s.value.size
       $o = $o + "  let at = " + reserve("map.size * " + $size, $s.key.zeroed || $s.value.zeroed) + ";\n" + $loop + "    " + stmt(write_at($s.key, 0, "key")) + "\n    " + stmt(write_at($s.value, $s.key.size, "value")) + "\n    at += " + $size + ";\n  }\n"
     else
-      $o = $o + $loop + "    " + stmt(write($s.key, "key")) + "\n    " + stmt(write($s.value, "value")) + "\n  }\n"
+      $o = $o + counted($s.value, "w", "map.size", $loop + "    " + stmt(write($s.key, "key")) + "\n    " + stmt(write($s.value, "value")) + "\n  }\n")
     end
     ret $o + "}\n"
   end
@@ -660,8 +712,6 @@ end
 
 for $n in named
   "/** `" + $n.full_name + "`, a collection of itself: no class body counts its nesting, so each level is counted. */\nexport type " + $n.name + " = " + elements_ts($n.value) + ";\n\n"
-  "function read" + $n.name + "(r: NinoReader): " + $n.name + " | null {\n  r.enterStruct();\n  const v = " + read($n.value) + ";\n  r.exitStruct();\n  return v;\n}\n\n"
-  "function write" + $n.name + "(w: NinoWriter, v: " + $n.name + " | null): void {\n  w.enterStruct();\n  " + stmt(write($n.value, "v")) + "\n  w.exitStruct();\n}\n\n"
 end
 
 # Every type that can be written behind a type id, once its class is declared; a tracked one with its reference header

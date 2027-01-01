@@ -133,7 +133,11 @@ namespace Nino.Core.Internal
              NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot && Unsafe.SizeOf<T>() >= NinoKind.Stride<T, TFormatter>());
     }
 
-    /// <summary>A raw value, block or slot uses its existing checked item implementation.</summary>
+    /// <summary>
+    /// A slot (<see cref="NinoSlotItem{T,TFormatter,TSize}"/>), or else a raw value or a block
+    /// (<see cref="NinoValueItem{T,TFormatter}"/>). Raw and block are one arm: the kind is no constant while the JIT
+    /// imports the caller, whose inlining budget pays for every arm.
+    /// </summary>
     internal readonly struct NinoScalarCursor<T, TFormatter> : INinoItem
         where TFormatter : struct, INinoFormatter<T>
     {
@@ -148,45 +152,27 @@ namespace Nino.Core.Internal
         public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => NinoKind.Of<T, TFormatter>() == NinoElementKind.Block
-                ? default(NinoValueItem<T, TFormatter>).WriteSpace
-                : Unsafe.SizeOf<T>();
+            get => NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot
+                ? default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).WriteSpace
+                : default(NinoValueItem<T, TFormatter>).WriteSpace;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int UnsafeWrite(ref byte item, ref NinoWriteCursor cursor, int at, int space, int open,
             ref Writer writer)
         {
-            switch (NinoKind.Of<T, TFormatter>())
-            {
-                case NinoElementKind.Block:
-                    return default(NinoValueItem<T, TFormatter>).UnsafeWrite(ref item, ref cursor, at, space, open,
-                        ref writer);
-                case NinoElementKind.Slot:
-                    return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).UnsafeWrite(ref item, ref cursor, at,
-                        space, open, ref writer);
-                default:
-                    return typeof(T) == typeof(bool)
-                        ? default(NinoBoolItem).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer)
-                        : default(NinoStructItem<T>).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
-            }
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
+                return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).UnsafeWrite(ref item, ref cursor, at,
+                    space, open, ref writer);
+            return default(NinoValueItem<T, TFormatter>).UnsafeWrite(ref item, ref cursor, at, space, open, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
-            switch (NinoKind.Of<T, TFormatter>())
-            {
-                case NinoElementKind.Block:
-                    return default(NinoValueItem<T, TFormatter>).UnsafeRead(ref cursor, ref item, fresh);
-                case NinoElementKind.Slot:
-                    return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).UnsafeRead(ref cursor, ref item,
-                        fresh);
-                default:
-                    return typeof(T) == typeof(bool)
-                        ? default(NinoBoolItem).UnsafeRead(ref cursor, ref item, fresh)
-                        : default(NinoStructItem<T>).UnsafeRead(ref cursor, ref item, fresh);
-            }
+            if (NinoKind.Of<T, TFormatter>() == NinoElementKind.Slot)
+                return default(NinoSlotItem<T, TFormatter, NinoMemorySize<T>>).UnsafeRead(ref cursor, ref item, fresh);
+            return default(NinoValueItem<T, TFormatter>).UnsafeRead(ref cursor, ref item, fresh);
         }
     }
 }

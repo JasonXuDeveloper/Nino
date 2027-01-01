@@ -1,0 +1,15 @@
+{
+  "case": "duplicate-half-set-zeros",
+  "type": "Conformance.Targets.HalfSet",
+  "category": "duplicate",
+  "expected": "error",
+  "exercises": "HashSet<Half> with 0 and -0.",
+  "size": 9,
+  "layouts": {
+    "Conformance.Targets.HalfSet": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x35C70BDB; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Half>:seq(raw(2))"
+  },
+  "dotnet": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

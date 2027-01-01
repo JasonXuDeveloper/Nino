@@ -204,49 +204,38 @@ func writeTolerantRootBody(w *nino.Writer, v *TolerantRoot) {
 	w.EndRegion(g)
 }
 
-// Collections of themselves: no class body counts their nesting, so each level is counted with EnterStruct, up to
-// 512, as in .NET.
+// Collections of themselves: no class body counts their nesting, so each level inside the first is counted as a
+// struct's is, up to 512, as in .NET. writeTrees and writeStringDictTreeEntries count once for all of their items; a
+// read counts each item here, where EnterSelfCollection only checks one with nothing below it, as most of a tree's are.
 
 func readTree(r *nino.Reader) Tree {
-	if !r.EnterStruct() {
+	if n := r.EnterSelfCollection(); n < 0 {
 		return nil
+	} else if n == 0 {
+		return Tree{}
 	}
 	v := readTrees(r)
 	r.ExitStruct()
 	return v
 }
 
-func writeTree(w *nino.Writer, v Tree) {
-	if !w.EnterStruct() {
-		return
-	}
-	writeTrees(w, v)
-	w.ExitStruct()
-}
-
 func readDictTree(r *nino.Reader) DictTree {
-	if !r.EnterStruct() {
+	if n := r.EnterSelfCollection(); n < 0 {
 		return nil
+	} else if n == 0 {
+		return DictTree{}
 	}
 	v := readStringDictTreeEntries(r)
 	r.ExitStruct()
 	return v
 }
 
-func writeDictTree(w *nino.Writer, v DictTree) {
-	if !w.EnterStruct() {
-		return
-	}
-	writeStringDictTreeEntries(w, v)
-	w.ExitStruct()
-}
-
 func readTreeHolderBody(r *nino.Reader, v *TreeHolder) {
-	v.Tree = readTree(r)
-	v.DictTree = readDictTree(r)
+	v.Tree = readTrees(r)
+	v.DictTree = readStringDictTreeEntries(r)
 }
 
 func writeTreeHolderBody(w *nino.Writer, v *TreeHolder) {
-	writeTree(w, v.Tree)
-	writeDictTree(w, v.DictTree)
+	writeTrees(w, v.Tree)
+	writeStringDictTreeEntries(w, v.DictTree)
 }

@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.Internal;
@@ -92,6 +93,60 @@ namespace Nino.UnitTests
     public sealed class ForwardOther : ForwardRoot
     {
         public double F;
+    }
+
+    // A class below the root that forwards to the root's dispatch too, beside a sibling whose object is made before its
+    // members can fail (ForwardOther's body is one block, checked as a whole before its object is made).
+    [NinoType]
+    public abstract class SlotRoot
+    {
+        public int A;
+    }
+
+    [NinoType]
+    public class SlotMiddle : SlotRoot
+    {
+        public string B;
+    }
+
+    [NinoType]
+    public sealed class SlotLeafA : SlotMiddle
+    {
+        public long C;
+    }
+
+    [NinoType]
+    public sealed class SlotLeafB : SlotMiddle
+    {
+        public string D;
+    }
+
+    [NinoType]
+    public sealed class SlotLeafC : SlotMiddle
+    {
+        public int[] E;
+    }
+
+    [NinoType]
+    public sealed class SlotSibling : SlotRoot
+    {
+        public string Name;
+        public int[] Scores;
+    }
+
+    [NinoType]
+    public sealed class SlotHolder
+    {
+        public SlotMiddle Value;
+    }
+
+    /// <summary>
+    /// <see cref="SlotHolder"/> as another writer declares it: the same bytes, with any subtype of the root.
+    /// </summary>
+    [NinoType]
+    public sealed class SlotRootHolder
+    {
+        public SlotRoot Value;
     }
 
     [TestClass]
@@ -217,7 +272,9 @@ namespace Nino.UnitTests
             var siblingBytes = NinoSerializer.Serialize(siblings);
             CopyReadMiddle[] middle = { retained };
             Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(siblingBytes, ref middle));
-            Assert.IsNull(middle[0]);
+            // Rejected by its type id, before the slot is touched: it keeps the object it held, as it was (#495).
+            Assert.AreSame(retained, middle[0]);
+            Assert.AreEqual(99, retained.Y);
         }
 
 #if NET8_0_OR_GREATER
@@ -1447,9 +1504,10 @@ namespace Nino.UnitTests
         }
 
         /// <summary>
-        /// A slot of a class below the root is read by the root's dispatch and checked after it. The check must hold in
-        /// optimized code, where the JIT knows the slot's declared type (it was folded away), for every kind of slot,
-        /// and leave no sibling behind in the caller's variable. The sleeps let the tier-up timer run between bursts.
+        /// A slot of a class below the root rejects a sibling, in the class's own switch (DispatchMid) or before it
+        /// forwards to the root's (SlotMiddle). The check must hold in optimized code, where the JIT knows the slot's
+        /// declared type (a check of the object behind the read was folded away), for every kind of slot, and leave no
+        /// sibling behind in the caller's variable. The sleeps let the tier-up timer run between bursts.
         /// </summary>
         [TestMethod]
         [Timeout(60000)]
@@ -1459,6 +1517,7 @@ namespace Nino.UnitTests
             var one = NinoSerializer.Serialize<DispatchRoot>(sibling);
             var array = NinoSerializer.Serialize(new DispatchRoot[] { new DispatchMid(), sibling });
             var map = NinoSerializer.Serialize(new Dictionary<int, DispatchRoot> { [1] = sibling });
+            var forwarded = NinoSerializer.Serialize(new SlotRoot[] { new SlotSibling { Name = "sibling" } });
             for (int burst = 0; burst < 10; burst++, System.Threading.Thread.Sleep(120))
             {
                 for (int i = 0; i < 100; i++)
@@ -1475,9 +1534,63 @@ namespace Nino.UnitTests
                     Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(array, ref slots));
                     foreach (object slot in slots)
                         Assert.IsTrue(slot is null or DispatchMid);
+
+                    var middles = new SlotMiddle[1];
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(forwarded, ref middles));
+                    AssertHoldsMiddle(middles[0]);
                 }
             }
         }
+
+        /// <summary>
+        /// A read stores a new object in the slot before it reads its members, so data that names a sibling and then
+        /// ends inside its body never reaches a check behind the read: the sibling must be rejected before it is stored,
+        /// in every kind of slot, whatever the slot held (#495).
+        /// </summary>
+        [TestMethod]
+        public void SiblingCutInsideItsBodyIsNotLeftInAMiddleSlot()
+        {
+            SlotRoot sibling = new SlotSibling { A = 1, Name = "sibling", Scores = new[] { 2, 3 } };
+            byte[] one = NinoSerializer.Serialize(sibling);
+            byte[] run = NinoSerializer.Serialize(new[] { new SlotMiddle { A = 4 }, sibling });
+            byte[] member = NinoSerializer.Serialize(new SlotRootHolder { Value = sibling });
+
+            var rejected = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<SlotMiddle>(one));
+            StringAssert.Contains(rejected.Message, typeof(SlotSibling).FullName);
+            StringAssert.Contains(rejected.Message, typeof(SlotMiddle).FullName);
+
+            for (int cut = 0; cut <= one.Length - sizeof(int); cut++)
+            {
+                byte[] data = one.AsSpan(0, one.Length - cut).ToArray();
+                foreach (var held in new[] { null, new SlotMiddle { A = 5 }, new SlotLeafA { C = 6 } })
+                {
+                    var target = held;
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(data, ref target));
+                    AssertHoldsMiddle(target);
+                    Assert.AreSame(held, target);
+
+                    var holder = new SlotHolder { Value = held };
+                    byte[] holderData = member.AsSpan(0, member.Length - cut).ToArray();
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(holderData, ref holder));
+                    AssertHoldsMiddle(holder.Value);
+
+                    byte[] runData = run.AsSpan(0, run.Length - cut).ToArray();
+                    var array = new[] { held, held };
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(runData, ref array));
+                    foreach (var slot in array)
+                        AssertHoldsMiddle(slot);
+                    var list = new List<SlotMiddle> { held, held };
+                    Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(runData, ref list));
+                    foreach (var slot in list)
+                        AssertHoldsMiddle(slot);
+                }
+            }
+        }
+
+        // Never inlined: where the JIT sees the declaration of the slot it takes what it holds for a SlotMiddle.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void AssertHoldsMiddle(object slot) =>
+            Assert.IsTrue(slot is null or SlotMiddle, $"the slot holds a {slot?.GetType().Name}");
 
         [TestMethod]
         public void SiblingTypeInAMiddleSlotIsRejected()

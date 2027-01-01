@@ -17,6 +17,10 @@ const hasWire, hasRead = false, false
 
 var useWire, useRead = false, false
 
+const wireMinText = 0
+
+func wirePart(src unsafe.Pointer, i, m int) bool { return false }
+
 func wireString(dst unsafe.Pointer, i int, src unsafe.Pointer, n int) int { return wireInvalid }
 
 func wireStrings(dst unsafe.Pointer, room int, strs unsafe.Pointer, count int, ptrs bool) (done, written int) {

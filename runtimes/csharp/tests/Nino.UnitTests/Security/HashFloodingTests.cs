@@ -36,6 +36,41 @@ public sealed class FloodHolder
 }
 
 /// <summary>
+/// A key without a hash code of its own: .NET hashes <see cref="A"/> alone, because of the padding after it.
+/// </summary>
+public struct PaddedKey
+{
+    public byte A;
+    public int B;
+}
+
+public record struct PaddedRecord(byte A, int B);
+
+/// <summary>A dictionary whose own type argument is not its key.</summary>
+public class PaddedMap<TTag> : Dictionary<PaddedKey, int>
+{
+}
+
+public sealed class PaddedKeyComparer : IEqualityComparer<PaddedKey>
+{
+    public static readonly PaddedKeyComparer Instance = new PaddedKeyComparer();
+
+    public bool Equals(PaddedKey x, PaddedKey y) => x.A == y.A && x.B == y.B;
+
+    public int GetHashCode(PaddedKey key) => key.A ^ key.B;
+}
+
+/// <summary>Members that start with a table of their own comparer.</summary>
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class ComparedHolder
+{
+    public HashSet<PaddedKey> Set = new HashSet<PaddedKey>(PaddedKeyComparer.Instance);
+    public Dictionary<PaddedKey, int> Map = new Dictionary<PaddedKey, int>(PaddedKeyComparer.Instance);
+    public ConcurrentDictionary<PaddedKey, int> Concurrent { get; set; } =
+        new ConcurrentDictionary<PaddedKey, int>(PaddedKeyComparer.Instance);
+}
+
+/// <summary>
 /// Keys built so that they share a hash bucket (hash flooding) would make reading a hash table quadratic: more than
 /// NinoSettings.MaxHashCollisions (100) of them in one bucket is invalid data, wherever the table is filled.
 /// </summary>
@@ -191,11 +226,13 @@ public class HashFloodingTests
         public override int GetHashCode() => 0;
     }
 
-    private static void Rejected<T>(T value)
+    /// <summary>Checks that the data of <paramref name="value"/> is refused; the message.</summary>
+    private static string Rejected<T>(T value)
     {
         var data = NinoSerializer.Serialize(value);
         var e = Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize<T>(data), typeof(T).Name);
         StringAssert.Contains(e.Message, "MaxHashCollisions");
+        return e.Message;
     }
 
     [TestMethod]
@@ -238,6 +275,98 @@ public class HashFloodingTests
         Assert.AreEqual(Max + 1, RoundTrip(keys.Take(Max + 1).ToDictionary(k => k,
             k => (DispatchRoot)new DispatchMid { B = k.ToString() })).Count);
         Rejected<ISet<long>>(keys.ToHashSet());
+    }
+
+    /// <summary>1,000 keys of a program's own, whose first field takes two values: two hash codes (#644).</summary>
+    private static PaddedKey[] PaddedKeys()
+    {
+        if (Type.GetType("Mono.Runtime") != null)
+            Assert.Inconclusive("Mono hashes every field of a struct.");
+        return Enumerable.Range(0, 1000).Select(i => new PaddedKey { A = (byte)(i % 2), B = i }).ToArray();
+    }
+
+    [TestMethod]
+    public void TheMessageNamesAKeyThatInheritsItsHashCode()
+    {
+        var keys = PaddedKeys();
+        var map = keys.ToDictionary(k => k, k => k.B);
+        var derived = new PaddedMap<string>();
+        foreach (var key in keys)
+            derived.Add(key, key.B);
+        foreach (string message in new[]
+                 {
+                     Rejected(keys.ToHashSet()),
+                     Rejected(keys.Select(k => (PaddedKey?)k).ToHashSet()),
+                     Rejected(map),
+                     Rejected(keys.ToDictionary(k => k, k => k.B.ToString())),
+                     Rejected(derived),
+                     Rejected(new ConcurrentDictionary<PaddedKey, int>(map)),
+                     Rejected(keys.ToLookup(k => k, k => k.B)),
+                     Rejected(keys.ToImmutableHashSet()),
+                     Rejected(keys.ToImmutableDictionary(k => k, k => k.B)),
+#if NET8_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+                     Rejected(System.Collections.Frozen.FrozenSet.ToFrozenSet(keys)),
+                     Rejected(System.Collections.Frozen.FrozenDictionary.ToFrozenDictionary(map)),
+#endif
+#if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+                     Rejected(new OrderedDictionary<PaddedKey, int>(map)),
+#endif
+                 })
+            StringAssert.EndsWith(message, "keys whose hash code is poor. Nino.UnitTests.PaddedKey inherits " +
+                "ValueType.GetHashCode, which may hash only its first field (NINO048): override GetHashCode and " +
+                "Equals in it, or use a record struct.");
+    }
+
+    [TestMethod]
+    public void TheMessageNamesNoKeyWithAHashCodeOfItsOwn()
+    {
+        var keys = Colliding(Max + 2).ToArray();
+        foreach (string message in new[]
+                 {
+                     Rejected(keys.ToHashSet()),
+                     Rejected(keys.ToImmutableHashSet()),
+                     Rejected(CollidingInts(Max + 2).Select(value => (DayOfWeek)value).ToHashSet()),
+                     Rejected(Enumerable.Range(0, Max + 2).Select(i => new FloodKey { Id = i * 7 }).ToHashSet()),
+                     Rejected(Enumerable.Range(0, Max + 2).Select(i => new RawKey(i)).ToHashSet()),
+                     Rejected(Enumerable.Range(0, Max + 2).Select(i => new RawKey(i)).ToImmutableHashSet()),
+                     // A tuple hashes its items, whatever their hash codes are worth.
+                     Rejected(PaddedKeys().Select(k => (k, 1)).ToHashSet()),
+                 })
+            StringAssert.EndsWith(message, "keys whose hash code is poor.");
+    }
+
+    [TestMethod]
+    public void ARecordStructOrAComparerReadsTheSameKeysBack()
+    {
+        var keys = PaddedKeys();
+        var records = keys.Select(k => new PaddedRecord(k.A, k.B)).ToHashSet();
+        Assert.IsTrue(records.SetEquals(RoundTrip(records)));
+
+        // The data of the plain struct, refused above, is as good: a hash code changes no byte.
+        var data = NinoSerializer.Serialize(keys.ToHashSet());
+        Assert.IsTrue(records.SetEquals(NinoDeserializer.Deserialize<HashSet<PaddedRecord>>(data)));
+        var compared = new HashSet<PaddedKey>(PaddedKeyComparer.Instance);
+        NinoDeserializer.Deserialize(data, ref compared);
+        Assert.AreSame(PaddedKeyComparer.Instance, compared.Comparer);
+        Assert.IsTrue(compared.SetEquals(keys));
+
+        // A read into a new instance fills the tables its members start with, comparer and all.
+        var holder = new ComparedHolder();
+        foreach (var key in keys)
+        {
+            holder.Set.Add(key);
+            holder.Map.Add(key, key.B);
+            holder.Concurrent.TryAdd(key, key.B);
+        }
+
+        var back = RoundTrip(holder);
+        Assert.AreSame(PaddedKeyComparer.Instance, back.Set.Comparer);
+        Assert.AreSame(PaddedKeyComparer.Instance, back.Map.Comparer);
+        Assert.IsTrue(back.Set.SetEquals(keys));
+        Assert.AreEqual(keys.Length, back.Map.Count);
+        Assert.AreEqual(keys.Length, back.Concurrent.Count);
+        foreach (var key in keys)
+            Assert.IsTrue(back.Map[key] == key.B && back.Concurrent[key] == key.B);
     }
 
     [TestMethod]

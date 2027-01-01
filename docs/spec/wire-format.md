@@ -175,11 +175,14 @@ unit), `bool` and enums.
 | `Vector<T>` | — | **not serializable** (see below) | |
 | `Vector64<T>` to `Vector512<T>` | 8 to 64 | their lanes in order | `Vector128.Create(1, 2, 3, 4)` → `01 00 00 00 02 00 00 00 ...` |
 
-A `nint` written on a 32-bit host is sign-extended to 8 bytes, and an `nuint` is zero-extended. A reader on a 32-bit
-host MUST reject a value that does not fit. The .NET reader builds it with `new IntPtr(long)`, which throws
-`OverflowException` on 32-bit hosts (from the source; **unverified: no 32-bit host was run**). Inside a raw struct
-they are 8 bytes too, extended the same way (§5.2); a 32-bit .NET host rejects a field that does not fit with
-`NinoDataException`.
+A 32-bit writer sign-extends `nint` and zero-extends `nuint` to 8 bytes. A 32-bit reader MUST reject a value
+outside the destination range. For a single value, .NET passes the wire integer to `new IntPtr(long)` or
+`new UIntPtr(ulong)`. The same constructors handle individual items in a generated body. Inside a raw struct
+(§5.2), .NET checks the range during layout conversion and throws `NinoDataException` on overflow.
+
+**Unverified on a 32-bit host:** the exception from the constructors. To check for `OverflowException`, read
+`00 00 00 80 00 00 00 00` as `nint` and `00 00 00 00 01 00 00 00` as `nuint` on x86 or Arm32. Repeat with the
+same values at the field offsets of a raw struct to check the conversion path.
 
 `Vector<T>` has no encoding. It is 16, 32 or 64 bytes, chosen by the CPU of the host .NET runs on. This section is the
 one list of widths the other documents point to:
@@ -712,7 +715,16 @@ id = h reinterpreted as i32
 ```
 
 The **id name** is the `[NinoFormerName("...")]` argument of the type, when it has one. Otherwise it is the
-runtime-form name (`NinoTypeId.GetRuntimeName`):
+runtime-form name (`NinoTypeId.GetRuntimeName`).
+
+A former name replaces the entire name, including generic arguments. For example, with
+`[NinoFormerName("Old.Name")]` on `Box<T>`, both `Box<int>` and `Box<string>` have wire id `A578B9DB`.
+The generator reads the attribute on the original definition. The runtime uses the same name for the wire id
+and keeps the runtime name for lookups by type. NINO027 warns when a generic type uses a former name in
+polymorphic dispatch. Registering two different types with that id in one subtype table throws
+`InvalidOperationException`.
+
+Without a former name, the rules are:
 
 - `Namespace.Name`, or `Name` alone when the type has no namespace.
 - Nested types: `Namespace.Outer+Inner`, with the outer chain joined by `+`.
@@ -1258,13 +1270,16 @@ reference`).
 
 - A keyed body with the same key twice SHOULD be rejected.
 - A dictionary or set with a key repeated under the reader's comparer MUST be rejected when it is filled from empty.
+  Two keys of other bytes can be one key: `0` and `-0`, two NaNs (`Half`, `float`, `double`), and two `DateTime` of the
+  same ticks and another kind.
 
 **.NET:** dictionaries, `HashSet<T>` and lookups throw on a repeated key when filled from empty. When reading into a
-non-empty dictionary, the last value wins. The Go and Rust runtimes reject a repeated key or element too. The
-TypeScript runtime compares keys as JavaScript's `Map` and `Set` do: numbers, `bigint`s, strings, booleans and null by
-value (a string in Latin-1 and the same string in UTF-16 are one key), so it rejects those repeated; keys it reads as
-objects (`DateTime` as a `Date`, structs, tuples) and `decimal`s that differ only in scale (read as their text) are
-not compared, and such a map keeps both entries.
+non-empty dictionary, the last value wins. The Go and Rust runtimes reject a repeated key or element too, `Half` and
+`DateTime` as .NET compares them. The TypeScript runtime compares keys as JavaScript's `Map` and `Set` do: numbers,
+`bigint`s, strings, booleans and null by value (a string in Latin-1 and the same string in UTF-16 are one key), so it
+rejects those repeated, and generated code compares `DateTime` keys, which it reads as `Date`s, by their ticks. Other
+keys it reads as objects (structs, tuples) and `decimal`s that differ only in scale (read as their text) are not
+compared, and such a map keeps both entries.
 
 - A reader that fills a hash table from the data SHOULD bound the work each key costs. Keys built to share a hash
   bucket (hash flooding) make each insert scan all the keys before it, and the read quadratic in the data.
@@ -1397,11 +1412,13 @@ readers of layouts or data from earlier builds.
    wrong fields or sizes. They are now published with their real fields (`raw(16){_lower:ulong@0:raw(8),...}`,
    `raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)}`). Layouts from earlier builds can still carry
    `_dummyPrimitive`: implementations MUST use §3 and §6.2 for these types.
-2. **`T?[]` of a raw `[NinoType]` struct depends on who binds the formatter.** For the same value of
-   `RawPoint?[]` / `List<RawPoint?>`, the generated formatter uses the fixed stride (§6.2), while the runtime
-   resolver (`NinoFormatterResolver.IsRawUnmanaged` is false for every `[NinoType]`) writes each element as a single
-   `T?`. Verified: 28 bytes against 14 bytes for `{p, null}`. A payload is therefore readable only by a reader that
-   resolves the formatter the same way. The fixed stride (what the layout publishes) SHOULD be treated as normative.
+2. **`T?[]` of a raw `[NinoType]` struct depended on who bound the formatter (resolved).** For
+   `RawPoint?[]` / `List<RawPoint?>` the generated formatter wrote 28 bytes for `{p, null}` and the runtime resolver
+   wrote 14 bytes, encoding each element as a single `T?`. Both the generator
+   and the runtime resolver use the fixed stride (§6.2). `RawRules.IsRawUnmanaged` checks the struct's definition
+   and `NinoReflection.IsRawUnmanaged` checks its formatter for `INinoRawFormatter`.
+   `RawNullableWireTests.GeneratedAndRuntimeFormattersWriteTheSameBytes` checks the generated `List<Point?>`
+   member and a `Point?[]` bound only at run time against the same 28 bytes for `{p, null}` and reads the array back.
 3. **BCL structs inside raw structs were copied as the host lays them out (resolved).** A raw struct holding a
    `ValueTuple`, a `DateTimeOffset` or an `nint` was written as its memory where Nino could not measure it: the
    tuple's items in another order on Mono, IL2CPP and .NET Framework, other sizes on 32-bit hosts, the offset of a
@@ -1434,7 +1451,10 @@ readers of layouts or data from earlier builds.
     tolerant; data written so reads only with `format: NinoFormat.VersionTolerant` on each type (.NET reports NINO032
     where the symbol is still defined). The layout shows the format.
 15. **`[NinoFormerName]` on a generic type** replaces the whole id name, arguments included, so every closed type of
-    that definition gets the same id. **(unverified: not run.)**
+    that definition gets the same id. **(resolved.)** For example, `[NinoFormerName("Old.Name")]` on `Box<T>`
+    gives both `Box<int>` and `Box<string>` the id `A578B9DB` (§7.2). `TypeFacts.Ids` hashes the attribute on the
+    original definition and `NinoTypeId.GetHashedName` returns the same name at run time. The analyzer test
+    `NINO027_GenericTypeFormerName` checks the warning for polymorphic use.
 16. **Hash collisions between type ids** of different types are not detected across assemblies. Within one
     compilation, keyed member collisions are an error (NINO014).
 
