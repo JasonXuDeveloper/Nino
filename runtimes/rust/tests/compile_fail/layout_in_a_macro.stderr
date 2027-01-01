@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: layout: field `x` is 8 bytes
+  --> tests/compile_fail/layout_in_a_macro.rs:10:12
+   |
+10 | holder!(S, i32);
+   |            ^^^ evaluation of `_` failed here
