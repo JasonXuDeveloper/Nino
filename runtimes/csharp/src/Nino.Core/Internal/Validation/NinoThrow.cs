@@ -233,25 +233,30 @@ namespace Nino.Core.Internal
                 $"Nino: more than {NinoLimits.MaxHashCollisions} keys of the data share a hash bucket of {type.FullName} " +
                 "(NinoSettings.MaxHashCollisions): keys built to collide, or keys whose hash code is poor.");
 
+        /// <summary>
+        /// A back reference with no <paramref name="expected"/> behind it: none of the objects
+        /// <paramref name="context"/> has read is number <paramref name="index"/>, or that one is not created yet, or
+        /// it is of another type.
+        /// </summary>
         [MethodImpl(Cold)]
-        public static void InvalidReference(int index) =>
-            throw new NinoDataException($"Nino: invalid object reference {index}.");
+        public static void BadReference(NinoReadContext context, int index, Type expected) =>
+            throw new NinoDataException(BadReferenceMessage(context, index, expected));
 
-        [MethodImpl(Cold)]
-        public static void IncompleteReference(int index) =>
-            throw new NinoDataException(
-                $"Nino: object reference {index} points at an object that is still being created. Cycles must " +
-                "go through types marked [NinoType(trackReferences: true)].");
+        // Apart from the throw: the JIT looks for a return only in a method of at most 100 bytes of IL.
+        private static string BadReferenceMessage(NinoReadContext context, int index, Type expected)
+        {
+            if (context == null || index <= 0 || index > context.Refs.Count)
+                return $"Nino: invalid object reference {index}.";
+            return context.Refs.Find(index) is { } found
+                ? $"Nino: object reference to a {found.GetType().FullName} where a {expected.FullName} is expected."
+                : $"Nino: object reference {index} points at an object that is still being created. Cycles must " +
+                  "go through types marked [NinoType(trackReferences: true)].";
+        }
 
         [MethodImpl(Cold)]
         public static void NotASubtype(Type declaredType, Type actualType) =>
             throw new NinoDataException(
                 $"Nino: the data holds a {actualType.FullName} where a {declaredType.FullName} is expected.");
-
-        [MethodImpl(Cold)]
-        public static void ReferenceTypeMismatch(Type expected, Type actual) =>
-            throw new NinoDataException(
-                $"Nino: object reference to a {actual?.FullName} where a {expected.FullName} is expected.");
 
         [MethodImpl(Cold)]
         public static void Cycle(Type type) =>

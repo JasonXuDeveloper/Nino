@@ -122,6 +122,22 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
+        /// Whether a run of this formatter's values goes through the one loop of item rows
+        /// (<see cref="NinoItemRuns.ReadValues{T,TFormatter}"/>): strings, and slots of values that are items. Flat
+        /// structs are items with loops of their own. One <c>return</c> without <c>||</c>, and the two types not
+        /// through <see cref="Strings"/>: from .NET 10 on the JIT then puts the constant into the caller's branch as
+        /// it inlines the property. With a <c>||</c> here or behind <see cref="Strings"/> it folds too late, and every
+        /// read of a list or an array of strings held its reader on the stack (asm.py, Arm64, .NET 10: the read of a
+        /// <c>string[]</c> into a held one 25 stack accesses and 14 calls instead of 8 and 9).
+        /// </summary>
+        public static bool ItemRows
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => typeof(TFormatter) == typeof(StringFormatter) | typeof(TFormatter) == typeof(Utf8StringFormatter) |
+                (CursorItem & !Flat);
+        }
+
+        /// <summary>
         /// <see cref="INinoFormatter.HasCursorRun"/>: pairs whose runs the item loops move
         /// (<see cref="NinoCursor.Own{T,TFormatter}"/>).
         /// </summary>

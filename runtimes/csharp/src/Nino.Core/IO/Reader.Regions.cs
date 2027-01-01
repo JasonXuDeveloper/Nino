@@ -310,7 +310,7 @@ namespace Nino.Core
                 NinoThrow.TooDeep(value.GetType());
             context ??= NinoReadContext.Rent();
             // A tracked object is recorded now: back references to it may come before its body.
-            NinoReferenceReadTable.SetPending(context.Refs, value);
+            context.Refs.SetPending(value);
             (context.Deferrals ??= NinoDeferrals.Rent()).Add(new NinoDeferredItem
                 { Value = value, Body = NinoDeferredBody<T, TFormatter>.Instance, Position = position }, regions);
             return context;

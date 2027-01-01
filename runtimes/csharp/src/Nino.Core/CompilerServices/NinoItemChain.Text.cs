@@ -182,7 +182,7 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>A UTF-8 string (<see cref="Utf8StringFormatter"/>, <c>[NinoUtf8]</c>), as
-    /// <see cref="NinoUtf16Item"/>, all of it out of line.</summary>
+    /// <see cref="NinoUtf16Item"/>: the counts of a short one inline, the texts out of line.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoUtf8Item : INinoItem
     {
@@ -217,19 +217,37 @@ namespace Nino.Core.CompilerServices
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref string At(ref byte item) => ref Unsafe.As<byte, string>(ref item);
 
-        /// <summary>As <see cref="NinoUtf16Item.ReadMember{TMember}"/>.</summary>
+        /// <summary>As <see cref="NinoUtf16Item.ReadMember{TMember}"/>, with its tests and its order.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static int ReadMember<TMember>(scoped ref NinoReadCursor cursor, TMember member,
+        internal static void ReadMember<TMember>(scoped ref NinoReadCursor cursor, TMember member,
             scoped ref byte owner, bool fresh)
             where TMember : struct, INinoMember
         {
             ref byte source = ref cursor.Peek(out int available);
-            string current = fresh ? null : At(ref member.Ref(ref owner));
-            SizedString read = Reader.ReadUtf8At(ref source, available, current);
+            string current;
+            if (fresh || (current = At(ref member.Ref(ref owner))) == null)
+            {
+                string value;
+                if (Reader.IsShortUtf8(ref source, available, out int size, out int length))
+                {
+                    cursor.Advance(Reader.ShortUtf8Counts + size);
+                    value = Reader.DecodeUtf8(ref Unsafe.Add(ref source, Reader.ShortUtf8Counts), size, length);
+                }
+                else
+                {
+                    SizedString freshRead = Reader.ReadUtf8At(ref source, available);
+                    cursor.Advance(freshRead.Size);
+                    value = freshRead.Value;
+                }
+
+                At(ref member.Ref(ref owner)) = value;
+                return;
+            }
+
+            SizedString read = Reader.ReadUtf8Over(ref source, available, current);
             cursor.Advance(read.Size);
-            if (fresh || !ReferenceEquals(read.Value, current))
+            if (!ReferenceEquals(read.Value, At(ref member.Ref(ref owner))))
                 At(ref member.Ref(ref owner)) = read.Value;
-            return read.Size;
         }
     }
 }

@@ -68,17 +68,22 @@ namespace Nino.Core
                 return;
             }
 
-            if (!typeof(T).IsValueType && !NinoCursor.FormatterItem<TFormatter>())
+            if (!typeof(T).IsValueType)
             {
                 // As ListFormatter.Fill: a new array is made here, where the JIT knows T, one of the right length is
                 // kept here, and only the run is a call. Not an array of a subtype, which cannot hold every T.
                 T[] array = value;
+                bool fresh = false;
                 if (array == null || array.GetType() != typeof(T[]))
-                    value = array = new T[length];
+                {
+                    value = array = NinoUnsafe.NewArray<T>(length, uninitialized: false);
+                    fresh = true;
+                }
                 else if (array.Length != length)
                     array = NinoElements.Reopen<T, TFormatter>(ref value, length);
                 if (length != 0)
-                    NinoRuns.ReadReferences<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length, ref reader);
+                    NinoRuns.ReadReferences<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length,
+                        ref reader, fresh);
                 return;
             }
 

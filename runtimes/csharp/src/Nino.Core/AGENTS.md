@@ -264,8 +264,8 @@ Reader.cs                    ref struct Reader (partial, a file per concern): it
 Reader.References.cs         back references (ReadReference, SetReference) and the depth of struct bodies (EnterStruct)
 Reader.Regions.cs            slices and length-prefixed regions, deferred bodies and the sections after them
 Reader.Values.cs             position, blocks, unmanaged values, lengths checked before allocating, presence, raw bytes
-Reader.Strings.cs            strings (Latin-1 or UTF-16 through NinoStrings, UTF-8), shared or reused; ReadUtf8At, the
-                             cursor form of a UTF-8 read
+Reader.Strings.cs            strings (Latin-1 or UTF-16 through NinoStrings, UTF-8), shared or reused; a UTF-8 read at a
+                             cursor: IsShortUtf8 in the caller, ReadUtf8At out of line
 Writer.cs                    ref struct Writer (partial, as Reader): writes into a NinoArrayBufferWriter (Flush when
                              done); its fields, the cursor, Flush and reserving buffer space (growing it)
 Writer.References.cs         back references (WriteReference) and the depth of struct bodies (EnterStruct)

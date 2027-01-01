@@ -114,14 +114,19 @@ namespace Nino.UnitTests
         /// target decides from how many strings on a body calls parts.
         /// </summary>
         [TestMethod]
-        [DataRow(3, false, false)]
-        [DataRow(4, true, false)]
-        [DataRow(6, true, false)]
-        [DataRow(7, true, true)]
-        public void TheTargetDecidesWhichBodiesCallParts(int strings, bool before, bool since)
+        [DataRow("", 3, false, false)]
+        [DataRow("", 4, true, false)]
+        [DataRow("", 6, true, false)]
+        [DataRow("", 7, true, true)]
+        [DataRow("[NinoUtf8] ", 10, false, false)]
+        [DataRow("[NinoUtf8] ", 11, true, false)]
+        [DataRow("[NinoUtf8] ", 18, true, false)]
+        [DataRow("[NinoUtf8] ", 19, true, true)]
+        public void TheTargetDecidesWhichBodiesCallParts(string encoding, int strings, bool before, bool since)
         {
+            string members = string.Concat(Enumerable.Range(0, strings).Select(i => $"{encoding}public string S{i}; "));
             string source = "using Nino.Core; namespace Budget { [NinoType] public sealed class Texts { public int Id; " +
-                            string.Concat(Enumerable.Range(0, strings).Select(static i => $"public string S{i}; ")) + "} }";
+                            members + "} }";
             Assert.AreEqual(before, CallsParts());
             Assert.AreEqual(before, CallsParts("NET8_0_OR_GREATER", "NET9_0_OR_GREATER"));
             Assert.AreEqual(since, CallsParts("NET8_0_OR_GREATER", "NET9_0_OR_GREATER", "NET10_0_OR_GREATER"));

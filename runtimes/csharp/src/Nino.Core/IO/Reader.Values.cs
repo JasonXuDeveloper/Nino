@@ -418,8 +418,8 @@ namespace Nino.Core
                 return;
             }
 
-            // One bounds check and a block copy (NinoUnsafe.CopyToNew): AsBytes, Slice and CopyTo would add an overflow
-            // check, two more bounds checks and a call through SpanHelpers.Memmove's indirection cell.
+            // One bounds check and a block copy (NinoUnsafe.CopyElements): AsBytes, Slice and CopyTo would add an
+            // overflow check, two more bounds checks and a call through SpanHelpers.Memmove's indirection cell.
             int count = destination.Length;
             ref byte source = ref ReadElements(count, Unsafe.SizeOf<T>());
             NinoPayload.ReadRaw<T>(
