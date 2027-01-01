@@ -277,9 +277,9 @@ func (w *Writer) emptyString(n int) {
 // is decoded twice. The header is written last ([Writer.endShort], [Writer.endLongString]). Each count is at most
 // len(s), which fits the header.
 //
-// Where the platform has a vector path (strings_wire.go), it takes all of the text or, in a buffer without the room for
-// that and for its stores past it, the part that has it ([widePart]) unless that is short (wireMinPart), and the loops
-// here the rest.
+// Where the platform has a vector path (strings_wire.go), it takes all of a text that is not short (wireMinText) or, in
+// a buffer without the room for that and for its stores past it, the part that has it ([widePart]), if that is long
+// enough (wireMinPart) and gains ([wirePart]), and the loops here the rest.
 //
 //go:noinline
 func (w *Writer) wideString(s string, at, i int, short uint64) {
@@ -289,37 +289,42 @@ func (w *Writer) wideString(s string, at, i int, short uint64) {
 	// What the buffer holds of the text's bytes before i: j bytes of Latin-1 or, once a char needs them, units code
 	// units (and no Latin-1: j is 0).
 	j, units := i, 0
-	if useWire {
-		dst := unsafe.Pointer(&w.buf[at+room])
-		if have := cap(w.buf) - at - room; have < 2*n+wireSlack {
-			if m := (have - wireSlack) >> 1; m-i >= wireMinPart {
-				i, j, units = widePart(dst, src, i, m)
+	if useWire && n-i >= wireMinText {
+		// have: the bytes there are for the text, which takes at most a code unit a byte, less the vector path's stores
+		// past it.
+		if have := cap(w.buf) - at - room - wireSlack; have < 2*n {
+			if have >= 2*(i+wireMinPart) && wirePart(src, i, have>>1) {
+				i, j, units = widePart(unsafe.Pointer(&w.buf[at+room]), src, i, have>>1)
 			}
-		} else if r := wireString(dst, i, src, n); r != wireInvalid {
-			size, v := i+r, 2*(i+r)+1
-			if r < 0 {
-				widenInPlace(dst, i)
-				size = 2 * (i + ^r)
-				v = size
+		} else {
+			dst := unsafe.Pointer(&w.buf[at+room])
+			if r := wireString(dst, i, src, n); r != wireInvalid {
+				size, v := i+r, 2*(i+r)+1
+				if r < 0 {
+					widenInPlace(dst, i)
+					size = 2 * (i + ^r)
+					v = size
+				}
+				if room == 1 {
+					w.endShort(at, size, uint32(v))
+				} else {
+					w.endLongString(at, room, size, uint32(v))
+				}
+				return
 			}
-			if room == 1 {
-				w.endShort(at, size, uint32(v))
-			} else {
-				w.endLongString(at, room, size, uint32(v))
-			}
-			return
+			// Text that is not UTF-8 (WTF-8) is left to the loops, which tell the bytes that are not.
 		}
-		// Text that is not UTF-8 (WTF-8) is left to the loops, which tell the bytes that are not.
 	}
-	if units == 0 && load8(src, i) < 0xC4 {
+	if load8(src, i) < 0xC4 && units == 0 {
 		// ASCII (after a part) or the lead byte of a char up to U+00FF, or no char at all, where the loop stops at once.
 		i, j = latin1Into(unsafe.Pointer(&w.buf[at+room]), src, i, j, n)
 	}
-	size, v := j, 2*j+1
-	if i < n {
+	var size, v int
+	if i == n {
+		size, v = j, 2*j+1
+	} else {
 		// Each byte left takes at most one code unit (the sum wraps only on 32-bit hosts, for text of about 2^30
 		// bytes).
-		w.buf = w.buf[:at+room+j+2*units]
 		end := at + room + 2*(j+units+n-i)
 		if end < at {
 			w.buf = w.buf[:at]
@@ -327,6 +332,7 @@ func (w *Writer) wideString(s string, at, i int, short uint64) {
 			return
 		}
 		if end > cap(w.buf) {
+			w.buf = w.buf[:at+room+j+2*units]
 			w.grow(end - len(w.buf) + wireSlack)
 		}
 		w.buf = w.buf[:end]

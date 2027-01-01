@@ -582,74 +582,93 @@ func movemask(v string, not bool) string {
 `, "v", v, "inv", inv)
 }
 
-// runsNEON is kernelNEON's loop for a run of 3-byte chars (Chinese, Japanese, Thai), 48 bytes a step, or 24 in a text
-// with fewer left: from the start of a char (R3) with R7 bytes left, at least 24. It is there for Neoverse, which has
-// two (N2) or four (V3) vector pipes: a block of {p}wchars takes some 45 vector instructions for 16 bytes, no faster
-// than the Go loop in text of 3-byte chars alone, a step here 12 for 48. It knows its length and checks its chars
-// itself. One that finds anything else goes on in {p}wide after the pairs of chars before that, which tells whether the
-// text is valid; the last one takes the text's last 48 (or 24) bytes, some of them again.
+// runsNEON are kernelNEON's loops for a run of 2-byte chars (Cyrillic, Greek, Hebrew, Arabic) and of 3-byte chars
+// (Chinese, Japanese, Thai): from the start of a char (R3) with R7 bytes left 16 chars a step, or 8 in a text with
+// fewer left, at least 8. They are there for Neoverse, which has two (N2) or four (V3) vector pipes: a block of
+// {p}wchars takes some 45 vector instructions for 16 bytes, no faster than the Go loop in text of such chars alone, a
+// step here 11 for 32 bytes or 12 for 48. A step knows its length and checks its chars itself. One that finds anything
+// else goes on in {p}wide after the pairs of chars before that, which tells whether the text is valid; the last one
+// takes the text's last 16 (or 8) chars, some of them again.
 func runsNEON(p string) string {
-	step := func(size, lanes, test string, units int) string {
-		return sub(`
-{p}run{size}:
+	// run is the loop for chars of size bytes: body converts a step's chars, their low bytes to V2, the high ones to
+	// V3, V0 to 0 where the marks of a char's bytes are right and V4 to FF where it does not fit a byte fewer.
+	run := func(size int, constants, body, rest, pairs string) string {
+		step := func(lanes, test string, chars int) string {
+			return sub(`
+{p}run{step}:
 	ADD     R3, R1, R6
-	VLD3    (R6), [V0.{lanes}, V1.{lanes}, V2.{lanes}]
+`+body+`	VST2    [V2.{lanes}, V3.{lanes}], (R0)
+	WORD    ORN V4.B16, V0.B16, V0.B16   // 0 for a char of {size} bytes
+	WORD    UMAXP V0.B16, V0.B16, V0.B16 // a byte for each two chars
+	VMOV    V0.D[0], R8
+	{test}R8, {p}run{size}End
+	ADD     ${step}, R3
+	ADD     ${units}, R0
+	SUB     ${step}, R7
+	CMP     ${step}, R7
+	BGE     {p}run{step}
+	CBZ     R7, {p}wideDone
+	// The rest, when it can be chars of {size} bytes alone: the step that ends with the text.
+`+rest+`	SUB     ${units}, R0
+	SUB     ${step}, R2, R3
+	MOVD    ${step}, R7
+	B       {p}run{step}
+`, "lanes", lanes, "test", test, "step", fmt.Sprint(chars*size), "units", fmt.Sprint(2*chars))
+		}
+		return sub(`
+{p}runs{size}:
+	MOVD    $0, R13
+	VEOR    V14.B16, V14.B16, V14.B16
+`+constants+`	CMP     ${long}, R7
+	BLT     {p}run{short}
+`+step("B16", "CBNZ    ", 16)+step("B8", "CBNZW   ", 8)+`
+{p}run{size}End:
+	RBIT    R8, R8
+	CLZ     R8, R8
+	LSR     $3, R8, R8                   // the pairs of chars before the first byte that is no such char's
+	ADD     R8<<2, R0, R0
+`+pairs+`	B       {p}wide
+`, "p", p, "size", fmt.Sprint(size), "long", fmt.Sprint(16*size), "short", fmt.Sprint(8*size))
+	}
+	return run(2, `	VMOVI   $0xB0, V16.B16
+	VMOVI   $0x1E, V5.B16
+`, `	VLD2    (R6), [V1.{lanes}, V2.{lanes}]
+	VUSHR   $2, V1.B16, V3.B16
+	VBIT    V31.B16, V2.B16, V3.B16      // the marks of both bytes, 10 and 110, over the first one's three high bits
+	VSLI    $6, V1.B16, V2.B16           // the low bytes: two bits of the first, six of the second
+	VEOR    V16.B16, V3.B16, V3.B16      // the units' high bytes
+	VAND    V15.B16, V3.B16, V0.B16
+	VCMTST  V5.B16, V1.B16, V4.B16       // U+0080 or above
+`, `	TBNZ    $0, R7, {p}wide
+	ADD     R7, R0
+`, `	ADD     R8<<2, R3, R3
+`) + run(3, `	VMOVI   $0xEA, V16.B16
+`, `	VLD3    (R6), [V0.{lanes}, V1.{lanes}, V2.{lanes}]
 	VUSHR   $2, V1.B16, V3.B16
 	VSLI    $4, V0.B16, V3.B16           // the units' high bytes: four bits of the first byte, four of the second
 	VSRI    $4, V1.B16, V0.B16
 	VSRI    $6, V2.B16, V0.B16           // the marks of the three bytes: 1110, 10 and 10
 	VSLI    $6, V1.B16, V2.B16           // the low bytes: two bits of the second, six of the third
-	VST2    [V2.{lanes}, V3.{lanes}], (R0)
 	VEOR    V16.B16, V0.B16, V0.B16
 	VCMTST  V15.B16, V3.B16, V4.B16      // U+0800 or above
-	WORD    ORN V4.B16, V0.B16, V0.B16   // 0 for a 3-byte char
-	WORD    UMAXP V0.B16, V0.B16, V0.B16 // a byte for each two chars
-	VMOV    V0.D[0], R8
-	{test}R8, {p}runEnd
-	ADD     ${size}, R3
-	ADD     ${out}, R0
-	SUB     ${size}, R7
-	CMP     ${size}, R7
-	BGE     {p}run{size}
-	CBZ     R7, {p}wideDone
-	// The rest, when it can be 3-byte chars alone.
-	MOVD    $171, R8
+`, `	MOVD    $171, R8
 	MUL     R7, R8, R8
 	LSR     $9, R8, R8                   // a third of it, rounded down
 	ADD     R8<<1, R8, R9
 	CMP     R7, R9
 	BNE     {p}wide
-	ADD     R8<<1, R0, R0                // the step that ends with the text
-	SUB     ${out}, R0
-	SUB     ${size}, R2, R3
-	MOVD    ${size}, R7
-	B       {p}run{size}
-`, "size", size, "lanes", lanes, "test", test, "out", fmt.Sprint(2*units))
-	}
-	return sub(`
-{p}runs:
-	MOVD    $0, R13
-	VEOR    V14.B16, V14.B16, V14.B16
-	VMOVI   $0xEA, V16.B16
-	CMP     $48, R7
-	BLT     {p}run24
-`+step("48", "B16", "CBNZ    ", 16)+step("24", "B8", "CBNZW   ", 8)+`
-{p}runEnd:
-	RBIT    R8, R8
-	CLZ     R8, R8
-	LSR     $3, R8, R8                   // the pairs of 3-byte chars before the first byte that is no such char's
-	ADD     R8<<2, R0, R0
-	ADD     R8<<1, R8, R8
+	ADD     R8<<1, R0, R0
+`, `	ADD     R8<<1, R8, R8
 	ADD     R8<<1, R3, R3
-	B       {p}wide
-`, "p", p)
+`)
 }
 
 // kernelNEON converts the text at R1 (R2 bytes, R2 > 0) to Latin-1 at R4, or to UTF-16 at R5, 16 bytes at a time
-// as kernelAVX2 does 32, runs of 3-byte chars by the steps of runsNEON; R7 the result (bytes, ^units or wireInvalid),
-// then a jump to {p}done. The bytes past the text in the last block are zeros, each written as a byte (or unit) and cut
-// from the count at the end. It looks for a run at the text's start and, with long, after each block too: a list's
-// strings, of fewer than 64 bytes, are nearly over by then, and would only pay for the test.
+// as kernelAVX2 does 32, runs of 2- or 3-byte chars by the steps of runsNEON; R7 the result (bytes, ^units or
+// wireInvalid), then a jump to {p}done. The bytes past the text in the last block are zeros, each written as a byte (or
+// unit) and cut from the count at the end. It looks for a run at the text's start and, with long, for one of 3-byte
+// chars after each block too (one of 2-byte chars ends at the next space): a list's strings, of fewer than 64 bytes,
+// are nearly over by then, and would only pay for the test.
 func kernelNEON(p string, long bool) string {
 	units, next := "", "\tB       {p}wide\n"
 	if long {
@@ -664,7 +683,7 @@ func kernelNEON(p string, long bool) string {
 	SUB     $2, R3
 	SUB     R3, R2, R7
 	CMP     $24, R7
-	BGE     {p}runs
+	BGE     {p}runs3
 	ADD     $2, R3
 	B       {p}wide
 `
@@ -759,14 +778,23 @@ func kernelNEON(p string, long bool) string {
 	MOVD    R5, R0
 	MOVD    $0, R13                      // the block before has a lead of 4 bytes (or more)
 `+units+`	CBNZ    R3, {p}wfirst
-	// Leads of 3 bytes (or 4) at bytes 0, 3, 6, 9, 12 and 15: a run of 3-byte chars. All six, as a step that fails costs
-	// a mispredicted branch: where one lead was enough, text with a space every few chars (Hindi, Korean) took up to 1.6
-	// times as long on an M4.
+	// A run, where the whole block says so, as a step that fails costs a mispredicted branch: where one lead was
+	// enough, text with a space every few chars (Hindi, Korean) took up to 1.6 times as long on an M4. Leads at bytes
+	// 0, 2, 4 to 14, so of 2 bytes each.
+	AND     R9, R8, R11                  // bytes 8 to 15 over 0 to 7
+	MVN     R11, R11
+	TST     $0x00C000C000C000C0, R11
+	BNE     {p}wfirst3
+	CMP     $16, R7
+	BGE     {p}runs2
+
+{p}wfirst3:
+	// Leads of 3 bytes (or 4) at bytes 0, 3, 6, 9, 12 and 15.
 	AND     R9@>8, R8, R11               // bytes 9, 12 and 15 over 0, 3 and 6
 	BICS    R11, R17, R11
 	BNE     {p}wchars
 	CMP     $24, R7
-	BGE     {p}runs
+	BGE     {p}runs3
 	B       {p}wchars
 
 {p}wfirst:

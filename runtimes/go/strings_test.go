@@ -434,28 +434,32 @@ func TestReadStrings(t *testing.T) {
 	}
 }
 
-// BenchmarkWriteText writes one text of 23 to 60 bytes, about the least part of a text a vector path takes
-// (wireMinPart), into a roomy buffer and into a tight one: it has the room for the text, so it is not grown, but not
-// for a kernel's stores past it (wireSlack), as at the end of a buffer reused for the same value.
-// The texts differ from one write to the next, or a branch predictor learns their lengths.
+// BenchmarkWriteText writes one text of 6 to 264 bytes into a roomy buffer and into a tight one, which has the room for
+// the text, so that it is not grown, but not for a kernel's stores past it (wireSlack), as at the end of a buffer
+// reused for the same value. The lengths lie about the least a vector path takes, of a whole text (wireMinText) and of
+// a part of one ([wirePart]). The texts differ from one write to the next, or a branch predictor learns their lengths.
 func BenchmarkWriteText(b *testing.B) {
 	for _, c := range []struct{ name, letters string }{
 		{"cyrillic", "абвгдежзийклмнопрстуфхцч"},
+		{"russian", "съешь же ещё этих мягких французских булок"}, // with a space every few letters
 		{"greek", "αβγδεζηθικλμνξοπρστυφχψω"},
 		{"cjk", "这是一个用于测试的中文句子文本长短不同而已"},
 		{"emoji", "🎉🎈🎁🎂🍰🍕🍔🍟"},
 	} {
 		letters := []rune(c.letters)
-		size := len(string(letters[:1]))
-		for _, bytes := range []int{24, 36, 48, 60} {
+		for _, bytes := range []int{6, 12, 24, 36, 48, 60, 72, 264} {
 			rnd := rand.New(rand.NewSource(5))
 			texts := make([]string, 16)
 			for k := range texts {
-				text := make([]rune, bytes/size)
-				for i := range text {
-					text[i] = letters[rnd.Intn(len(letters))]
+				var text strings.Builder
+				for text.Len() < bytes {
+					letter := string(letters[rnd.Intn(len(letters))])
+					if text.Len()+len(letter) > bytes {
+						letter = "."
+					}
+					text.WriteString(letter)
 				}
-				texts[k] = string(text)
+				texts[k] = text.String()
 			}
 			for name, room := range map[string]int{"tight": 4 + 2*bytes + wireSlack - 16, "roomy": 1024} {
 				b.Run(c.name+"/"+strconv.Itoa(bytes)+"/"+name, func(b *testing.B) {

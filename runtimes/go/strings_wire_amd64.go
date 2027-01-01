@@ -2,8 +2,6 @@
 
 package nino
 
-//go:generate go run -C internal/asm . -amd64 ../../strings_wire_amd64.s -arm64 ../../strings_wire_arm64.s
-
 import "unsafe"
 
 // The string paths' x64 kernels (strings_wire_amd64.s, written by internal/asm with avo), one tier per instruction set:
@@ -90,9 +88,14 @@ var hasWire, hasRead = len(writeTiers) > 0, len(readTiers) > 0
 
 var useWire, useRead = hasWire, hasRead
 
-// wireMinPart is the fewest bytes of a text for which the writer's kernel is called for a part of it
-// ([Writer.wideString]).
-const wireMinPart = wireRun
+// wireMinText is the fewest bytes of a text, from its first char above ASCII on, for which the writer calls its kernel:
+// the Go loops write a shorter one sooner (6 bytes in 0.7 to 0.9 of the kernel's cycles, in every script but
+// Vietnamese, by llvm-mca).
+const wireMinText = 8
+
+// wirePart tells whether the writer's kernel is to take a part of the text at src, bytes i to m (wireMinPart or more),
+// in place of the Go loops: of every text here, as its steps are the same for all.
+func wirePart(src unsafe.Pointer, i, m int) bool { return true }
 
 func detectAVX2() bool {
 	maxID, _, _, _ := cpuid(0, 0)

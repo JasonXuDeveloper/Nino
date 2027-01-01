@@ -1,9 +1,9 @@
 # Strings outside .NET
 
 Part of the `optimize-runtimes` skill: the Rust AVX2, AVX-512 and NEON string kernels, the scalar decoders and how
-to model them with llvm-mca before spending runner time, how much of a text Go hands to its kernels and its NEON step
-for a run of 3-byte chars, and what was tried in TypeScript. Read it before touching `strings_wire`, `simd.rs`, a
-per-char loop, a string cache, `[NinoUtf8]` text or TypeScript's decimals.
+to model them with llvm-mca before spending runner time, which texts and how much of one Go hands to its kernels and
+its NEON steps for a run of 2- or 3-byte chars, and what was tried in TypeScript. Read it before touching
+`strings_wire`, `simd.rs`, a per-char loop, a string cache, `[NinoUtf8]` text or TypeScript's decimals.
 
 - Keep sizing the Rust AVX2 writer's UTF-16 units by the longest char in the whole 32-byte window: sizing each
   16-byte half by its own longest char (test branch 907b0f7; a lane after a four-byte lead must then count for the
@@ -56,26 +56,37 @@ per-char loop, a string cache, `[NinoUtf8]` text or TypeScript's decimals.
   text, 29 to 71 % for French, 17 to 59 % for English with one dash and 2 to 4 % for emoji; writes into a buffer as
   the runtime grows it take 22 to 74 % less (English within 5 %); buffers with room to spare and texts of 10 chars are
   level. On runners (run 52966128380) CJK text writes in 0.31 to 0.71 of the loops' time on x64 and reads in 0.45 to
-  0.47 on Neoverse, where its writes lost until the kernel had a step for them (next bullet).
+  0.47 on Neoverse, where its writes lost until the kernel had a step for runs (next bullet). A short part loses on
+  every CPU (the bullet after that).
 - Model a kernel for Neoverse N2, V2 and V3 before it takes text from a loop: one that wins on an M4 can lose there.
   Why: an N2 has two vector pipes and a V3 four, so what counts is the vector instructions a char, not the chars a step.
   Go's NEON writer took 3-byte chars by its step for mixed text, 46 vector instructions for 16 bytes (5.3 chars), and
   once `widePart` gave it the text the loops had written, `CjkString32` wrote in 1.16 times their time on N2 and 1.36
   on V3, `CjkString1000` in 0.91 and 1.33 (run 52966128380), against 0.94 and 0.63 on an M4. The loop is what the
-  kernel has to beat, in the buffer the benchmark hands it. The cure is a step for a run of 3-byte chars (`runsNEON`,
-  asm/arm64.go): `ld3` of 48 bytes, two `sri` that put the marks of a char's three bytes into one, `umaxp` to test them
-  all, `st2` of 16 chars. That is 12 vector instructions, with no length to compute and the last step over the text's
-  last 48 (or 24) bytes. The executed stream's instructions, and its cycles on N2 / V2 / V3 by llvm-mca (23.1.2):
+  kernel has to beat, in the buffer the benchmark hands it. The cure is a step for a run of chars of one length
+  (`runsNEON`, asm/arm64.go; one frame, two bodies): for 3-byte chars `ld3` of 48 bytes, two `sri` that put the marks of
+  a char's three bytes into one, `umaxp` to test them all, `st2` of 16 chars. That is 12 vector instructions, with no
+  length to compute and the last step over the text's last 16 (or 8) chars; for 2-byte chars it is `ld2` of 32 bytes and
+  11. On runners (run 53021626309, with the step for 3-byte chars alone) `CjkString32` writes in 0.71 of the loops' time
+  on N2, `CjkString1000` in 0.15 and `CjkString100000` in 0.12, on EPYC and Xeon in 0.29 to 0.69. The executed stream's
+  instructions, and its cycles on N2 / V2 / V3 by llvm-mca (23.1.2):
 
-  | | Go loop | mixed step | step for a run |
+  | 3-byte chars | Go loop | mixed step | step for a run |
   |---|---|---|---|
   | instructions a step (vector ones) | 50 (0), 2 chars | 85 (46), 5.3 chars | 19 (12), 16 chars |
   | a char of a long text | 5.5 / 4.3 / 2.6 | 4.1 / 2.8 / 2.1 | 0.47 / 0.38 / 0.28 |
   | the same, a compare and its branch as one | 4.3 / 3.3 / 2.0 | 4.1 / 2.7 / 2.1 | 0.47 / 0.31 / 0.28 |
-  | a write of 8 chars, the benchmark's buffer | 78 / 62 / 37 | 126 / 99 / 68 | 81 / 64 / 39 (left to the loop) |
+  | a write of 8 chars, the benchmark's buffer | 78 / 62 / 37 | 126 / 99 / 68 | left to the loop |
   | a write of 8 chars, room to spare | 78 / 62 / 37 | 89 / 70 / 50 | 58 / 47 / 28 |
   | a write of 32 chars, the benchmark's buffer | 213 / 165 / 99 | 244 / 181 / 125 | 134 / 108 / 64 |
   | a write of 200 chars, the benchmark's buffer | 912 / 700 / 429 | 922 / 635 / 471 | 191 / 152 / 100 |
+
+  | 2-byte chars, no spaces | Go loop | mixed step | step for a run |
+  |---|---|---|---|
+  | instructions a step (vector ones) | 43 (0), 4 chars | 85 (46), 8 chars | 18 (11), 16 chars |
+  | a char of a long text, a compare and its branch as one | 1.9 / 1.4 / 0.85 | 2.7 / 1.8 / 1.4 | 0.41 / 0.31 / 0.25 |
+  | a write of 12 chars, room to spare | 65 / 52 / 31 | 94 / 71 / 51 | 62 / 51 / 31 |
+  | a write of 30 chars, room to spare | 105 / 82 / 49 | 135 / 100 / 72 | 64 / 53 / 32 |
 
   In the listings, one of the mixed step's 46 loads the block, 18 check it (3 `ext`, 3 `tbl`), 10 find where its chars
   start (`shrn`, a move to a general register, then 10 scalar instructions to two lengths) and 17 build, pack and store
@@ -84,22 +95,26 @@ per-char loop, a string cache, `[NinoUtf8]` text or TypeScript's decimals.
 
   llvm-mca counts a compare and its branch as two instructions where these cores run them as one: a scalar loop is
   better than it says, so model it both ways (the 0.91 and 1.33 of `CjkString1000` are nearer to the 0.96 and 1.03 with
-  the two as one than to the 0.74 and 0.81 without), and ask for more of a margin than the model's error. On an M4
+  the two as one than to the 0.74 and 0.81 without), and ask for more of a margin than the model's error. It also lets
+  calls in a row overlap, which those of the mixed step do not on runners: a step whose next load waits for a length
+  out of the text's bytes costs what `-iterations=1` gives. Eight texts of 24 to 60 bytes took 1.05 to 1.09 times that
+  on N2 and 0.89 to 1.05 on V3 (its clock taken from the loops), 1.2 to 1.5 times what many iterations gave; the loops
+  and the step for a run took 0.98 to 1.12 times what many gave, once 1.25 (run 53027404208). On an M4
   (local, medians of 6, the kernel without and with the step) `CjkString32` writes in 43 and 28 ns, `CjkString1000` in
-  485 and 82 ns, `CjkString100000` in 45.8 and 6.0 µs, and nine cases of other text in 0.98 to 1.03 of the time (not on
-  runners yet). What each part of it cost or saved:
-  - Start a run on proof, six leads of 3 bytes in a text's first block or two blocks of 10 units (the fewest 32 bytes of
-    text can have, so 3-byte chars alone), never on one lead: a step that fails is a mispredicted branch, and text with
-    a space every few chars took 1.1 to 1.6 times as long on an M4 (Hindi, Korean, Vietnamese).
+  485 and 82 ns, `CjkString100000` in 45.8 and 6.0 µs, and nine cases of other text in 0.98 to 1.03 of the time. What
+  each part of it cost or saved:
+  - Start a run on proof, never on one lead: six leads of 3 bytes or eight of 2 in a text's first block, or two blocks
+    of 10 units (the fewest 32 bytes of text can have, so 3-byte chars alone). A step that fails is a mispredicted
+    branch, and text with a space every few chars took 1.1 to 1.6 times as long on an M4 (Hindi, Korean, Vietnamese).
+  - Expect a run of 3-byte chars in real text, and one of 2-byte chars in a benchmark's: Chinese, Japanese and Thai are
+    written without spaces, while a Cyrillic, Greek, Hebrew or Arabic sentence has one every few letters and stays with
+    the mixed step. One of 36 to 60 bytes takes 0.9 to 1.5 times the loops' cycles on N2 and 1.1 to 2.1 on V3 with it
+    (llvm-mca, read as above), in a roomy buffer, as before the step for a run. Letters drawn at random
+    (`BenchmarkWriteText`'s `cyrillic`) show the step for a run, its `russian` what a user gets.
   - Look for a run only at the start of a list's short strings. The test after every block and a loop end moved out of
     line cost `MixedStrings` 1.6 % more instructions and 3 % more cycles on an M4, for strings that are nearly over when
     it could say yes; without both the list kernel runs 1.4 % fewer instructions than before the step, and strings of 8
     CJK chars take 0.35 to 0.45 of their cycles.
-  - Count in what a call pays before its first step: in a buffer that is a few bytes short the kernel gains over the Go
-    loops only from a part of 48 bytes on (mean of twelve scripts, a part of 21 bytes: 1.4 to 1.7 times their time, 45:
-    1.05 to 1.13, 48: 0.97 to 1.04), so Arm64 has a least part of its own (`wireMinPart`; 16 on x64). Test it before the
-    call of `widePart`: text of 6 to 48 bytes then takes 1.01 to 1.07 times the loops' cycles, 1.06 to 1.20 with the
-    test inside.
   - Put all checks of a step into one vector and test it once: the marks by `sri`, the overlong forms by `cmtst` and
     `orn` into the same bytes, `umaxp`. A step takes 7.6 / 6.1 / 4.7 cycles so, 10.6 / 7.1 / 6.1 with compares and
     `uminv` for the marks and the overlong forms gathered in a register of their own.
@@ -107,6 +122,37 @@ per-char loop, a string cache, `[NinoUtf8]` text or TypeScript's decimals.
     Neoverse's stream where the code runs: the linux/arm64 test binary in unicorn on a Mac, `(*Writer).String` called
     with a text and a buffer, every instruction written out for llvm-mca (which leaves out mispredicted branches), the
     bytes and the stores past the buffer checked on the way.
+- Set the least size of a text for a kernel by the script that gains least, on runners, never by a mean over scripts or
+  on an M4 alone. Why: a call costs the same whatever the text, a part of one also a cut and the loops for the rest, and
+  the Go loops write a 2-byte char in less than half the cycles of a 3-byte one. In a buffer with room for a text but
+  not for the kernel's stores past it (`BenchmarkWriteText`, tight; run 53027404208, against the loops alone), parts
+  from 16 bytes on made Cyrillic and Greek of 24 bytes take 1.35 to 1.44 times as long on EPYC 7763, 9V74 and Xeon
+  8573C, of 48 bytes 1.12 to 1.29, and CJK of 24 bytes 1.22 to 1.37. Parts from 48 bytes on, where twelve scripts broke
+  even in the mean on Arm64, made Cyrillic of 60 bytes take 1.68 times as long on N2 and 2.11 on V3, emoji 1.06 and
+  1.43. So a part has 64 bytes at least (`wireMinPart`); on Arm64 one that is no run of 3-byte chars has 256, and emoji
+  alone are left to the loops (`wirePart`: a V3 takes 10.3 ns for 16 bytes of them in the kernel, 9.0 in the loops).
+  By llvm-mca every part taken then gains, in 21 kinds of text, but one of random letters of Cyrillic of some 80 bytes
+  on Sapphire Rapids (1.2 times the loops' cycles, 1.1 at 96 bytes), and what is left to the loops takes 1.00 to 1.05
+  of their time (not on runners yet). Hand over all that has the room: a part cut to whole blocks of 32 or 64 bytes
+  took 0.71 of the loops' cycles for 0.64 (160 bytes of Cyrillic, Zen 3), 0.46 for 0.38 (Korean).
+  - Leave the loops the shortest texts in roomy buffers too, a word or a name (`wireMinText`: 24 bytes on Arm64, 8 on
+    x64). Cyrillic of 24 bytes took 1.84 times as long in the kernel as in the loops on N2 and 2.26 on V3 (same run,
+    before its step for a run). On x64 the kernel takes 1.1 to 1.4 times the loops' cycles for 6 bytes (llvm-mca;
+    Vietnamese 0.9), and Korean and Hindi gain from 10 on; on an M4 (local, thirteen kinds of text) 1.0 to 1.9 times
+    their time for 6 bytes and 0.85 to 1.8 for 12, but CJK of 16 bytes 0.87 and emoji 0.70, which that size gives up.
+    No least size serves the texts of 24 to 70 bytes that still lose in a roomy buffer on Neoverse, Russian, Greek,
+    Arabic and emoji, as Polish and Vietnamese gain there: that takes a cheaper step for blocks of ASCII and 2-byte
+    chars (some 23 vector instructions where the mixed one has 46; not built).
+  - Do not give the kernel a scratch buffer for a short text and copy the result. With 3 ns for the copy on top of the
+    roomy rows, Cyrillic of 24 / 36 / 48 / 60 bytes would take 1.15 / 1.08 / 1.03 / 0.86 of the loops' time on EPYC 7763
+    and 1.05 / 1.21 / 1.14 / 0.92 on Xeon 8573C, emoji 1.4 to 1.8 on V3, and it needs a least size as well (an estimate
+    from that run, not built).
+  - Count what the test costs the texts that take neither path: nineteen instructions more in 315 made tight text of 24
+    to 48 bytes take 1.01 to 1.05 times as long on N2 and V3 (same run). Test before the call of `widePart` (inside it,
+    1.06 to 1.20 times the loops' cycles), compute nothing before the branch that needs it, and cut the buffer only
+    where it grows. Seven are left on Arm64 and fourteen on x64, at most two cycles a call by llvm-mca; a text of 64
+    bytes or more that `wirePart` leaves to the loops pays thirty on Arm64, 2 to 6 cycles of 67 to 238 (72 bytes). A
+    test of one byte in front of it would take at most one cycle off, for 4 instructions more in CJK text: not kept.
 - Time a change to Go's mixed NEON step in a process for each case, with text whose blocks differ and text whose blocks
   are all alike. Why: an M4 predicts the two lengths a block loads (`pairLen`), so a text of two or more equal blocks
   takes 8 to 10 ns less a call than one of unequal blocks, and several cases in one process gave the same code two

@@ -109,7 +109,9 @@ or when a TypeScript case got slower in a large heap.
   position in a field of its own it stays in a register from one write to the next and that loop takes 3.7 ns, if the
   growth is an `append` of a fixed array in the write itself (cost 36; a call that grows makes it 87, over the budget,
   and 5.0 ns). Not done: ten files name `Writer.buf`, and nino-gen already writes a run of fixed-size members as one
-  block, so measure real cases first.
+  block, so measure real cases first. The end of a short string (`endShort`) is the same trade and stays as it is:
+  storing the new length alone took four instructions out, and on an M4 (local) 3 to 5 % off a text of 8 bytes but
+  nothing off the others, while `String` loads length and capacity as a pair next.
 - Do not judge a Go write path by its instructions alone: each small write waits for the slice header that the one
   before it stored, so what is taken out between two writes may save no time, and can cost some. `ExitBody` inlined
   took 4 % of the instructions off `GenericBoxes`' write and added 3 to 4 % cycles, wherever the code lay, while nine
