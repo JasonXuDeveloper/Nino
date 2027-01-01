@@ -106,7 +106,8 @@ every mode, some only with `NinoSettings.Untrusted` set, and the rest not at all
 - The padding of raw structs must be zero (.NET: no).
 - A `NinoNullable<T>` must have a presence of 0 or 1 with zeros above its first byte, and a value of zeros where it is
   absent (.NET: with `Untrusted`).
-- Sets and maps must not contain duplicate keys (.NET: in every mode).
+- Sets and maps must not contain duplicate keys (.NET: in every mode). `Half` and `DateTime` are equal when .NET's are:
+  both zeros, any two NaNs, and the same ticks whatever the kind.
 - A keyed member must use up its whole length (`end_member`) (.NET: in every mode).
 - A deferred-body section must be the outermost region, must be filled exactly by its entries, and every entry's key
   must be at or below its own offset (.NET: in every mode).

@@ -228,6 +228,32 @@ function guardKey<K>(guard: NinoKeyGuard, key: K): K {
 }
 
 /**
+ * The `DateTime` keys of a map or set being read, which .NET compares by their ticks without the kind. A `Date` is
+ * an object, which `Map` and `Set` compare by identity, and holds milliseconds, so the ticks are compared as they
+ * stand in the data.
+ */
+export class NinoDateTimeKeys {
+  private readonly ticks = new Set<bigint>();
+  private readonly reader: NinoReader;
+  private readonly guard: NinoKeyGuard | null;
+
+  constructor(reader: NinoReader, guard: NinoKeyGuard | null) {
+    this.reader = reader;
+    this.guard = guard;
+  }
+
+  /** `key`, whose ticks are the 8 bytes before `end`; null (a nullable key) is left to the map or set. */
+  key<K extends Date | null>(key: K, end: number): K {
+    if (key === null) return key;
+    const ticks = this.reader.view.getBigUint64(end - 8, true) & 0x3FFFFFFFFFFFFFFFn;
+    this.guard?.bigint(ticks);
+    if (this.ticks.has(ticks)) throw this.reader.duplicateKey();
+    this.ticks.add(ticks);
+    return key;
+  }
+}
+
+/**
  * A typed array of a fixed-size number type: how generated code holds an array or list of `sbyte`, `byte`, `short`,
  * `ushort`, `int`, `uint`, `long`, `ulong`, `float` or `double` (`NinoReader.numbers`, `NinoWriter.numbers`).
  */
@@ -1197,6 +1223,9 @@ export class NinoReader {
     return length > guardedKeys ? new NinoKeyGuard(this.capacity(length)) : null;
   }
 
+  /** What a map or set of `length` `DateTime` keys passes each key through, to find one read twice. */
+  dateTimeKeys(length: number): NinoDateTimeKeys { return new NinoDateTimeKeys(this, this.keyGuard(length)); }
+
   /** A dictionary: length, then each key and value. A key read twice is invalid data, as in .NET (see `duplicateKey`). */
   map<K, V>(readKey: (reader: NinoReader) => K, readValue: (reader: NinoReader) => V): Map<K, V> | null {
     const length = this.length();
@@ -1213,8 +1242,8 @@ export class NinoReader {
   /**
    * The error for a map or set read with fewer entries than its length: a key or element came twice, which .NET's
    * dictionaries and sets reject (Nino writes none). Generated code checks the size once, after the loop. Keys are
-   * compared as `Map` and `Set` compare them: numbers, bigints, strings, booleans and null by value; keys read as
-   * objects (`Date`, structs, tuples) by identity, so those are not checked.
+   * compared as `Map` and `Set` compare them: numbers, bigints, strings, booleans and null by value; `DateTime`
+   * keys by `dateTimeKeys`; other keys read as objects (structs, tuples) by identity, so those are not checked.
    */
   duplicateKey(): NinoError {
     return new NinoError("a key or element is repeated in a map or set.");

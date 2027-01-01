@@ -73,6 +73,10 @@ func readMap[K comparable, V any](r *Reader, minSize int, readKey func(*Reader) 
 			return nil
 		}
 	}
+	if integerForm[K]() != formBits && repeatedMapKeys(m, &r.keys) {
+		r.Fail(CodeDuplicateKey, "")
+		return nil
+	}
 	return m
 }
 
@@ -380,8 +384,8 @@ func (w *Writer) WriteShape(dims ...int) {
 // CheckUniqueValues returns v, the elements of a set read in the order of the data, unless two of them are equal: then
 // it fails r with CodeDuplicateKey (as .NET's HashSet and SortedSet do when filled from empty) and returns nil. It
 // returns nil for nil and after r failed. Numbers and strings are compared as .NET compares them
-// (a NaN equals every NaN), without a map, and so is a [NullableSlot] of a number, a set of T? (two nulls are equal);
-// other values as Go compares them (unique.go).
+// (a NaN equals every NaN, in a [Half] too, and a [DateTime] one of the same ticks whatever their kinds), without a map,
+// and so is a [NullableSlot] of a number, a set of T? (two nulls are equal); other values as Go compares them (unique.go).
 func CheckUniqueValues[T comparable](r *Reader, v []T) []T {
 	return (*KeyCheck[T])(nil).Values(r, v)
 }

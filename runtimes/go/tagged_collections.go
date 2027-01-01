@@ -271,6 +271,9 @@ func (b *builder) mapCodec(c *codec) error {
 		c.read, c.write = f.codecs(pairMin)
 		return nil
 	}
+	// .NET finds some Half and DateTime keys equal that a Go map keeps apart (see integerForm).
+	kind := kindOfKey(kt)
+	coarser := kind.form == formTicks || kind.form == formFloat && kind.size == 2
 	c.read = func(r *Reader, v reflect.Value) {
 		n := r.Length(pairMin)
 		if n < 0 {
@@ -298,6 +301,15 @@ func (b *builder) mapCodec(c *codec) error {
 				break
 			}
 			nan = nan || !k.Equal(k)
+		}
+		if r.err == nil && coarser && n > 1 {
+			keys := reflect.MakeSlice(reflect.SliceOf(kt), n, n)
+			for i, it := 0, m.MapRange(); i < n && it.Next(); i++ {
+				keys.Index(i).SetIterKey(it)
+			}
+			if repeatedNumbers(keys.UnsafePointer(), n, int(kt.Size()), kind, &r.keys) {
+				r.Fail(CodeDuplicateKey, "")
+			}
 		}
 		if r.err == nil {
 			v.Set(m)

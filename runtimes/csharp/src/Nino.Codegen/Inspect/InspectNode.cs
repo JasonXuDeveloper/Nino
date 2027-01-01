@@ -53,6 +53,10 @@ namespace Nino.Codegen.Inspect
 
         private string? _fullValue;
 
+        /// <summary>
+        /// Sets the value; <paramref name="fullValue"/> where <paramref name="text"/> does not tell it from another
+        /// (a long one, shortened) or tells it from an equal one (see <see cref="Canonical"/>).
+        /// </summary>
         public void Set(string text, string json, string? fullValue = null)
         {
             Value = text;

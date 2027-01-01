@@ -5,7 +5,7 @@ export {
 export { type NinoNumbers, type NinoNumbersType } from "./numbers.ts";
 export { NinoError } from "./error.ts";
 export { useWasm } from "./text.ts";
-export { NinoKeyGuard } from "./keys.ts";
+export { NinoDateTimeKeys, NinoKeyGuard } from "./keys.ts";
 export { NinoReader } from "./reader.ts";
 export { NinoWriter } from "./writer.ts";
 export { NinoSubtypes } from "./subtypes.ts";

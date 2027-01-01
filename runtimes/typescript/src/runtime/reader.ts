@@ -2,7 +2,7 @@ import type { NinoCodec } from "./api.ts";
 import { NinoDeferrals, inlineDepth, maxDepth, tooDeep } from "./deferrals.ts";
 import { NinoError } from "./error.ts";
 import { maxGridElements, maxGridLength } from "./grid.ts";
-import { NinoKeyGuard, guardKey, guardedKeys } from "./keys.ts";
+import { NinoDateTimeKeys, NinoKeyGuard, guardKey, guardedKeys } from "./keys.ts";
 import { littleEndian, numbersBuffer, numbersBytes, numbersPooled, poolNumbers, swapBytes, type NinoNumbers, type NinoNumbersType } from "./numbers.ts";
 import { decimalText, hexHigh, hexLow, maxDateMilliseconds, unixEpochMilliseconds } from "./scalars.ts";
 import {
@@ -504,6 +504,9 @@ export class NinoReader {
     return length > guardedKeys ? new NinoKeyGuard(this.capacity(length)) : null;
   }
 
+  /** What a map or set of `length` `DateTime` keys passes each key through, to find one read twice. */
+  dateTimeKeys(length: number): NinoDateTimeKeys { return new NinoDateTimeKeys(this, this.keyGuard(length)); }
+
   /** A dictionary: length, then each key and value. A key read twice is invalid data, as in .NET (see `duplicateKey`). */
   map<K, V>(readKey: (reader: NinoReader) => K, readValue: (reader: NinoReader) => V): Map<K, V> | null {
     const length = this.length();
@@ -520,8 +523,8 @@ export class NinoReader {
   /**
    * The error for a map or set read with fewer entries than its length: a key or element came twice, which .NET's
    * dictionaries and sets reject (Nino writes none). Generated code checks the size once, after the loop. Keys are
-   * compared as `Map` and `Set` compare them: numbers, bigints, strings, booleans and null by value; keys read as
-   * objects (`Date`, structs, tuples) by identity, so those are not checked.
+   * compared as `Map` and `Set` compare them: numbers, bigints, strings, booleans and null by value; `DateTime`
+   * keys by `dateTimeKeys`; other keys read as objects (structs, tuples) by identity, so those are not checked.
    */
   duplicateKey(): NinoError {
     return new NinoError("a key or element is repeated in a map or set.");

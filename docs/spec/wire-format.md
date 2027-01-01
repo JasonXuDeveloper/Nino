@@ -1258,13 +1258,16 @@ reference`).
 
 - A keyed body with the same key twice SHOULD be rejected.
 - A dictionary or set with a key repeated under the reader's comparer MUST be rejected when it is filled from empty.
+  Two keys of other bytes can be one key: `0` and `-0`, two NaNs (`Half`, `float`, `double`), and two `DateTime` of the
+  same ticks and another kind.
 
 **.NET:** dictionaries, `HashSet<T>` and lookups throw on a repeated key when filled from empty. When reading into a
-non-empty dictionary, the last value wins. The Go and Rust runtimes reject a repeated key or element too. The
-TypeScript runtime compares keys as JavaScript's `Map` and `Set` do: numbers, `bigint`s, strings, booleans and null by
-value (a string in Latin-1 and the same string in UTF-16 are one key), so it rejects those repeated; keys it reads as
-objects (`DateTime` as a `Date`, structs, tuples) and `decimal`s that differ only in scale (read as their text) are
-not compared, and such a map keeps both entries.
+non-empty dictionary, the last value wins. The Go and Rust runtimes reject a repeated key or element too, `Half` and
+`DateTime` as .NET compares them. The TypeScript runtime compares keys as JavaScript's `Map` and `Set` do: numbers,
+`bigint`s, strings, booleans and null by value (a string in Latin-1 and the same string in UTF-16 are one key), so it
+rejects those repeated, and generated code compares `DateTime` keys, which it reads as `Date`s, by their ticks. Other
+keys it reads as objects (structs, tuples) and `decimal`s that differ only in scale (read as their text) are not
+compared, and such a map keeps both entries.
 
 - A reader that fills a hash table from the data SHOULD bound the work each key costs. Keys built to share a hash
   bucket (hash flooding) make each insert scan all the keys before it, and the read quadratic in the data.
