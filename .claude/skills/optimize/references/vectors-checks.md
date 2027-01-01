@@ -278,6 +278,15 @@ ranges](#value-ranges).
   instead of 433, since Debug code reserves the locals of every branch at every level, and the test's 512 KB ran out
   on Windows (#594). As a method called from the branch it is back at 433, and Release code inlines it as before.
   Measure such a change with the `stackSize` of `Rt.OnSmallStack`; `DOTNET_DefaultStackSize` does not reach those threads.
+  In code shared over classes each generic call and each `typeof` test takes slots for its lookup too, whether its arm
+  runs or not. Making a derived list in `Fill` took it from 544 to 672 bytes a level on Arm64 and from 536 to 664 on
+  x64; with every way to open the list in an inlined method of its own (`OpenReferences`) it takes 336 and 328. Three
+  tests written out took `MergeDestination.Create` from 240 to 368; asked through a property they take 256
+  (`NinoKind<TFormatter>.RawOrStrings`; [jit.md](jit.md), "Write a platform test that must fold", says when a property
+  folds). `NinoDictionary.Read` would take 336 instead of 480 with every test asked that way, but .NET 8 then keeps the
+  reader in memory for raw keys: those tests stay written out, strings alone ask, and it takes 512. Read the frames in
+  the unoptimized listings of a Debug Nino.Core.dll: the `sub rsp` or `stp fp, lr` of each method that is on the stack
+  during the nested read.
 - Fold each group's result into the running one as soon as it is read, field by field through a `ref`, and never
   return the accumulating struct of vectors by value. Why: `peaks = Max(peaks, Max(a, b))` over a struct of four
   vectors held two groups at once and copied the field a three-vector group never uses, which the JIT stored to the

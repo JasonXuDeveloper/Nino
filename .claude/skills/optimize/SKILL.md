@@ -705,9 +705,15 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
   last `(Tier1)` listing of a method is the one that runs, unless it is inlined: an `AggressiveInlining` loop also gets
   a Tier1 listing of its own, for the calls its caller made while still unoptimized, so read it inside the caller
   (`WriteItemsInline` in `WriteFixedRow`: 19 instructions an element in its own listing, 18 in the one that runs).
-  Take times from an x64 runner: Rosetta runs a translation.
+  Take times from an x64 runner: Rosetta runs a translation, in which a call costs more than it does there (31 x64
+  instructions with one call ran as 99, main's 36 without one as 75). Where two forms differ in their calls, count the
+  instructions of the listings.
   Check that the case's method is there as `(Tier1)`: on a busy Mac five seconds were not enough to get there (a
-  time a hundred times the usual one says so too), and then give it 15.
+  time a hundred times the usual one says so too), and then give it 15. Too short a run can look sound: an empty
+  dictionary read at 1.24 of main's cycles after half a second and at 1.00 after two.
+  Warm a whole suite there without the record of the inlines given up (`asm.py --inline`, `NINO_JIT_INLINE`): with it
+  the process ended with SIGSEGV after 33 listings in 8 of 8 runs, before and after a change alike; without it 5 of 5
+  finished.
   Delete `<out.asm>` before each run: `DOTNET_JitStdOutFile` appends, and a method of the build before reads as one of
   this build. Compare a loop by what it does per element (stack accesses, calls, stores a load waits for), not by the
   method's length.
