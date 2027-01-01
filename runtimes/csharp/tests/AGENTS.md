@@ -153,8 +153,9 @@ Generator/                   the generator, the analyzer and the code fixes: inc
                              keep the read context (ReadContextParityTests), whole-payload calls, outlined bodies and
                              their interceptors (TopLevelInlineTests),
                              receiver aliases (ReceiverAliasTests), windows that hold raw and variable members, and
-                             a class's header with them, at every buffer capacity (WriteWindowTests), and no method
-                             of the compiler's before a marked one with an `in` parameter (InterfaceBridgeTests)
+                             a class's header with them, at every buffer capacity (WriteWindowTests), no method
+                             of the compiler's before a marked one with an `in` parameter (InterfaceBridgeTests),
+                             and raw formatters that write and read an item themselves (RawFormatterTests)
 Corner/                      corner cases grouped into Api/, Layout/, Modeling/, and ObjectGraphs/;
                              CornerCompiler builds in-memory fixtures, and Modeling/ShapeMatrixTests.cs
                              generates, compiles and round-trips type hierarchies
@@ -198,3 +199,13 @@ Nino.UnitTests.csproj        targets, references (Nino.Core, Immutable, UnityTyp
   `dotnet build runtimes/csharp/tests/Nino.UnitTests -f netstandard2.1` do.
 - Committed generated files are checked, never edited by hand: `GeneratedFilesTests` (runtimes/), the
   `*FormattersGenerationTests` (Nino.Core's `.g.cs`).
+- Give a `[DataRow]` or `[DynamicData]` row only strings, numbers and enums; look a `Type` up by its name in the test.
+  Why: MSTest cannot carry a row with a `Type` to the test host, so `--list-tests` shows the method once while the run
+  counts every row, and ci.yml's shards compare the two numbers: all ten unit jobs of #650 went red with no test failed
+  ("ran 1946 tests, its filter lists 1942"). Locally, count the lines of `--list-tests` against the run's total.
+- The net8.0 run's analyzer and code fix tests read `Microsoft.NETCore.App.Ref` 8.0.0 from `$TMPDIR/test-packages` and
+  fetch it from nuget.org when it is not there; the net10.0 run needs no package. macOS empties old files of that folder
+  and leaves the directories. Some 200 failures with "Unable to load the service index" are this, not the change:
+  where .NET cannot reach nuget.org (a sandbox's proxy), run a copy of the tree whose `runtimes/csharp/nuget.config`,
+  and the `~/.nuget/NuGet/NuGet.Config` of a `HOME` of your own, name only a folder that holds the `.nupkg` (all 205
+  then passed). Unpacking the package into `test-packages` alone changes nothing: the library asks the source first.
