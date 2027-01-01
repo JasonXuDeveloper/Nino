@@ -306,11 +306,11 @@ boxed interface field. The body traits and the loop, prefetch and top-level writ
 their fields are generic over the formatter alone: a loop over a class `T` is shared generic code, where a field of a class generic over `T` is a
 lookup per collection, while the formatter is still its exact struct and its field folds. `BodyTraits` is the one
 query also called per value, on an `INinoBodyFormatter<T>`, which always implements it. Two interfaces stay apart:
-`INinoRawFormatter`, a marker with no members tested as a type (by reflection, and on .NET 8+ by a test of the struct
-type parameter the JIT folds while importing, without boxing), and the internal raw-array formatter that
-`NinoRawArray<T>` holds for the top-level calls of an array of raw elements, which are generic over the array type
-alone (no formatter type parameter to call through), so its field is the boxed formatter itself, whose exact type Tier1
-code knows.
+`INinoRawFormatter`, a marker with no members tested as a type (`RawFormatter`, the resolver) where a run of values is
+moved as memory, while one value is written and read by the raw formatter's own `WriteFixed` and `ReadBlock`, and the
+internal raw-array formatter that `NinoRawArray<T>` holds for the top-level calls of an array of raw elements, which are
+generic over the array type alone (no formatter type parameter to call through), so its field is the boxed formatter
+itself, whose exact type Tier1 code knows.
 
 **One element kind per type, decided once.** How a collection moves its elements is decided in one place,
 `NinoKind` (`Internal/Collections/Traversal/NinoKind.cs`), never again in a collection formatter, by two classes keyed by

@@ -228,7 +228,7 @@ namespace Nino.Core.Internal
                         local.UnsafeGrowAt(available, 0, size);
                         destination = ref local.FreeSpace(out available);
                     }
-                    NinoBlocks.WriteItem<TB, TFormatterB>(
+                    default(TFormatterB).WriteFixed(
                         in Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)), ref destination);
                     local.UnsafeSetCursor(ref Unsafe.Add(ref destination, size), available - size);
                 }

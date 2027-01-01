@@ -132,6 +132,15 @@ internal sealed partial class BodyEmitter
         _w.Line();
         _w.Line(_names.Inline);
         _w.Line($"{Signature.ReadBody(T)} => value = reader.ReadValue<{T}>();");
+        _w.Line();
+        _w.Line("// As an item of a composite.");
+        _w.Line(_names.Inline);
+        _w.Line($"void {Core}INinoFormatter<{T}>.WriteFixed(in {T} value, ref byte destination) => " +
+                $"{CoreCompilerServices}NinoBlocks.WriteRaw(in value, ref destination);");
+        _w.Line();
+        _w.Line(_names.Inline);
+        _w.Line($"void {Core}INinoFormatter<{T}>.ReadBlock(ref {T} value, ref byte source) => " +
+                $"{CoreCompilerServices}NinoBlocks.ReadRaw(ref value, ref source);");
     }
 
     /// <summary>

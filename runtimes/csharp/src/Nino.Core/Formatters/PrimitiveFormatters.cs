@@ -15,6 +15,14 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref T value) => value = reader.ReadValue<T>();
+
+        // An item of a composite writes and reads itself, raw as any other.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<T>.WriteFixed(in T value, ref byte destination) =>
+            NinoLayout<T>.Write(ref destination, in value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<T>.ReadBlock(ref T value, ref byte source) => value = NinoLayout<T>.Read(ref source);
     }
 
     /// <summary>
@@ -28,6 +36,14 @@ namespace Nino.Core
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref T value) => value = reader.ReadValue<T>();
+
+        // An item of a composite writes and reads itself, raw as any other.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<T>.WriteFixed(in T value, ref byte destination) =>
+            NinoLayout<T>.Write(ref destination, in value);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void INinoFormatter<T>.ReadBlock(ref T value, ref byte source) => value = NinoLayout<T>.Read(ref source);
     }
 
     /// <summary><c>IntPtr</c>/<c>nint</c>: always 8 bytes, so 32-bit and 64-bit processes share data.</summary>
@@ -288,29 +304,10 @@ namespace Nino.Core
             return true;
         }
 
-        /// <summary>
-        /// Whether <typeparamref name="TFormatter"/> writes T as its bytes, which the reader and writer take with the
-        /// presence byte at once (converting a layout that is not canonical, as TFormatter would). On .NET 8+ a struct
-        /// tested against an interface, which the JIT folds while it imports the call: through
-        /// <see cref="RawFormatter.Is{T,TFormatter}"/> (a field read in an inlined call) the other path was imported
-        /// too, and its reads and writes of the nullable's fields made the JIT split <c>T?</c> locals into their fields
-        /// and join them again through the stack (NullableTest.NinoDeserializeNullableStruct: a store-forwarding stall
-        /// per read). The netstandard2.1 build reads the field, which Mono and IL2CPP do without boxing.
-        /// </summary>
-        private static bool IsRaw
-        {
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-#if NET8_0_OR_GREATER
-            get => default(TFormatter) is INinoRawFormatter;
-#else
-            get => RawFormatter.Is<T, TFormatter>();
-#endif
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Serialize(T? value, ref Writer writer)
         {
-            if (IsRaw)
+            if (RawFormatter.IsMarked<T, TFormatter>())
             {
                 // Flag and value in one reservation.
                 writer.WriteNullableRaw(value);
@@ -330,7 +327,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Deserialize(ref Reader reader, ref T? value)
         {
-            if (IsRaw)
+            if (RawFormatter.IsMarked<T, TFormatter>())
             {
                 // Flag and value under one bounds check; a value replaced by null is discarded, as TryReadPresent does.
                 reader.ReadNullableRaw(ref value);

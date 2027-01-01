@@ -137,8 +137,10 @@ NinoWriteCursor.cs           NinoWriteCursor: the one position of a write throug
                              the writer once and given back around a formatter's write; Write, an item written for a
                              caller that has a writer
 NinoBlockMap.cs              NinoBlockMap: where a block's bytes lie in a value's memory, built item by item (Item)
-NinoBlocks.cs                NinoBlocks: the items of composites (ItemSize, WriteItem, ReadItem: raw, or a block through
-                             constrained calls), and the offsets NinoBlockMap is built from
+NinoBlocks.cs                NinoBlocks: the items of composites (ItemSize: raw or a block; WriteItem, ReadItem: the
+                             formatter's own WriteFixed and ReadBlock, for generated code, which names the formatter),
+                             what a generated raw formatter writes and reads (WriteRaw, ReadRaw), and the offsets
+                             NinoBlockMap is built from
 NinoEffectiveSettings.cs     the frozen settings, for Nino's own packages (Nino.Immutable)
 NinoGathered.cs              the seam for Nino's own packages (Nino.Immutable) to the shared writes and reads of
                              collections that are not one run: INinoGatherSource<T> (walked a chunk at a time),
@@ -477,7 +479,8 @@ NinoLanes.cs                 how LanePlan moves a group: shuffles within 16-byte
 
 ```
 NinoLayout.cs                canonical (64-bit CoreCLR) layout of raw structs, BCL structs inside them included (tuples,
-                             DateTimeOffset, nint): the runtime's probes, Info, padding masks; NinoLayout<T>
+                             DateTimeOffset, nint): the runtime's probes, Info, padding masks; NinoLayout<T>;
+                             NinoCompiler: whether NativeAOT compiled this (rare parts are calls there)
 NinoLayout.Checks.cs         the fields of a raw type Untrusted mode checks (ValueChecks)
 NinoLayout.Convert.cs        conversion field by field where the runtime differs (x86, Mono, IL2CPP)
 NinoLayout.Measure.cs        offsets read from an instance (MeasureMemory)

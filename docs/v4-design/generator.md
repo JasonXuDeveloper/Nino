@@ -172,15 +172,15 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
   one pattern: each item's size is `NinoBlocks.ItemSize<TItem, TFormatter>()` (its layout's for a raw item, its
   block's for a block, -1 otherwise), read once into `static readonly` fields; `FixedSize` is their sum, or -1 when one
   is -1 (and for a value with references, without reading the fields: such code is shared over a class);
-  `WriteFixed` and `ReadBlock` write and read each item at the summed offsets (`NinoBlocks.WriteItem`/`ReadItem`: a raw
-  item through `NinoLayout`, which converts where this runtime lays it out otherwise, a block through its constrained
-  `WriteFixed`/`ReadBlock`); `Serialize` reserves the whole value once when its size is fixed, else writes item by
-  item; `BlockMap` is built from `NinoBlockMap.Item` with this runtime's memory offsets. So `(int, DateTimeOffset)`,
-  `KeyValuePair<int, BlockStruct>` and generic structs of fixed members are blocks, written as the items one after
-  another as before. A `Tuple<...>` writes its presence byte, then its items the same way. The generator assumes no
-  layout for a generic struct: a member typed by a type parameter (`TypeFacts.IsComposedItem`) takes the run-time form,
-  members raw at compile time stay those `RawLayout.IsPortable` allows, and its generated `Serialize` takes
-  `WriteFixed` only where `FixedSize` is not -1. Whether a composite's block is its memory is
+  `WriteFixed` and `ReadBlock` write and read each item at the summed offsets through the same two members of its
+  formatter (`NinoBlocks.WriteItem`/`ReadItem`), which a raw one has as well (through `NinoLayout`, which converts where
+  this runtime lays the value out otherwise); `Serialize` reserves the whole value once when its size is fixed, else
+  writes item by item; `BlockMap` is built from `NinoBlockMap.Item` with this runtime's memory offsets. So `(int,
+  DateTimeOffset)`, `KeyValuePair<int, BlockStruct>` and generic structs of fixed members are blocks, written as the
+  items one after another as before. A `Tuple<...>` writes its presence byte, then its items the same way. The generator
+  assumes no layout for a generic struct: a member typed by a type parameter (`TypeFacts.IsComposedItem`) takes the
+  run-time form, members raw at compile time stay those `RawLayout.IsPortable` allows, and its generated `Serialize`
+  takes `WriteFixed` only where `FixedSize` is not -1. Whether a composite's block is its memory is
   `NinoBlockPlan<T, TFormatter>.IsMemory`, per runtime: `(int, int)` is one copy on CoreCLR, `(int, long)` (12 bytes on
   the wire, 16 in memory) is permuted, and where Unity orders a tuple otherwise its map is not the identity.
 * Reads of blocks keep every check a value's own read makes. The `bool` offsets of a block (`NinoBlockMap`, from its

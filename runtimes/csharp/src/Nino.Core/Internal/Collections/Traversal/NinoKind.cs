@@ -295,7 +295,7 @@ namespace Nino.Core.Internal
         {
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 return NinoElementKind.PerValue;
-            if (RawFormatter<T, TFormatter>.Is)
+            if (RawFormatter.Is<T, TFormatter>())
                 return NinoElementKind.Raw;
             if (default(TFormatter).SlotStride > 0)
                 return NinoElementKind.Slot;

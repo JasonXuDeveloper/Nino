@@ -241,13 +241,12 @@ namespace Nino.Core.CompilerServices
     }
 
     /// <summary>
-    /// A block of a fixed size (<see cref="INinoFormatter{T}.BlockMap"/>: a <c>DateTimeOffset</c>, a generated block
-    /// struct, a tuple or pair of raw items) moved as its formatter moves it, read as one
-    /// (<see cref="NinoRuns.ScattersItems{T,TFormatter}"/>). Its bytes are the formatter's
-    /// <see cref="INinoFormatter{T}.FixedSize"/>: a literal of a generated formatter, its items' sizes in a generic one,
-    /// never a field of Nino's read per element (#436). A raw value is a <see cref="NinoStructItem{T}"/> (its bytes
-    /// <c>Unsafe.SizeOf</c>, a constant) or a <see cref="NinoBoolItem"/>, picked outside the loop
-    /// (<see cref="NinoCursor"/>). Only for values without references.
+    /// A value of a fixed size without references, moved by its formatter (<see cref="INinoFormatter{T}.WriteFixed"/>,
+    /// <see cref="INinoFormatter{T}.ReadBlock"/>): a raw one, or a block (<see cref="INinoFormatter{T}.BlockMap"/>: a
+    /// <c>DateTimeOffset</c>, a generated block struct, a tuple or pair of raw items) read as one
+    /// (<see cref="NinoRuns.ScattersItems{T,TFormatter}"/>). Its bytes are a constant, never a field of Nino's read per
+    /// element (#436): a raw value's <c>Unsafe.SizeOf</c>, a block's <see cref="INinoFormatter{T}.FixedSize"/>, a
+    /// literal of a generated formatter and its items' sizes in a generic one.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public readonly struct NinoValueItem<T, TFormatter> : INinoItem where TFormatter : struct, INinoFormatter<T>
@@ -256,7 +255,7 @@ namespace Nino.Core.CompilerServices
         public int FixedBytes
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(TFormatter).FixedSize;
+            get => WriteSpace;
         }
 
         /// <inheritdoc/>
@@ -266,7 +265,9 @@ namespace Nino.Core.CompilerServices
         public int WriteSpace
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get => default(TFormatter).FixedSize;
+            get => NinoKind.Of<T, TFormatter>() == NinoElementKind.Block
+                ? default(TFormatter).FixedSize
+                : Unsafe.SizeOf<T>();
         }
 
         /// <inheritdoc/>
@@ -275,15 +276,14 @@ namespace Nino.Core.CompilerServices
             ref Writer writer)
         {
             default(TFormatter).WriteFixed(in Unsafe.As<byte, T>(ref item), ref Unsafe.Add(ref cursor.Peek(out _), at));
-            return at + default(TFormatter).FixedSize;
+            return at + WriteSpace;
         }
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool UnsafeRead(ref NinoReadCursor cursor, ref byte item, bool fresh)
         {
-            default(TFormatter).ReadBlock(ref Unsafe.As<byte, T>(ref item),
-                ref cursor.Take(default(TFormatter).FixedSize));
+            default(TFormatter).ReadBlock(ref Unsafe.As<byte, T>(ref item), ref cursor.Take(WriteSpace));
             return true;
         }
     }

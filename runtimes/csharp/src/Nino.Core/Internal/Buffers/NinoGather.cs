@@ -120,7 +120,7 @@ namespace Nino.Core.Internal
             if (InPlace<T, TFormatter>())
                 NinoUnsafe.WriteIn(ref destination, offset, in item);
             else
-                NinoBlocks.WriteItem<T, TFormatter>(in item, ref Unsafe.Add(ref destination, offset));
+                default(TFormatter).WriteFixed(in item, ref Unsafe.Add(ref destination, offset));
         }
 
         /// <summary>Copies a packed segment into a reserved payload and returns the next write position.</summary>
@@ -303,7 +303,7 @@ namespace Nino.Core.Internal
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public void Write(T item, ref byte destination) =>
-                NinoBlocks.WriteItem<T, TFormatter>(item, ref destination);
+                default(TFormatter).WriteFixed(item, ref destination);
         }
 
         /// <summary>
@@ -544,7 +544,7 @@ namespace Nino.Core.Internal
                 item = Load(i);
             else if (Size != 0)
                 // Unsigned: x64 widens an index in place then, a signed one in an instruction for each element.
-                NinoBlocks.ReadItem<T, TFormatter>(ref item, ref Unsafe.Add(ref _reader.Peek(), (nint)(uint)i * Size));
+                default(TFormatter).ReadBlock(ref item, ref Unsafe.Add(ref _reader.Peek(), (nint)(uint)i * Size));
             else
                 default(TFormatter).Deserialize(ref _reader, ref item);
         }
