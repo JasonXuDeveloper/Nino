@@ -1,0 +1,15 @@
+{
+  "case": "duplicate-nullable-datetime-set-kinds",
+  "type": "Conformance.Targets.MaybeDateTimeSet",
+  "category": "duplicate",
+  "expected": "error",
+  "exercises": "HashSet<DateTime?> with the same ticks twice, once Utc and once Local.",
+  "size": 53,
+  "layouts": {
+    "Conformance.Targets.MaybeDateTimeSet": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x7EA6791B; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Nullable<System.DateTime>>:seq(raw(16){hasValue:bool@0:raw(1),value:System.DateTime@8:raw(8)})"
+  },
+  "dotnet": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

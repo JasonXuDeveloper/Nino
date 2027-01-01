@@ -84,6 +84,28 @@ namespace Nino.Codegen.Tests
             StringAssert.Contains(duplicate.Error.Message, "repeated");
         }
 
+        /// <summary>An array of two values writes what a set of them never does: two elements .NET has equal.</summary>
+        [TestMethod]
+        public void KeysDotNetHasEqualAreRepeatedWithOtherBits()
+        {
+            var noon = new DateTime(2024, 2, 29, 12, 0, 0, DateTimeKind.Utc);
+            Repeated("System.Half", new[] { Half.Zero, Half.NegativeZero });
+            Repeated("System.Single", new[] { 0f, -0f });
+            Repeated("System.Double", new[] { 0d, -0d });
+            Repeated("System.DateTime", new[] { noon, DateTime.SpecifyKind(noon, DateTimeKind.Local) });
+            Repeated("System.Decimal", new[] { 1.0m, 1.00m });
+            Repeated("System.Decimal", new[] { 0m, 0.0m });
+
+            void Repeated<T>(string element, T[] equal)
+            {
+                Assert.HasCount(1, new HashSet<T>(equal), element);
+                var error = Inspect(_conformance, $"System.Collections.Generic.HashSet<{element}>",
+                    NinoSerializer.Serialize(equal)).Error;
+                Assert.IsNotNull(error, element);
+                StringAssert.Contains(error.Message, "repeated");
+            }
+        }
+
         // ---------------------------------------------------------------- the corpus
 
         [TestMethod]

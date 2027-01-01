@@ -162,6 +162,10 @@ requirements:
 - Checks over a block (ranges of dates and decimals, the bools of raw structs) and UTF-16 copies: what measured
   faster and slower is in the `optimize-runtimes` skill, "Checking blocks in Go"; time them with BenchmarkBlocks and BenchmarkUTF16.
 - Prepare generated set and dictionary duplicate checks once in package initializers (`PrepareKeyCheck`).
+- Check struct tags against a layout only when every codec of the build is complete (`builder.checkLayouts`): a type
+  that reaches itself sees its own codec before its kind is set, so a check made on the way refused every struct .NET
+  lets hold itself (#636). `TestTagLayoutsOfSelfNestingTypes` builds each such type first in an empty cache; a type
+  built after another one that holds it hides the fault.
   Primitive-entry checks use their generic type constraint. Struct tags (`tagged.go`, `layout.go`,
   `marshal.go`) also build a reflection plan once per type, then walk it. Anything the wire format cannot express
   is a `*TagError` naming the field when the plan is built, never a silent default; reads go through the same

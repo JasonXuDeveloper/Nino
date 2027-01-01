@@ -121,6 +121,27 @@ namespace Nino.Codegen.Inspect
             }
         }
 
+        /// <summary>
+        /// What the primitives .NET has equal share, for those it has equal with other bits: both zeros of a float,
+        /// a <c>DateTime</c>'s ticks without its kind, a <c>decimal</c> at any scale. Null where that is the value's text.
+        /// </summary>
+        public static string? Key(ReadOnlySpan<byte> data, int at, PrimitiveKind kind, string text)
+        {
+            switch (kind)
+            {
+                case PrimitiveKind.F16 or PrimitiveKind.F32 or PrimitiveKind.F64:
+                    return text == "-0" ? "0" : null;
+                case PrimitiveKind.DateTime:
+                    return (BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(at)) & 0x3FFFFFFFFFFFFFFFUL)
+                        .ToString(Invariant);
+                case PrimitiveKind.Decimal:
+                    string digits = text.Contains('.') ? text.TrimEnd('0').TrimEnd('.') : text;
+                    return digits == "-0" ? "0" : digits;
+                default:
+                    return null;
+            }
+        }
+
         public static (string, string) Integer(long value)
         {
             string text = value.ToString(Invariant);

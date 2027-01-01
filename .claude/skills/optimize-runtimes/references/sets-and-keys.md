@@ -16,6 +16,12 @@ or a dictionary.
   `decode_fixed` instead of `read_key` per element did not move it locally (SipHash dominates the insert), so it was
   not landed; Nino already led every serde serializer and prost made into the set (run 41042990902: deserialize
   1.14-1.37x faster than each on EPYC 7763 and Neoverse-N2).
+- Compare keys as .NET's `Equals`, never as bits or by `reflect.Kind`: `Half` and `DateTime` passed as plain integers,
+  so Go took `{+0, -0}` and two `DateTime` of another kind for two keys (#417). Normalize the key as it is loaded
+  (`keyBits`: a mask for `DateTime`, the two zeros and the NaNs for floats), once per key and not once per comparison.
+  In Go that one load also made the check of up to 16 keys faster than the pairwise loop over the data it replaced
+  (local Arm64, a decision only), and 1,000 keys stayed within the spread of the hash seed. A kind check by
+  `reflect.Kind` must come after the exact types that share it.
 - TypeScript: a `Set` or `Map` of numbers or bigints from the data takes `NinoKeyGuard` (V8 hashes them without a
   seed; `audit-security`). Count only the final table's buckets: following every growth of V8's table (the hashes
   kept, recounted on each doubling) took twice the time per key locally; a pre-pass over a block of fixed-size keys

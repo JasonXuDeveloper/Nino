@@ -22,7 +22,7 @@ src/
     reader.ts, writer.ts     wire I/O, collection and reference state, reader scratch buffer and writer slab
     deferrals.ts             shallow-stack reading and writing of nested bodies
     error.ts                 shared NinoError
-    keys.ts                  hash-flooding guard
+    keys.ts                  hash-flooding guard, `DateTime` keys by their ticks
     numbers.ts               typed arrays, endianness, shared buffer for numeric blocks
     grid.ts                  rectangular array shape and dimension limits
     scalars.ts               date and GUID constants, a decimal's text from its digits

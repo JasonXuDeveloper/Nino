@@ -3273,6 +3273,93 @@ impl<T> Crate<T> {
     nino::type_consts!("Conformance.Crate<T>", "format=Positional; header=TypeId; trackReferences=false; raw=false; id=0x00000000; deferrable=true; members=Content:T:type(T)");
 }
 
+/// `Conformance.Targets.DateTimeMap`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct DateTimeMap {
+    pub values: Option<indexmap::IndexMap<nino::DateTime, i32>>,
+}
+
+impl NinoReadBody for DateTimeMap {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for DateTimeMap {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for DateTimeMap {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for DateTimeMap {
+    nino::sealed_write!();
+}
+
+impl DateTimeMap {
+    nino::type_consts!(0x9DFD54AFu32 as i32, "Conformance.Targets.DateTimeMap", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x9DFD54AF; deferrable=true; members=Values:System.Collections.Generic.Dictionary<System.DateTime, int>:map(raw(8),raw(4))");
+}
+
+/// `Conformance.Targets.DateTimeSet`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct DateTimeSet {
+    pub values: Option<indexmap::IndexSet<nino::DateTime>>,
+}
+
+impl NinoReadBody for DateTimeSet {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for DateTimeSet {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for DateTimeSet {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for DateTimeSet {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<indexmap::IndexSet<nino::DateTime>> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.values.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.values.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl DateTimeSet {
+    nino::type_consts!(0x4A124661u32 as i32, "Conformance.Targets.DateTimeSet", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x4A124661; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.DateTime>:seq(raw(8))");
+}
+
 /// `Conformance.Dates`: Positional, header Presence.
 #[derive(Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
@@ -3805,6 +3892,93 @@ impl NinoWrite for Grid {
 
 impl Grid {
     nino::type_consts!(0xF8F3033Au32 as i32, "Conformance.Targets.Grid", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xF8F3033A; deferrable=true; members=Values:int[,]:grid(2,raw(4))");
+}
+
+/// `Conformance.Targets.HalfMap`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct HalfMap {
+    pub values: Option<indexmap::IndexMap<nino::Half, i32>>,
+}
+
+impl NinoReadBody for HalfMap {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for HalfMap {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for HalfMap {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for HalfMap {
+    nino::sealed_write!();
+}
+
+impl HalfMap {
+    nino::type_consts!(0x5EA91935u32 as i32, "Conformance.Targets.HalfMap", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x5EA91935; deferrable=true; members=Values:System.Collections.Generic.Dictionary<System.Half, int>:map(raw(2),raw(4))");
+}
+
+/// `Conformance.Targets.HalfSet`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct HalfSet {
+    pub values: Option<indexmap::IndexSet<nino::Half>>,
+}
+
+impl NinoReadBody for HalfSet {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for HalfSet {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for HalfSet {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for HalfSet {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<indexmap::IndexSet<nino::Half>> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.values.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.values.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl HalfSet {
+    nino::type_consts!(0x35C70BDBu32 as i32, "Conformance.Targets.HalfSet", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x35C70BDB; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Half>:seq(raw(2))");
 }
 
 /// `Conformance.Holder<T>`: Positional, header Presence.
@@ -4975,6 +5149,104 @@ impl NinoWrite for LongList {
 
 impl LongList {
     nino::type_consts!(0xCECF34D2u32 as i32, "Conformance.Targets.LongList", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xCECF34D2; deferrable=true; members=Values:System.Collections.Generic.List<long>:seq(raw(8))");
+}
+
+/// `Conformance.Targets.MaybeDateTimeSet`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct MaybeDateTimeSet {
+    pub values: Option<indexmap::IndexSet<nino::NullableSlot<nino::DateTime>>>,
+}
+
+impl NinoReadBody for MaybeDateTimeSet {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for MaybeDateTimeSet {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for MaybeDateTimeSet {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for MaybeDateTimeSet {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<indexmap::IndexSet<nino::NullableSlot<nino::DateTime>>> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.values.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.values.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl MaybeDateTimeSet {
+    nino::type_consts!(0x7EA6791Bu32 as i32, "Conformance.Targets.MaybeDateTimeSet", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x7EA6791B; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Nullable<System.DateTime>>:seq(raw(16){hasValue:bool@0:raw(1),value:System.DateTime@8:raw(8)})");
+}
+
+/// `Conformance.Targets.MaybeHalfSet`: Positional, header Presence.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
+pub struct MaybeHalfSet {
+    pub values: Option<indexmap::IndexSet<nino::NullableSlot<nino::Half>>>,
+}
+
+impl NinoReadBody for MaybeHalfSet {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn read_body(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
+        r.read_into(&mut self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoWriteBody for MaybeHalfSet {
+    const TYPE_ID: i32 = Self::NINO_TYPE_ID;
+
+    fn write_body<'a>(&'a self, w: &mut nino::Writer<'a>) -> nino::Result<()> {
+        w.write(&self.values)?;
+        Ok(())
+    }
+}
+
+impl NinoRead for MaybeHalfSet {
+    const MAY_DEFER: bool = true;
+    nino::sealed_read!();
+}
+
+impl NinoWrite for MaybeHalfSet {
+    const PREFETCH_BYTES: usize = 0usize
+        .saturating_add(<Option<indexmap::IndexSet<nino::NullableSlot<nino::Half>>> as NinoWrite>::PREFETCH_BYTES);
+
+    fn prefetch(&self) {
+        self.values.prefetch();
+    }
+
+    fn prefetch_members(&self) {
+        self.values.prefetch_members();
+    }
+
+    nino::sealed_write!();
+}
+
+impl MaybeHalfSet {
+    nino::type_consts!(0xB5D3B331u32 as i32, "Conformance.Targets.MaybeHalfSet", "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xB5D3B331; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Nullable<System.Half>>:seq(raw(4){hasValue:bool@0:raw(1),value:System.Half@2:raw(2)})");
 }
 
 /// `Conformance.Targets.MaybeInt`: Positional, header Presence.
@@ -8288,6 +8560,8 @@ pub enum AnyObject {
     Choice(Box<Choice>),
     Circle(Box<Circle>),
     Collections(Box<Collections>),
+    DateTimeMap(Box<DateTimeMap>),
+    DateTimeSet(Box<DateTimeSet>),
     Dates(Box<Dates>),
     Dog(Box<Dog>),
     DogSlot(Box<DogSlot>),
@@ -8300,6 +8574,8 @@ pub enum AnyObject {
     Floats(Box<Floats>),
     GenericSlots(Box<GenericSlots>),
     Grid(Box<Grid>),
+    HalfMap(Box<HalfMap>),
+    HalfSet(Box<HalfSet>),
     HoldsBuffers(Box<HoldsBuffers>),
     HoldsInline(Box<HoldsInline>),
     InlineArrays(Box<InlineArrays>),
@@ -8318,6 +8594,8 @@ pub enum AnyObject {
     KeyedV2(Box<KeyedV2>),
     Label(Box<Label>),
     LongList(Box<LongList>),
+    MaybeDateTimeSet(Box<MaybeDateTimeSet>),
+    MaybeHalfSet(Box<MaybeHalfSet>),
     MaybeInt(Box<MaybeInt>),
     MaybeIntArray(Box<MaybeIntArray>),
     MaybeIntGrid(Box<MaybeIntGrid>),
@@ -8445,6 +8723,8 @@ impl AnyObject {
             Self::Choice(v) => &mut **v,
             Self::Circle(v) => &mut **v,
             Self::Collections(v) => &mut **v,
+            Self::DateTimeMap(v) => &mut **v,
+            Self::DateTimeSet(v) => &mut **v,
             Self::Dates(v) => &mut **v,
             Self::Dog(v) => &mut **v,
             Self::DogSlot(v) => &mut **v,
@@ -8457,6 +8737,8 @@ impl AnyObject {
             Self::Floats(v) => &mut **v,
             Self::GenericSlots(v) => &mut **v,
             Self::Grid(v) => &mut **v,
+            Self::HalfMap(v) => &mut **v,
+            Self::HalfSet(v) => &mut **v,
             Self::HoldsBuffers(v) => &mut **v,
             Self::HoldsInline(v) => &mut **v,
             Self::InlineArrays(v) => &mut **v,
@@ -8475,6 +8757,8 @@ impl AnyObject {
             Self::KeyedV2(v) => &mut **v,
             Self::Label(v) => &mut **v,
             Self::LongList(v) => &mut **v,
+            Self::MaybeDateTimeSet(v) => &mut **v,
+            Self::MaybeHalfSet(v) => &mut **v,
             Self::MaybeInt(v) => &mut **v,
             Self::MaybeIntArray(v) => &mut **v,
             Self::MaybeIntGrid(v) => &mut **v,
@@ -8666,6 +8950,14 @@ impl NinoRead for AnyObject {
                 r.read_class_into_apart(&mut **v)?;
                 true
             }
+            Some(Self::DateTimeMap(v)) if id == DateTimeMap::NINO_TYPE_ID => {
+                r.read_class_into_apart(&mut **v)?;
+                true
+            }
+            Some(Self::DateTimeSet(v)) if id == DateTimeSet::NINO_TYPE_ID => {
+                r.read_class_into_apart(&mut **v)?;
+                true
+            }
             Some(Self::Dates(v)) if id == Dates::NINO_TYPE_ID => {
                 r.read_class_into_apart(&mut **v)?;
                 true
@@ -8711,6 +9003,14 @@ impl NinoRead for AnyObject {
                 true
             }
             Some(Self::Grid(v)) if id == Grid::NINO_TYPE_ID => {
+                r.read_class_into_apart(&mut **v)?;
+                true
+            }
+            Some(Self::HalfMap(v)) if id == HalfMap::NINO_TYPE_ID => {
+                r.read_class_into_apart(&mut **v)?;
+                true
+            }
+            Some(Self::HalfSet(v)) if id == HalfSet::NINO_TYPE_ID => {
                 r.read_class_into_apart(&mut **v)?;
                 true
             }
@@ -8783,6 +9083,14 @@ impl NinoRead for AnyObject {
                 true
             }
             Some(Self::LongList(v)) if id == LongList::NINO_TYPE_ID => {
+                r.read_class_into_apart(&mut **v)?;
+                true
+            }
+            Some(Self::MaybeDateTimeSet(v)) if id == MaybeDateTimeSet::NINO_TYPE_ID => {
+                r.read_class_into_apart(&mut **v)?;
+                true
+            }
+            Some(Self::MaybeHalfSet(v)) if id == MaybeHalfSet::NINO_TYPE_ID => {
                 r.read_class_into_apart(&mut **v)?;
                 true
             }
@@ -9130,6 +9438,8 @@ impl NinoRead for AnyObject {
                 Choice::NINO_TYPE_ID => Self::Choice(r.read_boxed_apart()?),
                 Circle::NINO_TYPE_ID => Self::Circle(r.read_class_boxed_apart()?),
                 Collections::NINO_TYPE_ID => Self::Collections(r.read_class_boxed_apart()?),
+                DateTimeMap::NINO_TYPE_ID => Self::DateTimeMap(r.read_class_boxed_apart()?),
+                DateTimeSet::NINO_TYPE_ID => Self::DateTimeSet(r.read_class_boxed_apart()?),
                 Dates::NINO_TYPE_ID => Self::Dates(r.read_class_boxed_apart()?),
                 Dog::NINO_TYPE_ID => Self::Dog(r.read_class_boxed_apart()?),
                 DogSlot::NINO_TYPE_ID => Self::DogSlot(r.read_class_boxed_apart()?),
@@ -9142,6 +9452,8 @@ impl NinoRead for AnyObject {
                 Floats::NINO_TYPE_ID => Self::Floats(r.read_class_boxed_apart()?),
                 GenericSlots::NINO_TYPE_ID => Self::GenericSlots(r.read_class_boxed_apart()?),
                 Grid::NINO_TYPE_ID => Self::Grid(r.read_class_boxed_apart()?),
+                HalfMap::NINO_TYPE_ID => Self::HalfMap(r.read_class_boxed_apart()?),
+                HalfSet::NINO_TYPE_ID => Self::HalfSet(r.read_class_boxed_apart()?),
                 HoldsBuffers::NINO_TYPE_ID => Self::HoldsBuffers(r.read_boxed_apart()?),
                 HoldsInline::NINO_TYPE_ID => Self::HoldsInline(r.read_boxed_apart()?),
                 InlineArrays::NINO_TYPE_ID => Self::InlineArrays(r.read_class_boxed_apart()?),
@@ -9160,6 +9472,8 @@ impl NinoRead for AnyObject {
                 KeyedV2::NINO_TYPE_ID => Self::KeyedV2(r.read_class_boxed_apart()?),
                 Label::NINO_TYPE_ID => Self::Label(r.read_boxed_apart()?),
                 LongList::NINO_TYPE_ID => Self::LongList(r.read_class_boxed_apart()?),
+                MaybeDateTimeSet::NINO_TYPE_ID => Self::MaybeDateTimeSet(r.read_class_boxed_apart()?),
+                MaybeHalfSet::NINO_TYPE_ID => Self::MaybeHalfSet(r.read_class_boxed_apart()?),
                 MaybeInt::NINO_TYPE_ID => Self::MaybeInt(r.read_class_boxed_apart()?),
                 MaybeIntArray::NINO_TYPE_ID => Self::MaybeIntArray(r.read_class_boxed_apart()?),
                 MaybeIntGrid::NINO_TYPE_ID => Self::MaybeIntGrid(r.read_class_boxed_apart()?),
@@ -9335,6 +9649,14 @@ impl NinoWrite for AnyObject {
                 w.i32(Collections::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
+            Self::DateTimeMap(v) => {
+                w.i32(DateTimeMap::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::DateTimeSet(v) => {
+                w.i32(DateTimeSet::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
             Self::Dates(v) => {
                 w.i32(Dates::NINO_TYPE_ID);
                 w.write_class(&**v)
@@ -9381,6 +9703,14 @@ impl NinoWrite for AnyObject {
             }
             Self::Grid(v) => {
                 w.i32(Grid::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::HalfMap(v) => {
+                w.i32(HalfMap::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::HalfSet(v) => {
+                w.i32(HalfSet::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
             Self::HoldsBuffers(v) => {
@@ -9453,6 +9783,14 @@ impl NinoWrite for AnyObject {
             }
             Self::LongList(v) => {
                 w.i32(LongList::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::MaybeDateTimeSet(v) => {
+                w.i32(MaybeDateTimeSet::NINO_TYPE_ID);
+                w.write_class(&**v)
+            }
+            Self::MaybeHalfSet(v) => {
+                w.i32(MaybeHalfSet::NINO_TYPE_ID);
                 w.write_class(&**v)
             }
             Self::MaybeInt(v) => {
@@ -11050,12 +11388,18 @@ pub fn with_nino_type<R>(name: &str, f: impl NinoVisit<R>) -> Option<R> {
         "Conformance.Targets.BoolArray" => f.visit::<Option<Box<BoolArray>>>(),
         "Conformance.Targets.BoolValue" => f.visit::<Option<Box<BoolValue>>>(),
         "Conformance.Targets.ByteArray" => f.visit::<Option<Box<ByteArray>>>(),
+        "Conformance.Targets.DateTimeMap" => f.visit::<Option<Box<DateTimeMap>>>(),
+        "Conformance.Targets.DateTimeSet" => f.visit::<Option<Box<DateTimeSet>>>(),
         "Conformance.Targets.DogSlot" => f.visit::<Option<Box<DogSlot>>>(),
         "Conformance.Targets.Grid" => f.visit::<Option<Box<Grid>>>(),
+        "Conformance.Targets.HalfMap" => f.visit::<Option<Box<HalfMap>>>(),
+        "Conformance.Targets.HalfSet" => f.visit::<Option<Box<HalfSet>>>(),
         "Conformance.Targets.IntArray" => f.visit::<Option<Box<IntArray>>>(),
         "Conformance.Targets.IntMap" => f.visit::<Option<Box<IntMap>>>(),
         "Conformance.Targets.IntSet" => f.visit::<Option<Box<IntSet>>>(),
         "Conformance.Targets.LongList" => f.visit::<Option<Box<LongList>>>(),
+        "Conformance.Targets.MaybeDateTimeSet" => f.visit::<Option<Box<MaybeDateTimeSet>>>(),
+        "Conformance.Targets.MaybeHalfSet" => f.visit::<Option<Box<MaybeHalfSet>>>(),
         "Conformance.Targets.MaybeInt" => f.visit::<Option<Box<MaybeInt>>>(),
         "Conformance.Targets.MaybeIntArray" => f.visit::<Option<Box<MaybeIntArray>>>(),
         "Conformance.Targets.MaybeIntGrid" => f.visit::<Option<Box<MaybeIntGrid>>>(),
@@ -11183,12 +11527,18 @@ pub fn with_nino_serde_type<R>(name: &str, f: impl NinoSerdeVisit<R>) -> Option<
         "Conformance.Targets.BoolArray" => f.visit::<Option<Box<BoolArray>>>(),
         "Conformance.Targets.BoolValue" => f.visit::<Option<Box<BoolValue>>>(),
         "Conformance.Targets.ByteArray" => f.visit::<Option<Box<ByteArray>>>(),
+        "Conformance.Targets.DateTimeMap" => f.visit::<Option<Box<DateTimeMap>>>(),
+        "Conformance.Targets.DateTimeSet" => f.visit::<Option<Box<DateTimeSet>>>(),
         "Conformance.Targets.DogSlot" => f.visit::<Option<Box<DogSlot>>>(),
         "Conformance.Targets.Grid" => f.visit::<Option<Box<Grid>>>(),
+        "Conformance.Targets.HalfMap" => f.visit::<Option<Box<HalfMap>>>(),
+        "Conformance.Targets.HalfSet" => f.visit::<Option<Box<HalfSet>>>(),
         "Conformance.Targets.IntArray" => f.visit::<Option<Box<IntArray>>>(),
         "Conformance.Targets.IntMap" => f.visit::<Option<Box<IntMap>>>(),
         "Conformance.Targets.IntSet" => f.visit::<Option<Box<IntSet>>>(),
         "Conformance.Targets.LongList" => f.visit::<Option<Box<LongList>>>(),
+        "Conformance.Targets.MaybeDateTimeSet" => f.visit::<Option<Box<MaybeDateTimeSet>>>(),
+        "Conformance.Targets.MaybeHalfSet" => f.visit::<Option<Box<MaybeHalfSet>>>(),
         "Conformance.Targets.MaybeInt" => f.visit::<Option<Box<MaybeInt>>>(),
         "Conformance.Targets.MaybeIntArray" => f.visit::<Option<Box<MaybeIntArray>>>(),
         "Conformance.Targets.MaybeIntGrid" => f.visit::<Option<Box<MaybeIntGrid>>>(),
