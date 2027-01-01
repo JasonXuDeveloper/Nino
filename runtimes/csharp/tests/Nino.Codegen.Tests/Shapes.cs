@@ -437,6 +437,17 @@ namespace Shapes
         public Forest Forest;
     }
 
+    /// <summary>A collection of itself whose items hold it in a tuple: each counts its level, no loop does.</summary>
+    public class Orchard : List<(Orchard, int)>
+    {
+    }
+
+    [NinoType]
+    public sealed class OrchardHolder
+    {
+        public Orchard Orchard;
+    }
+
     /// <summary>A union case of a type named Empty (Rust's empty union variant), and of a raw struct.</summary>
     [NinoType]
     public union Pick(Empty, PickPair, byte, TrackedPick);

@@ -298,8 +298,8 @@ func union_rs(t)
   $o = $o + "    #[inline]\n    fn read(r: &mut nino::Reader<'_>) -> nino::Result<Self> {\n        let id = r.i32()?;\n"
   $o = $o + "        if id == 0 {\n            return Ok(Self::Empty);\n        }\n"
   if t.counted
-    $o = $o + "        // The union can hold itself: each level counts toward the depth limit.\n        r.enter_struct()?;\n"
-    $o = $o + "        let value = Self::read_case(r, id);\n        r.exit_struct();\n        value\n"
+    $o = $o + "        // The union can hold itself: each level counts toward the depth limit.\n        let outer = r.enter_struct()?;\n"
+    $o = $o + "        let value = Self::read_case(r, id);\n        r.leave_struct(outer);\n        value\n"
   else
     $o = $o + "        Self::read_case(r, id)\n"
   end
@@ -538,9 +538,9 @@ impl{{ t.impl_generics }} NinoRead for {{ t.name }}{{ t.generics }} {
     fn read_into(&mut self, r: &mut nino::Reader<'_>) -> nino::Result<()> {
 {{~ if t.counted ~}}
         // It can hold itself: each level counts toward the depth limit.
-        r.enter_struct()?;
+        let outer = r.enter_struct()?;
         let body = self.read_body(r);
-        r.exit_struct();
+        r.leave_struct(outer);
         body
 {{~ else ~}}
         self.read_body(r)
@@ -768,16 +768,7 @@ impl NinoRead for {{ n.name }} {
     }
 
     fn read_option(r: &mut nino::Reader<'_>) -> nino::Result<Option<Self>> {
-        r.enter_struct()?;
-{{~ if n.opens_bodies ~}}
-        let mark = r.defer_mark();
-{{~ end ~}}
-        let v = <{{ bare(n.value) }}>::read_option(r);
-{{~ if n.opens_bodies ~}}
-        r.defer_trail(mark, nino::Step::Field(nino::field!(Self, 0)));
-{{~ end ~}}
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(nino::field!(Self, 0))?.map(Self))
     }
 }
 

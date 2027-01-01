@@ -205,7 +205,7 @@ func marshalAs(typ reflect.Type, v reflect.Value) ([]byte, error) {
 		l, _ := v.Interface().(Link)
 		return nino.MarshalAs(l)
 	}
-	return nino.Marshal(v.Interface())
+	return nino.MarshalAppend(corpustest.Dirty(), v.Interface())
 }
 
 // TestSampleLayoutsAreTheCorpus: each type's NinoLayout is the layout the corpus publishes for it, unchanged

@@ -6308,10 +6308,7 @@ impl NinoRead for Tree {
         Self::read_option(r)?.ok_or_else(|| Error::of(ErrorKind::UnexpectedNull))
     }
     fn read_option(r: &mut Reader<'_>) -> Result<Option<Self>> {
-        r.enter_struct()?;
-        let v = <Option<Vec<Option<Tree>>>>::read(r);
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(field!(Self, 0))?.map(Self))
     }
 }
 
@@ -6341,10 +6338,7 @@ impl NinoRead for DictTree {
         Self::read_option(r)?.ok_or_else(|| Error::of(ErrorKind::UnexpectedNull))
     }
     fn read_option(r: &mut Reader<'_>) -> Result<Option<Self>> {
-        r.enter_struct()?;
-        let v = <Option<indexmap::IndexMap<String, Option<DictTree>>>>::read(r);
-        r.exit_struct();
-        Ok(v?.map(Self))
+        Ok(r.read_self_collection(field!(Self, 0))?.map(Self))
     }
 }
 

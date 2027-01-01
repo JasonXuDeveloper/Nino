@@ -72,6 +72,7 @@ namespace Nino.Codegen.Targets
                 case ValueKind.Sequence:
                 {
                     var element = Element(value.Element!);
+                    element.LevelCounted = _model.CountedLoop(value);
                     bool set = value.Collection is CollectionKind.HashSet or CollectionKind.SortedSet ||
                                CodegenModel.Implements(value.Clr, "System.Collections.Generic.ISet`1") != null;
                     string mode =
@@ -93,6 +94,7 @@ namespace Nino.Codegen.Targets
                 case ValueKind.Map:
                 {
                     var (k, v) = (Shape(value.Key!, true), Shape(value.Value!, false));
+                    v.LevelCounted = _model.CountedLoop(value);
                     bool unique = Comparable(k) || k.Kind is "keystring" or "keyutf8";
                     return Open(value, new GoShape("map")
                     {
@@ -385,8 +387,12 @@ namespace Nino.Codegen.Targets
 
                     if (model.Empty)
                         return new GoShape("emptystruct") { Struct = model, Size = 1, MinSize = 1 };
+                    var block = RawBlock(model);
                     return new GoShape("rawstruct")
-                        { Struct = model, Size = model.Size, MinSize = model.Size, RawBlock = RawBlock(model) };
+                    {
+                        Struct = model, Size = model.Size, MinSize = model.Size, RawBlock = block,
+                        Runnable = block is { Plain: true },
+                    };
                 }
                 case ValueKind.RawNullable:
                 {

@@ -55,7 +55,9 @@ namespace Nino.Codegen.Targets
         public bool CheckedWrite { get; internal set; }
 
         /// <summary>Whether the fixed encoder omits padding, unused slots or false booleans.</summary>
-        public bool NeedsZero => Kind is "rawstruct" or "emptystruct" or "rawnullable" or "rawtuple" || Primitive == "Bool";
+        public bool NeedsZero => Kind == "rawstruct"
+            ? !Runnable
+            : Kind is "emptystruct" or "rawnullable" or "rawtuple" || Primitive == "Bool";
 
         /// <summary>Whether the key of each pair is checked for repeats.</summary>
         public bool UniqueKeys { get; internal set; }
@@ -63,7 +65,10 @@ namespace Nino.Codegen.Targets
         /// <summary>A raw struct that can be copied as memory, its arrays as one block; else null.</summary>
         public GoRawBlock? RawBlock { get; internal set; }
 
-        /// <summary>Whether it is read in a run of fixed-size members: every bit pattern is a valid value.</summary>
+        /// <summary>
+        /// Whether it is read and written in a run of fixed-size members: every bit pattern is a valid value, and
+        /// writing one fills all its bytes, which a run does not clear.
+        /// </summary>
         public bool Runnable { get; internal set; }
 
         public EnumModel? Enum { get; internal set; }
@@ -73,6 +78,12 @@ namespace Nino.Codegen.Targets
         public TypeModel? Type { get; internal set; }
 
         public NamedCollection? Named { get; internal set; }
+
+        /// <summary>
+        /// A <c>named</c> item whose level the loop over the items counts (<see cref="CodegenModel.CountedLoop"/>):
+        /// written as the collection it is.
+        /// </summary>
+        public bool LevelCounted { get; internal set; }
 
         public GoShape? Inner { get; internal set; }
 

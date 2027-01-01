@@ -281,17 +281,6 @@ function poolNumbers(bytes: number): number {
   return at;
 }
 
-/** Milliseconds between 0001-01-01 and 1970-01-01. */
-const unixEpochMilliseconds = 62135596800000;
-/** Milliseconds between 0001-01-01 and 10000-01-01: past `DateTime.MaxValue`. */
-const maxDateMilliseconds = 315537897600000;
-/** The char codes of each byte's high and low hex digit. */
-const hexHigh = Uint8Array.from({ length: 256 }, (_, i) => "0123456789abcdef".charCodeAt(i >> 4));
-const hexLow = Uint8Array.from({ length: 256 }, (_, i) => "0123456789abcdef".charCodeAt(i & 15));
-/** The value of each hex digit by its char code, else -1. */
-const hexValues = Int8Array.from({ length: 128 }, (_, c) =>
-  c >= 48 && c <= 57 ? c - 48 : (c | 32) >= 97 && (c | 32) <= 102 ? (c | 32) - 87 : -1);
-
 /**
  * Values up to this size are copied into the bytes of one reader that `deserialize` reuses: a copy costs less than
  * the `DataView` a new reader makes (about 75 ns in Node 22, 50 in Chromium), which is most of the time of a small
@@ -316,15 +305,14 @@ const latin1Decoder = new TextDecoder("latin1");
 const utf16Decoder = new TextDecoder("utf-16le", { ignoreBOM: true });
 /** A char wider than a byte. A string without one is one byte per char in Nino. */
 const wide = /[^\x00-\xff]/;
-/** A char outside ASCII. */
-const nonAscii = /[^\x00-\x7f]/;
 
 /** Chars per `String.fromCharCode` call, well under any engine's argument limit. */
 const chunk = 4096;
 /**
  * With Node's methods, text longer than this is written by a native call (`latin1Write`, `ucs2Write`, after a regex
  * for chars past U+00FF); shorter text is narrowed char by char in JavaScript, which costs less up to about 48 chars
- * on x64 and Arm64 (32 and 64 measured the same, 8 took twice as long on short text).
+ * on x64 and Arm64 (32 and 64 measured the same, 8 took twice as long on short text). In UTF-8, more chars than this
+ * from the first that is not ASCII on go to the encoder.
  */
 const shortText = 48;
 /** Without Node's methods, the longest text read and written in JavaScript: TextDecoder and TextEncoder cost more. */
@@ -344,28 +332,35 @@ const textWindow = 4096;
 /** The char codes of a text being read, passed to `String.fromCharCode` at once. */
 const codes: number[] = [];
 
-/** The native Latin-1 and UTF-16 text methods of Node's `Buffer` (Bun's and Deno's too), called on a Uint8Array. */
+/** The native text methods of Node's `Buffer` (Bun's and Deno's too), called on a Uint8Array. */
 interface NodeText {
   latin1Slice(this: Uint8Array, start: number, end: number): string;
   ucs2Slice(this: Uint8Array, start: number, end: number): string;
+  utf8Slice(this: Uint8Array, start: number, end: number): string;
   latin1Write(this: Uint8Array, text: string, offset: number, length: number): number;
   ucs2Write(this: Uint8Array, text: string, offset: number, length: number): number;
 }
 
-/** `Buffer.prototype` when it reads and writes Latin-1 and UTF-16 (unpaired surrogates included) as Nino does. */
-const nodeText = ((): NodeText | null => {
+/** `Buffer`, as far as text needs it: `byteLength` counts the bytes a text takes in UTF-8. */
+interface NodeBuffer { prototype: NodeText; byteLength(text: string): number }
+
+/** `Buffer` when it reads and writes Latin-1, UTF-16 (unpaired surrogates included) and UTF-8 as Nino does. */
+const nodeBuffer = ((): NodeBuffer | null => {
   try {
-    const text = (globalThis as { Buffer?: { prototype: NodeText } }).Buffer?.prototype;
-    if (text === undefined) return null;
-    const probe = new Uint8Array(5);
+    const buffer = (globalThis as { Buffer?: NodeBuffer }).Buffer;
+    if (buffer === undefined) return null;
+    const text = buffer.prototype, probe = new Uint8Array(5);
     text.latin1Write.call(probe, "\u00e9", 0, 1);
     text.ucs2Write.call(probe, "\ud800\u0101", 1, 4);
     return text.latin1Slice.call(probe, 0, 1) === "\u00e9" && text.ucs2Slice.call(probe, 1, 5) === "\ud800\u0101" &&
-      probe[1] === 0x00 && probe[2] === 0xd8 ? text : null;
+      probe[1] === 0x00 && probe[2] === 0xd8 && text.utf8Slice.call(probe, 0, 1) === "\ufffd" &&
+      buffer.byteLength("a\u00e9") === 3 ? buffer : null;
   } catch {
     return null;
   }
 })();
+/** Its methods on the bytes of text. */
+const nodeText = nodeBuffer === null ? null : nodeBuffer.prototype;
 
 /**
  * The WebAssembly kernels (wasm/text.wat, built by `npm run build:wasm`): text between JavaScript strings and the
@@ -400,9 +395,9 @@ const kernelText = 4096;
 const transfer = scratchSize;
 /**
  * In Chromium the kernels read Latin-1 text longer than `mediumText` up to `kernelLatin1` chars (TextDecoder costs
- * the same for longer text), UTF-16 text longer than `kernelUtf16` (shorter: `decodeShortUtf16`), and write text
- * longer than `kernelWrite` (shorter costs less in JavaScript than a call), except ASCII longer than `kernelAscii`,
- * which `TextEncoder.encodeInto` writes faster.
+ * the same for longer text), UTF-16 text longer than `kernelUtf16` (shorter: `decodeShortUtf16`), and write text in
+ * the default encoding longer than `kernelWrite` (shorter costs less in JavaScript than a call), except ASCII longer
+ * than `kernelAscii`, which `TextEncoder.encodeInto` writes faster.
  */
 const kernelLatin1 = 128, kernelUtf16 = 24, kernelWrite = 64, kernelAscii = 1024;
 
@@ -633,6 +628,82 @@ function decodeShortUtf16(v: DataView, at: number, length: number): string {
   }
 }
 
+/**
+ * The longest UTF-8 text read in JavaScript, and with Node's methods written: `decodeShortUtf16` makes this many chars
+ * in one call, and for longer ASCII Node's methods cost less.
+ */
+const shortUnits = 24;
+/** The code units of a short UTF-8 text: at most one a byte, of which a char takes up to 3. */
+const units = new DataView(new ArrayBuffer(2 * 3 * shortUnits));
+
+/**
+ * The text of the `bytes` UTF-8 bytes at `at`, decoded to UTF-16 code units in JavaScript: up to 24 chars this costs
+ * less than a `TextDecoder` call and the view it takes. Null when they are not valid UTF-8 (as a fatal decoder has it)
+ * or are not `chars` chars.
+ */
+function decodeShortUtf8(data: Uint8Array, at: number, bytes: number, chars: number): string | null {
+  const end = at + bytes;
+  let n = 0;
+  while (at < end) {
+    let c = data[at++];
+    if (c >= 0x80) {
+      // XOR leaves 0 to 0x3f of a continuation byte, more of any other.
+      if (at === end) return null;
+      const b = data[at++] ^ 0x80;
+      if (c < 0xe0) {
+        if (c < 0xc2 || b > 0x3f) return null;
+        c = ((c & 0x1f) << 6) | b;
+      } else {
+        if (at === end) return null;
+        const d = data[at++] ^ 0x80;
+        if (c < 0xf0) {
+          c = ((c & 0xf) << 12) | (b << 6) | d;
+          if ((b | d) > 0x3f || c < 0x800 || (c & 0xf800) === 0xd800) return null;
+        } else {
+          if (at === end) return null;
+          const e = data[at++] ^ 0x80;
+          c = ((c & 0xf) << 18) | (b << 12) | (d << 6) | e;
+          if ((b | d | e) > 0x3f || c < 0x10000 || c > 0x10ffff) return null;
+          units.setUint16(2 * n++, 0xd7c0 + (c >> 10), true);
+          c = 0xdc00 | (c & 0x3ff);
+        }
+      }
+    }
+    units.setUint16(2 * n++, c, true);
+  }
+  return n === chars ? decodeShortUtf16(units, 0, n) : null;
+}
+
+/** Milliseconds between 0001-01-01 and 1970-01-01. */
+const unixEpochMilliseconds = 62135596800000;
+/** Milliseconds between 0001-01-01 and 10000-01-01: past `DateTime.MaxValue`. */
+const maxDateMilliseconds = 315537897600000;
+/** The char codes of each byte's high and low hex digit. */
+const hexHigh = Uint8Array.from({ length: 256 }, (_, i) => "0123456789abcdef".charCodeAt(i >> 4));
+const hexLow = Uint8Array.from({ length: 256 }, (_, i) => "0123456789abcdef".charCodeAt(i & 15));
+/** The value of each hex digit by its char code, else -1. */
+const hexValues = Int8Array.from({ length: 128 }, (_, c) =>
+  c >= 48 && c <= 57 ? c - 48 : (c | 32) >= 97 && (c | 32) <= 102 ? (c | 32) - 87 : -1);
+
+/** The chars of the text `decimalText` builds: at most 29 digits, a point and a sign. */
+const decimalChars = new Uint8Array(32);
+/**
+ * The text of a `System.Decimal` of `units` (below 2^32) and `scale` (at most 28), its digits from the last to the
+ * first: with the number's own text padded, cut and joined, an array of `decimal?` took a fifth longer to read.
+ */
+function decimalText(units: number, scale: number, negative: boolean): string {
+  let at = decimalChars.length;
+  // Down to one digit before the point, which a value below 1 has too.
+  for (let left = scale; units !== 0 || left >= 0; left--) {
+    if (left === 0 && scale !== 0) decimalChars[--at] = 46;
+    const tenth = (units / 10) >>> 0;
+    decimalChars[--at] = 48 + units - 10 * tenth;
+    units = tenth;
+  }
+  if (negative) decimalChars[--at] = 45;
+  return decodeLatin1(decimalChars, at, decimalChars.length - at);
+}
+
 function readValue<T>(codec: NinoCodec<T>, data: Uint8Array, exact: boolean): T {
   let reader = scratchReader;
   if (reader === null || data.length > scratchSize) {
@@ -768,11 +839,23 @@ export class NinoReader {
     return this.nullablePresentAt(at, valueOffset, size, "nullable slot");
   }
   private nullablePresentAt(at: number, valueOffset: number, size: number, name: string): boolean {
-    const data = this.data;
-    const present = this.presentAt(at);
-    let set = 0;
-    for (let i = at + 1, end = at + (present ? valueOffset : size); i < end; i++) set |= data[i];
-    if (set !== 0) throw new NinoError(`invalid ${name} padding or absent value.`);
+    let present: boolean, set: number;
+    if (((valueOffset | size) & 3) === 0) {
+      // In words, the first one 0 or 1: byte by byte, this took half the time of reading an array of int?.
+      const view = this.view, head = view.getInt32(at, true);
+      present = head !== 0;
+      set = head & ~1;
+      for (let i = at + 4, end = at + (present ? valueOffset : size); i < end; i += 4) set |= view.getInt32(i, true);
+    } else {
+      const data = this.data;
+      present = this.presentAt(at);
+      set = 0;
+      for (let i = at + 1, end = at + (present ? valueOffset : size); i < end; i++) set |= data[i];
+    }
+    if (set !== 0) {
+      this.presentAt(at); // A presence byte past 1 has an error of its own.
+      throw new NinoError(`invalid ${name} padding or absent value.`);
+    }
     return present;
   }
   u8(): number { return this.view.getUint8(this.take(1)); }
@@ -821,11 +904,11 @@ export class NinoReader {
     const view = this.view, flags = view.getInt32(at, true), hi = view.getUint32(at + 4, true);
     // Only the sign and a scale of at most 28 (§9.10), as the Go and Rust readers check and the writer requires.
     if ((flags & 0x7f00ffff) !== 0 || ((flags >> 16) & 0xff) > 28) throw new NinoError("invalid decimal.");
-    const lo = view.getUint32(at + 8, true), mid = view.getUint32(at + 12, true);
+    const lo = view.getUint32(at + 8, true), mid = view.getUint32(at + 12, true), scale = (flags >> 16) & 0xff;
+    if (hi === 0 && mid === 0) return decimalText(lo, scale, flags < 0);
     // The 96-bit integer: below 2^53 in exact Number arithmetic, else as a BigInt.
     let digits = hi === 0 && mid < 0x200000 ? (mid * 4294967296 + lo).toString()
       : ((BigInt(hi) << 64n) | (BigInt(mid) << 32n) | BigInt(lo)).toString();
-    const scale = (flags >> 16) & 0xff;
     if (scale > 0) {
       digits = digits.padStart(scale + 1, "0");
       digits = digits.slice(0, digits.length - scale) + "." + digits.slice(digits.length - scale);
@@ -998,12 +1081,20 @@ export class NinoReader {
     if (bytes < chars || bytes > 3 * chars) throw new NinoError(`invalid length ${bytes}.`);
     const at = this.take(bytes);
     // As many bytes as chars: ASCII, the same as Latin-1 (if it is valid UTF-8).
-    if (bytes === chars) {
-      const text = this.latin1(at, bytes);
-      if (!nonAscii.test(text)) return text;
+    if (bytes === chars && bytes <= (nodeText === null ? kernelLatin1 : shortUnits) && this.ascii(at, bytes))
+      return this.latin1(at, bytes);
+    if (chars <= shortUnits) {
+      const text = decodeShortUtf8(this.data, at, bytes, chars);
+      if (text !== null) return text;
     }
     let value: string;
     try {
+      if (nodeText !== null) {
+        // Node's own decoder takes less time, but writes U+FFFD for bytes that are not UTF-8: text with one (which the
+        // data may hold) goes to the strict decoder.
+        value = nodeText.utf8Slice.call(this.data, at, at + bytes);
+        if (value.length === chars && !value.includes("\ufffd")) return value;
+      }
       value = utf8Decoder.decode(new Uint8Array(this.data.buffer, this.data.byteOffset + at, bytes));
     } catch {
       // The decoder is fatal: it throws a TypeError for bytes that are not UTF-8.
@@ -1011,6 +1102,15 @@ export class NinoReader {
     }
     if (value.length !== chars) throw new NinoError("invalid UTF-8 string.");
     return value;
+  }
+
+  /** Whether the `size` bytes at `at` (taken) are ASCII. */
+  private ascii(at: number, size: number): boolean {
+    const view = this.view, end = at + size;
+    let bits = 0;
+    for (; at + 3 < end; at += 4) bits |= view.getInt32(at, true);
+    for (; at < end; at++) bits |= view.getUint8(at);
+    return (bits & 0x80808080) === 0;
   }
 
   /** A `byte[]`: length, then the bytes (a copy). */
@@ -1528,32 +1628,40 @@ export class NinoWriter {
 
   /** `System.Decimal` from its decimal text, at `at`. */
   decimalAt(at: number, value: string): void {
-    const view = this.view;
-    if (value === "0") {
-      view.setBigUint64(at, 0n);
-      view.setBigUint64(at + 8, 0n);
-      return;
-    }
+    if (value.length <= 17 && this.shortDecimalAt(at, value)) return;
     const match = /^([+-])?(\d*)(?:\.(\d*))?$/.exec(value.trim());
     if (match === null || (match[2] + (match[3] ?? "")).length === 0) throw new NinoError(`invalid decimal "${value}".`);
-    const fraction = match[3] ?? "", text = match[2] + fraction || "0";
+    const fraction = match[3] ?? "";
     if (fraction.length > 28) throw new NinoError(`decimal out of range "${value}".`);
-    let negative = match[1] === "-";
-    // Up to 15 digits in exact Number arithmetic, else as a BigInt.
-    if (text.length <= 15) {
-      const units = Number(text);
-      negative &&= units !== 0;
-      view.setUint32(at + 4, 0, true);
-      view.setUint32(at + 8, units % 4294967296, true);
-      view.setUint32(at + 12, Math.floor(units / 4294967296), true);
-    } else {
-      const units = BigInt(text);
-      if (units >= 1n << 96n) throw new NinoError(`decimal out of range "${value}".`);
-      negative &&= units !== 0n;
-      view.setUint32(at + 4, Number(units >> 64n), true);
-      view.setBigUint64(at + 8, units, true);
+    const units = BigInt(match[2] + fraction), view = this.view;
+    if (units >= 1n << 96n) throw new NinoError(`decimal out of range "${value}".`);
+    view.setInt32(at, (fraction.length << 16) | (match[1] === "-" && units !== 0n ? 0x80000000 : 0), true);
+    view.setUint32(at + 4, Number(units >> 64n), true);
+    view.setBigUint64(at + 8, units, true);
+  }
+  /**
+   * A decimal of at most 15 digits, which a number holds exactly, read digit by digit: matching the text and taking
+   * its groups takes four times as long. False, with nothing written, for more digits and for what only the pattern
+   * decides: a plus sign, white space and text that is no decimal.
+   */
+  private shortDecimalAt(at: number, value: string): boolean {
+    const length = value.length, negative = value.charCodeAt(0) === 45;
+    let units = 0, digits = 0, point = -1;
+    for (let i = negative ? 1 : 0; i < length; i++) {
+      const c = value.charCodeAt(i);
+      if (c >= 48 && c <= 57) {
+        units = units * 10 + (c - 48);
+        digits++;
+      } else if (c === 46 && point < 0) point = i;
+      else return false;
     }
-    view.setInt32(at, (fraction.length << 16) | (negative ? 0x80000000 : 0), true);
+    if (digits === 0 || digits > 15) return false;
+    const view = this.view, scale = point < 0 ? 0 : length - 1 - point;
+    view.setInt32(at, (scale << 16) | (negative && units !== 0 ? 0x80000000 : 0), true);
+    view.setInt32(at + 4, 0, true);
+    view.setUint32(at + 8, units, true); // modulo 2^32
+    view.setUint32(at + 12, units / 4294967296, true);
+    return true;
   }
 
   /**
@@ -1675,9 +1783,26 @@ export class NinoWriter {
 
   /** The `length` chars of `value`, every one at most U+00FF, one byte each after their header. */
   private latin1(value: string, length: number): void {
-    const start = headerSize(2 * length), at = this.reserve(start + length);
-    this.headerAt(at, 2 * length + 1);
-    this.encodeLatin1(value, at + start);
+    const start = headerSize(2 * length), header = this.reserve(start + length), at = header + start;
+    const buffer = this.buffer;
+    this.headerAt(header, 2 * length + 1);
+    if (nodeText !== null && length > shortText) {
+      nodeText.latin1Write.call(buffer, value, at, length);
+      return;
+    }
+    // Here nodeText is null, or the text is short.
+    const k = length > kernelWrite && length <= kernelText ? (kernels === undefined ? wasm() : kernels) : null;
+    if (length > (k !== null ? kernelAscii : loopText)) {
+      // ASCII is the same in UTF-8, written in one native call; other text by the kernels or char by char below.
+      const { read, written } = utf8Encoder.encodeInto(value, new Uint8Array(buffer.buffer, at, length));
+      if (read === length && written === length) return;
+    }
+    if (k !== null) {
+      k.narrow(value, length, transfer);
+      buffer.set(k.bytes.subarray(transfer, transfer + length), at);
+      return;
+    }
+    for (let i = 0; i < length; i++) buffer[at + i] = value.charCodeAt(i);
   }
 
   /** Without Node's methods: the `length` chars of `value` as UTF-16 code units, after their header. */
@@ -1726,47 +1851,72 @@ export class NinoWriter {
     if (value === null || value === undefined) { this.u8(0); return; }
     const length = value.length;
     if (length === 0) { this.u8(1); return; }
-    // The char count plus one, then the byte count: string headers.
+    // The char count plus one, then the byte count: string headers. The text goes after a byte count as long as the
+    // char count's (there are at least as many bytes as chars), and moves up when it is longer.
     const countSize = headerSize(length + 1), sizeSize = headerSize(length);
-    if (!nonAscii.test(value)) {
-      // ASCII: as many bytes as chars, the same as Latin-1.
-      const at = this.reserve(countSize + sizeSize + length);
-      this.headerAt(at, length + 1);
-      this.headerAt(at + countSize, length);
-      this.encodeLatin1(value, at + countSize + sizeSize);
-      return;
-    }
-    // At most 3 bytes per UTF-16 code unit; the bytes not written are given back. They go after a byte count as
-    // long as the char count's (there are at least as many bytes as chars), and move up when it is longer.
-    const at = this.reserve(countSize + 5 + 3 * length), text = at + countSize + sizeSize;
-    const { written } = utf8Encoder.encodeInto(value, new Uint8Array(this.buffer.buffer, this.buffer.byteOffset + text, 3 * length));
-    this.headerAt(at, length + 1);
+    const at = this.reserve(countSize + 5), text = at + countSize + sizeSize;
+    let written = length <= (nodeText === null ? loopText : shortUnits) ? this.shortUtf8(value, text) : 0;
+    if (written === 0) written = this.longUtf8(value, text);
     const actual = headerSize(written);
+    this.headerAt(at, length + 1);
     if (actual !== sizeSize) this.buffer.copyWithin(at + countSize + actual, text, text + written);
     this.headerAt(at + countSize, written);
     this.pos = at + countSize + actual + written;
   }
 
-  /** Text whose every char is at most U+00FF, one byte per char at `at` (reserved). */
-  private encodeLatin1(value: string, at: number): void {
-    const length = value.length, buffer = this.buffer;
-    if (nodeText !== null && length > shortText) {
-      nodeText.latin1Write.call(buffer, value, at, length);
-      return;
+  /**
+   * `value` as UTF-8 at `start`, at or before `pos`, in one pass over its chars. Returns its bytes; 0 when more than
+   * `shortText` chars are left at the first that is not ASCII, which the encoder writes in less time.
+   */
+  private shortUtf8(value: string, start: number): number {
+    const length = value.length;
+    this.reserve(3 * length);
+    const buffer = this.buffer, view = this.view;
+    let at = start, i = 0;
+    // ASCII, four chars a store, as `string` writes them.
+    for (; i + 3 < length; i += 4) {
+      const a = value.charCodeAt(i);
+      if (a > 0x7f) break;
+      const b = value.charCodeAt(i + 1), c = value.charCodeAt(i + 2), d = value.charCodeAt(i + 3);
+      if ((b | c | d) > 0x7f) break;
+      view.setUint32(at, a | (b << 8) | (c << 16) | (d << 24), true);
+      at += 4;
     }
-    // Here nodeText is null, or the text is short.
-    const k = length > kernelWrite && length <= kernelText ? (kernels === undefined ? wasm() : kernels) : null;
-    if (length > (k !== null ? kernelAscii : loopText)) {
-      // ASCII is the same in UTF-8, written in one native call; other text by the kernels or char by char below.
-      const { read, written } = utf8Encoder.encodeInto(value, new Uint8Array(buffer.buffer, at, length));
-      if (read === length && written === length) return;
+    if (length - i > shortText) return 0;
+    for (; i < length; i++) {
+      let c = value.charCodeAt(i);
+      if (c < 0x80) { buffer[at++] = c; continue; }
+      if (c < 0x800) buffer[at++] = 0xc0 | (c >> 6);
+      else {
+        if ((c & 0xf800) === 0xd800) {
+          // A pair is one code point of 4 bytes; a surrogate without its other half is written as U+FFFD.
+          c = value.codePointAt(i)!;
+          if (c > 0xffff) i++; else c = 0xfffd;
+        }
+        if (c > 0xffff) {
+          buffer[at++] = 0xf0 | (c >> 18);
+          buffer[at++] = 0x80 | ((c >> 12) & 0x3f);
+        } else buffer[at++] = 0xe0 | (c >> 12);
+        buffer[at++] = 0x80 | ((c >> 6) & 0x3f);
+      }
+      buffer[at++] = 0x80 | (c & 0x3f);
     }
-    if (k !== null) {
-      k.narrow(value, length, transfer);
-      buffer.set(k.bytes.subarray(transfer, transfer + length), at);
-      return;
+    return at - start;
+  }
+
+  /** `value` as UTF-8 at `at`, at or before `pos`, by the native methods. Returns its bytes. */
+  private longUtf8(value: string, at: number): number {
+    const length = value.length, narrow = !wide.test(value);
+    if (nodeBuffer !== null && narrow && nodeBuffer.byteLength(value) === length) {
+      // ASCII, the same as Latin-1: a count and a copy, where the encoder goes char by char, and so would a regex.
+      this.reserve(length);
+      nodeBuffer.prototype.latin1Write.call(this.buffer, value, at, length);
+      return length;
     }
-    for (let i = 0; i < length; i++) buffer[at + i] = value.charCodeAt(i);
+    // A char (a UTF-16 code unit) takes up to 3 bytes, one up to U+00FF up to 2.
+    const room = (narrow ? 2 : 3) * length;
+    this.reserve(room);
+    return utf8Encoder.encodeInto(value, new Uint8Array(this.buffer.buffer, at, room)).written;
   }
 
   /** A `byte[]`: length, then the bytes. */

@@ -56,6 +56,12 @@ namespace Nino.Codegen.Targets
 
         public NamedCollection? Named { get; internal set; }
 
+        /// <summary>
+        /// A <c>named</c> item whose level the loop over the items counts (<see cref="CodegenModel.CountedLoop"/>):
+        /// read and written as the collection it is.
+        /// </summary>
+        public bool LevelCounted { get; internal set; }
+
         /// <summary>A type's header: <c>none</c>, <c>null</c> (presence byte) or <c>typeid</c>.</summary>
         public string? Header { get; internal set; }
 

@@ -4,10 +4,11 @@ import { NinoError } from "./error.ts";
 import { maxGridElements, maxGridLength } from "./grid.ts";
 import { NinoKeyGuard, guardKey, guardedKeys } from "./keys.ts";
 import { littleEndian, numbersBuffer, numbersBytes, numbersPooled, poolNumbers, swapBytes, type NinoNumbers, type NinoNumbersType } from "./numbers.ts";
-import { hexHigh, hexLow, maxDateMilliseconds, unixEpochMilliseconds } from "./scalars.ts";
+import { decimalText, hexHigh, hexLow, maxDateMilliseconds, unixEpochMilliseconds } from "./scalars.ts";
 import {
-  codes, decodeLatin1, decodeShortUtf16, fromCodes, kernelLatin1, kernelText, kernelUtf16, kernels, mediumText,
-  nodeText, nonAscii, scratchSize, textSlice, textWindow, transfer, utf16Decoder, utf8Decoder, wasm, type Kernels,
+  codes, decodeLatin1, decodeShortUtf16, decodeShortUtf8, fromCodes, kernelLatin1, kernelText, kernelUtf16, kernels,
+  mediumText, nodeText, scratchSize, shortUnits, textSlice, textWindow, transfer, utf16Decoder, utf8Decoder, wasm,
+  type Kernels,
 } from "./text.ts";
 
 export function readValue<T>(codec: NinoCodec<T>, data: Uint8Array, exact: boolean): T {
@@ -145,11 +146,23 @@ export class NinoReader {
     return this.nullablePresentAt(at, valueOffset, size, "nullable slot");
   }
   private nullablePresentAt(at: number, valueOffset: number, size: number, name: string): boolean {
-    const data = this.data;
-    const present = this.presentAt(at);
-    let set = 0;
-    for (let i = at + 1, end = at + (present ? valueOffset : size); i < end; i++) set |= data[i];
-    if (set !== 0) throw new NinoError(`invalid ${name} padding or absent value.`);
+    let present: boolean, set: number;
+    if (((valueOffset | size) & 3) === 0) {
+      // In words, the first one 0 or 1: byte by byte, this took half the time of reading an array of int?.
+      const view = this.view, head = view.getInt32(at, true);
+      present = head !== 0;
+      set = head & ~1;
+      for (let i = at + 4, end = at + (present ? valueOffset : size); i < end; i += 4) set |= view.getInt32(i, true);
+    } else {
+      const data = this.data;
+      present = this.presentAt(at);
+      set = 0;
+      for (let i = at + 1, end = at + (present ? valueOffset : size); i < end; i++) set |= data[i];
+    }
+    if (set !== 0) {
+      this.presentAt(at); // A presence byte past 1 has an error of its own.
+      throw new NinoError(`invalid ${name} padding or absent value.`);
+    }
     return present;
   }
   u8(): number { return this.view.getUint8(this.take(1)); }
@@ -198,11 +211,11 @@ export class NinoReader {
     const view = this.view, flags = view.getInt32(at, true), hi = view.getUint32(at + 4, true);
     // Only the sign and a scale of at most 28 (§9.10), as the Go and Rust readers check and the writer requires.
     if ((flags & 0x7f00ffff) !== 0 || ((flags >> 16) & 0xff) > 28) throw new NinoError("invalid decimal.");
-    const lo = view.getUint32(at + 8, true), mid = view.getUint32(at + 12, true);
+    const lo = view.getUint32(at + 8, true), mid = view.getUint32(at + 12, true), scale = (flags >> 16) & 0xff;
+    if (hi === 0 && mid === 0) return decimalText(lo, scale, flags < 0);
     // The 96-bit integer: below 2^53 in exact Number arithmetic, else as a BigInt.
     let digits = hi === 0 && mid < 0x200000 ? (mid * 4294967296 + lo).toString()
       : ((BigInt(hi) << 64n) | (BigInt(mid) << 32n) | BigInt(lo)).toString();
-    const scale = (flags >> 16) & 0xff;
     if (scale > 0) {
       digits = digits.padStart(scale + 1, "0");
       digits = digits.slice(0, digits.length - scale) + "." + digits.slice(digits.length - scale);
@@ -375,12 +388,20 @@ export class NinoReader {
     if (bytes < chars || bytes > 3 * chars) throw new NinoError(`invalid length ${bytes}.`);
     const at = this.take(bytes);
     // As many bytes as chars: ASCII, the same as Latin-1 (if it is valid UTF-8).
-    if (bytes === chars) {
-      const text = this.latin1(at, bytes);
-      if (!nonAscii.test(text)) return text;
+    if (bytes === chars && bytes <= (nodeText === null ? kernelLatin1 : shortUnits) && this.ascii(at, bytes))
+      return this.latin1(at, bytes);
+    if (chars <= shortUnits) {
+      const text = decodeShortUtf8(this.data, at, bytes, chars);
+      if (text !== null) return text;
     }
     let value: string;
     try {
+      if (nodeText !== null) {
+        // Node's own decoder takes less time, but writes U+FFFD for bytes that are not UTF-8: text with one (which the
+        // data may hold) goes to the strict decoder.
+        value = nodeText.utf8Slice.call(this.data, at, at + bytes);
+        if (value.length === chars && !value.includes("\ufffd")) return value;
+      }
       value = utf8Decoder.decode(new Uint8Array(this.data.buffer, this.data.byteOffset + at, bytes));
     } catch {
       // The decoder is fatal: it throws a TypeError for bytes that are not UTF-8.
@@ -388,6 +409,15 @@ export class NinoReader {
     }
     if (value.length !== chars) throw new NinoError("invalid UTF-8 string.");
     return value;
+  }
+
+  /** Whether the `size` bytes at `at` (taken) are ASCII. */
+  private ascii(at: number, size: number): boolean {
+    const view = this.view, end = at + size;
+    let bits = 0;
+    for (; at + 3 < end; at += 4) bits |= view.getInt32(at, true);
+    for (; at < end; at++) bits |= view.getUint8(at);
+    return (bits & 0x80808080) === 0;
   }
 
   /** A `byte[]`: length, then the bytes (a copy). */

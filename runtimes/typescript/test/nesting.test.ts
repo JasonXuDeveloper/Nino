@@ -3,10 +3,12 @@
 // themselves, fail past 512; cycles fail. The byte layout is checked against .NET by runtimes/csharp/tests/Nino.Codegen.Integration.Tests.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { deserialize, NinoError, serialize } from "../src/nino.ts";
+import { deserialize, deserializeExact, deserializeInto, NinoError, serialize, type NinoCodec } from "../src/nino.ts";
 import {
   chain, Chain, ChainCodec, Coupling, CouplingCodec, Hook, HookCodec, int32, Nest, NestCodec, Record, RecordCodec, tolerant, TolerantCodec, values,
 } from "./codecs.ts";
+import { OrchardHolderCodec } from "./generated/Nino.Codegen.Tests.ts";
+import { TreeHolderCodec } from "./generated/Nino.Conformance.ts";
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
@@ -172,5 +174,65 @@ describe("deep nesting", () => {
     last.next = head.next!.next;
     assert.throws(() => serialize(ChainCodec, head), NinoError);
     assert.equal(serialize(ChainCodec, chain(1)).length, 6);
+  });
+});
+
+// Where the nesting of a collection that holds itself ends, as in .NET: the class's body is one of the 512 levels, the
+// outermost collection none, and an element inside it one more than what holds it, an empty or null one too.
+describe("collections of themselves", () => {
+  /** How a class is written whose one member with a value is such a collection. */
+  interface Layout {
+    /** The class's bytes around the collection. */
+    before: number[];
+    after: number[];
+    /** The bytes around its element `i`. */
+    open(i: number): number[];
+    close: number[];
+  }
+
+  const none = int32(-1), nothing = () => [];
+  const key = (i: number) => [...serialize({ read: (r) => r.string(), write: (w, v) => w.string(v) }, `${i}`)];
+
+  /** The class whose collection has an element for each of `items`: so many collections in each other around `leaf`. */
+  function nested({ before, after, open, close }: Layout, leaf: number[], items: number[]): Uint8Array {
+    const elements = items.flatMap((levels, i) => [
+      ...open(i), ...Array.from({ length: levels }, () => [...int32(1), ...open(0)]).flat(), ...leaf,
+      ...Array.from({ length: levels + 1 }, () => close).flat(),
+    ]);
+    return Uint8Array.from([...before, ...int32(items.length), ...elements, ...after]);
+  }
+
+  /**
+   * Reads, reads into and writes the last level that fits and refuses the next, alone and behind an element that is one
+   * level short of it (a count that is off after an element moves the limit of the one behind it). `wrap` puts the
+   * collection of a value into a new one, as its only element.
+   */
+  function check<T>(codec: NinoCodec<T | null>, layout: Layout, wrap: (value: T) => void): void {
+    const tooDeep = /nested deeper than 512 bodies/;
+    for (const leaf of [int32(0), none])
+      for (const [fits, deeper] of [[[510], [511]], [[509, 510], [510, 511]]]) {
+        const data = nested(layout, leaf, fits), refused = nested(layout, leaf, deeper);
+        const value = deserializeExact(codec, data)!;
+        assert.deepEqual(serialize(codec, value), data);
+        assert.deepEqual(serialize(codec, deserializeInto(codec, data, value)), data);
+        wrap(value);
+        assert.throws(() => serialize(codec, value), tooDeep, `writing ${deeper}`);
+        assert.throws(() => deserialize(codec, refused), tooDeep, `reading ${deeper}`);
+        assert.throws(() => deserializeInto(codec, refused, value), tooDeep, `reading ${deeper} into a value`);
+      }
+  }
+
+  it("counts a list's items", () => {
+    check(TreeHolderCodec, { before: [1], after: none, open: nothing, close: [] }, (v) => { v.Tree = [v.Tree]; });
+  });
+
+  it("counts a map's values", () => {
+    check(TreeHolderCodec, { before: [1, ...none], after: [], open: key, close: [] },
+      (v) => { v.DictTree = new Map([["0", v.DictTree]]); });
+  });
+
+  it("counts the lists in a list's tuples", () => {
+    check(OrchardHolderCodec, { before: [1], after: [], open: nothing, close: int32(7) },
+      (v) => { v.orchard = [[v.orchard, 7]]; });
   });
 });
