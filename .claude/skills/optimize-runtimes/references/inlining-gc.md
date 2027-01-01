@@ -1,8 +1,9 @@
 # The inlining budget and GC outside .NET
 
-Part of the `optimize-runtimes` skill: V8's and LLVM's inlining limits, what a field or a nesting count on Rust's
-`Writer` costs, and what V8's GC and typed arrays cost. Read it before growing a TypeScript or Rust hot helper or
-Rust's `Writer`, or when a TypeScript case got slower in a large heap.
+Part of the `optimize-runtimes` skill: V8's, LLVM's and Go's inlining limits, what a field on Rust's `Writer`, the
+nesting count of each runtime and a small write in Go cost, and what V8's GC and typed arrays cost. Read it before
+growing a hot helper or Rust's `Writer`, before changing where or how nesting is counted or how Go's `Writer` appends,
+or when a TypeScript case got slower in a large heap.
 
 - Outside .NET the same budget exists: V8 inlines only functions under 460 bytes of bytecode, so a TypeScript read
   helper that grows past it (`otherString` at 574 bytes) becomes a call on every use; split the rare path out. Rust:
@@ -40,6 +41,16 @@ Rust's `Writer`, or when a TypeScript case got slower in a large heap.
   branch inline rather than as a call to a `//go:noinline` function: a call costs 57, so `Reader.capacity` with the
   budget's spill-over in `overBudget` cost 86-94 and was no longer inlined; with the division written in the branch
   it costs 38 (`go build -gcflags=-m=2`, review/runtimes on 2e952477).
+- Write a Go reader's failure as a store, not as a call: the branch stores a shared, read-only error (`Reader.stop`,
+  16) and `Reader.failure`, out of line, adds the offset when `Err` is asked. That offset is still the right one,
+  because nothing moves a reader once it failed; a writer goes on writing, so its failures stay calls. `Take` went from
+  85 to 45, `U32` from 82 to 42 and `KeyedSeen` from 85 to 43, all inlined since: twelve cases read in 3 to 9 % fewer
+  instructions and 2 to 10 % fewer cycles, for a benchmark binary 3 % larger (local Apple M4, go 1.26.7, GC off; not
+  yet on runners).
+- Set a pooled object's few fields in place at the start of a Go top-level call (`Reader.start`), without a helper
+  around the pool: `Get` and `Put` are over the inliner's budget, so each helper is one more call. Every object in a
+  pool was reset before it went back, so a call sets only what is its own. With helpers small reads took about ten
+  instructions more than before the change; without the second reset small writes took 4 to 5 % fewer (local).
 - Mark the small Rust functions that every top-level call runs `#[inline]`, first of all one that takes the `Writer` by
   value. By itself rustc makes only tiny functions that call nothing inlinable in other crates, and a destructor counts
   as a call: `Writer::from_vec` was inlined, `Writer::into_vec(self)` was not, so every `serialize_into` copied the
@@ -60,7 +71,53 @@ Rust's `Writer`, or when a TypeScript case got slower in a large heap.
   lists that the CPU wrote side by side wait in one chain: `SelfTree`'s write took +46 % on EPYC 7763, +45 % on 9V74 and
   +35 % on Neoverse-N2, about 1 ns a list, with every call still inlined and the `Result` in registers (run
   52720054279). Check a level that has nothing below it and leave the count alone. A narrower count does not help the
-  chain: as a `u16` it took 19.0 µs instead of 10.5 on an Apple core.
+  chain: as a `u16` it took 19.0 µs instead of 10.5 on an Apple core. The reader has the same form in
+  `Reader::enter_struct` and `leave_struct` (`exit_struct`, which counts down, stays for the code a release generated),
+  and its recursion is cut at `Reader::read_self_items` (last bullet).
+- Do not carry that form to Go or TypeScript. It pays only where the outer count stays in a register: Go keeps none
+  across a call and V8 spills around one, so each level still waits for a store. In TypeScript it made `SelfTree`'s
+  write 15 % slower, where no count at all would take 13 % off (local Apple M4, Node 22). Count less often there, as
+  the next rule has it.
+- Count a collection of itself once around the loop over its items, not once an item. All items sit at one level, so
+  one count before the loop refuses exactly the depths that a count an item refuses, and an empty or null item is not
+  counted at all. nino-gen's IR says where that holds (`CodegenModel.CountedLoop`: not with a tuple, a nullable or a
+  key that counts in between). `SelfTree` counts 1,365 times instead of 5,461: TypeScript writes it in 25 % and reads
+  it in 11 % less time, Go writes it in 18 % fewer cycles than with one check an item (local Apple M4, not yet on
+  runners). Go's reads are the exception and check an item (`Reader.EnterSelfCollection` answers an empty or null one
+  before it counts): with the count around the loop, the helper that returns the collection by value is inlined into
+  the loop of the one that reads into it, and its result moves to the heap (`go build -gcflags=-m`: `moved to heap:
+  v`), an allocation an item and three times the cycles.
+- Check the depth before a body that can hold nothing that checks it, and do not count that body: nino-gen's Go opens a
+  class of values, text and blocks with `BelowInlineDepth`, a load and a compare, where `EnterBody` and `ExitBody`
+  store the depth twice and test for deferred bodies. `CodegenModel.Nests` tells which (.NET's `NinoBodyTraits.Nests`),
+  117 of the benchmark model's 168 classes are such, and writes full of them take 2 to 7 % fewer cycles, reads 1 to 4 %,
+  with a benchmark binary 132 KB smaller (local Apple M4, go 1.26.7; not yet on runners). Rust's derive cannot see what
+  a member's type holds, so there it takes a constant on the trait; not done.
+- Keep Go's nesting count in `Reader` and `Writer` themselves, beside the depth, not in the context that is made when
+  first needed: from there `EnterStruct` cost 94, over the budget, so it was a call a level, and `ExitStruct` loaded
+  and tested the context's pointer first. In the struct entering costs 35 and 75 and leaving 4: `SelfTree` took 17 %
+  fewer cycles to write and 8 % fewer to read (local Apple M4, go 1.26.7).
+- Leave the count of a failed Go `EnterStruct` one higher. Go's errors stick and its write loops do not test them, so
+  a list that holds itself twice makes 2^512 calls when each refused level puts its count back, and about a thousand
+  when it does not (`TestSharedListsStopAtTheLimit`).
+- Keep Go's small writes as `w.buf = binary.LittleEndian.AppendUint64(w.buf, v)`.
+  `w.buf = append(w.buf, byte(v), ...)` looks better: it stores the slice's length alone, where the other, inlined
+  through a temporary, stores pointer, length and capacity and tests for the write barrier. But the next write loads
+  pointer and length as one pair, which can wait for the shorter store: five writes a box in a loop of nothing else
+  took 8.0 ns instead of 5.0 to 5.5, and `RpcCall`'s write took 8 to 12 % more cycles in 5 % fewer instructions at
+  four placements of the code, though `GenericBoxes`' took 5 to 7 % fewer (local Apple M4, go 1.26.7). With the
+  position in a field of its own it stays in a register from one write to the next and that loop takes 3.7 ns, if the
+  growth is an `append` of a fixed array in the write itself (cost 36; a call that grows makes it 87, over the budget,
+  and 5.0 ns). Not done: ten files name `Writer.buf`, and nino-gen already writes a run of fixed-size members as one
+  block, so measure real cases first. The end of a short string (`endShort`) is the same trade and stays as it is:
+  storing the new length alone took four instructions out, and on an M4 (local) 3 to 5 % off a text of 8 bytes but
+  nothing off the others, while `String` loads length and capacity as a pair next.
+- Do not judge a Go write path by its instructions alone: each small write waits for the slice header that the one
+  before it stored, so what is taken out between two writes may save no time, and can cost some. `ExitBody` inlined
+  took 4 % of the instructions off `GenericBoxes`' write and added 3 to 4 % cycles, wherever the code lay, while nine
+  other writes took 0.3 to 4 % fewer cycles. The body of a generic class opened in place, as every other class's is,
+  instead of through `nino.WriteSealed`, took 15 % of its instructions off and added 10 % cycles, so it stayed as it
+  was (local Apple M4, go 1.26.7; runners may decide otherwise).
 - Say where a Rust recursion is cut: `#[inline(never)]` on the part that has items, so that an empty or null leaf is
   written in its parent's loop. Left alone LLVM cut the cycle at its first function (`write_option`), and each of
   `SelfTree`'s 4,096 empty leaves among 5,461 lists was a call. With the cut at `Writer::write_self_items` the case

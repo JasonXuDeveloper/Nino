@@ -1,5 +1,7 @@
 package nino
 
+//go:generate go run -C internal/asm . -amd64 ../../strings_wire_amd64.s -arm64 ../../strings_wire_arm64.s
+
 import "unsafe"
 
 // What the string paths' Go code and their kernels (strings_wire_amd64.s, strings_wire_arm64.s) share; the
@@ -10,6 +12,15 @@ const wireInvalid = int(^uint(0) >> 1)
 
 // wireSlack is the most a kernel stores past the bytes it writes: a buffer has room for that many more.
 const wireSlack = 64
+
+// wireRun is the fewest bytes or units of a text for which a reader's kernel is called for a part of it, where the
+// buffer has no room for its stores past the whole text (the writer's: wireMinPart).
+const wireRun = 16
+
+// wireMinPart is the fewest bytes of a text for which the writer's kernel is called for a part of it, where wirePart
+// takes one of the text. A part costs the call, a cut and the loops for the rest of the text on top of what the kernel
+// does: with parts of 16 bytes, text of 24 and 48 bytes took up to 1.4 times the Go loops' time on x64.
+const wireMinPart = 64
 
 // wireMaxText is the length from which the list kernels leave a string to the Go code: they write strings of fewer
 // bytes, so of at most 63 chars, whose header is one byte.

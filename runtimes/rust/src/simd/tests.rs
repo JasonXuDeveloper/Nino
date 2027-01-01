@@ -852,6 +852,8 @@ fn blocks_match_one_by_one() {
             let mut r = Reader::new(&bytes);
             let each: crate::error::Result<Vec<T>> = (0..n).map(|_| T::read(&mut r)).collect();
             assert_eq!(block, each, "{} {n}", core::any::type_name::<T>());
+            // The text shows the bits that two equal values may differ in (a DateTime's kind, a Half's NaN).
+            assert_eq!(format!("{block:?}"), format!("{each:?}"), "{} {n}", core::any::type_name::<T>());
             // With the allocation budget spent: the `Vec` grown as it goes.
             let mut spent = Reader::new(&bytes);
             spent.capacity::<u8>(usize::MAX);

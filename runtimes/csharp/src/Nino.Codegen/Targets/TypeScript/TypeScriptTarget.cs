@@ -292,9 +292,9 @@ namespace Nino.Codegen.Targets
         /// <summary>
         /// The name of the function that reads (<paramref name="mode"/> <c>read</c>), reads into an existing value
         /// (<c>readinto</c>) or writes a value of <paramref name="shape"/>, shared by every value of the same shape and
-        /// numbered by the shape (<c>read$3</c>, <c>readInto$3</c> and <c>write$3</c> are one shape's). A new one is
-        /// listed after the functions its own code calls, and the template writes them all in that order after the
-        /// types.
+        /// numbered by the shape (<c>read$3</c>, <c>readInto$3</c> and <c>write$3</c> are one shape's), or named by the
+        /// type of a collection of itself (<c>readTree</c>). A new one is listed after the functions its own code
+        /// calls, and the template writes them all in that order after the types.
         /// </summary>
         private string Helper(TsShape shape, string mode)
         {
@@ -317,8 +317,11 @@ namespace Nino.Codegen.Targets
                     break;
             }
 
-            helper = new TsHelper((mode == "read" ? "read$" : mode == "readinto" ? "readInto$" : "write$") +
-                ShapeNumber(shape.Identity), mode, shape);
+            string name = shape.Named is { } named
+                ? mode + named.Name
+                : (mode == "read" ? "read$" : mode == "readinto" ? "readInto$" : "write$") +
+                    ShapeNumber(shape.Identity);
+            helper = new TsHelper(name, mode, shape);
             if (shape.Context is { } context)
             {
                 // The code of a value holding a type parameter takes the codecs of the type's arguments.

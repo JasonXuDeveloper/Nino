@@ -2,6 +2,8 @@ package nino
 
 import "sync"
 
+// The readers and writers of the top-level calls. Each is reset before it goes back, so one from the pool holds nothing
+// of an earlier call, and a call sets only what is its own.
 var (
 	readers = sync.Pool{New: func() any { return new(Reader) }}
 	writers = sync.Pool{New: func() any { return &Writer{buf: make([]byte, 0, 256)} }}
@@ -12,7 +14,7 @@ var (
 // Bytes after the value are ignored, as in .NET.
 func Deserialize[T any](data []byte, read func(*Reader) T) (T, error) {
 	r := readers.Get().(*Reader)
-	r.Reset(data)
+	r.start(data)
 	v := read(r)
 	err := r.Err()
 	r.Reset(nil)
@@ -32,7 +34,7 @@ func Deserialize[T any](data []byte, read func(*Reader) T) (T, error) {
 // (the Reader's reads return zeros after the first failure), but no partial object of a different type.
 func DeserializeInto[T any](data []byte, v *T, read func(*Reader, *T)) error {
 	r := readers.Get().(*Reader)
-	r.Reset(data)
+	r.start(data)
 	read(r, v)
 	err := r.Err()
 	r.Reset(nil)
@@ -43,7 +45,7 @@ func DeserializeInto[T any](data []byte, v *T, read func(*Reader, *T)) error {
 // DeserializeExact is [Deserialize] that also fails (CodeInvalidData) when bytes follow the value.
 func DeserializeExact[T any](data []byte, read func(*Reader) T) (T, error) {
 	r := readers.Get().(*Reader)
-	r.Reset(data)
+	r.start(data)
 	v := read(r)
 	if r.err == nil && len(r.buf) != 0 {
 		r.Fail(CodeInvalidData, "bytes after the value")
@@ -62,7 +64,6 @@ func DeserializeExact[T any](data []byte, read func(*Reader) T) (T, error) {
 // NinoSerializer.Serialize writes in .NET). On a failure it returns nil and an *Error.
 func Serialize[T any](v T, write func(*Writer, T)) ([]byte, error) {
 	w := writers.Get().(*Writer)
-	w.Reset()
 	write(w, v)
 	var out []byte
 	err := w.Err()
@@ -79,7 +80,6 @@ func Serialize[T any](v T, write func(*Writer, T)) ([]byte, error) {
 func Append[T any](dst []byte, v T, write func(*Writer, T)) ([]byte, error) {
 	w := writers.Get().(*Writer)
 	own := w.buf
-	w.Reset()
 	w.buf = dst
 	write(w, v)
 	out, err := w.buf, w.Err()

@@ -280,7 +280,8 @@ func read(s)
     end
     ret "read" + name(s.type) + "(r)"
   when "named"
-    ret "read" + s.named.name + "(r)"
+    # The loop it is an item of counts its level.
+    ret s.level_counted ? read(s.named.value) : helper(s, "read") + "(r)"
   when "param", "generic"
     ret s.field + ".read(r)"
   end
@@ -367,7 +368,7 @@ func write(s, v)
     end
     ret "write" + name(s.type) + "(w, " + v + ")"
   when "named"
-    ret "write" + s.named.name + "(w, " + v + ")"
+    ret s.level_counted ? write(s.named.value, v) : helper(s, "write") + "(w, " + v + ")"
   when "param", "generic"
     ret s.field + ".write(w, " + v + ")"
   end

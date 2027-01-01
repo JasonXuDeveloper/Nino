@@ -70,16 +70,21 @@ public interface INinoFormatter<T> : INinoFormatter
     // into a caller's IBufferWriter<byte>)
 }
 
-public interface INinoFormatter                               // what does not depend on T (hidden)
+public interface INinoFormatter : INinoItem                   // what does not depend on T (hidden)
 {
+    bool HasCursorItem => false;
+    bool HasSealedRunItem => false;
     int BodyTraits => NinoBodyTraits.Nests;                   // a body: opens class bodies? deferrable? dispatches?
-    bool HasRunLoop => false;                                 // a run's values in one loop: a polymorphic base's, a
+    bool HasRunLoop => HasFlat;                                 // a run's values in one loop: a polymorphic base's, a
                                                               // flat class's, pairs holding strings
     bool HasKeyedRunLoop => false;                            // ... which also writes a key in front of each value
     void WriteRun(in NinoRun run, ref Writer writer) => ...;  // throws: only when one of the two
     void WriteRow(ref byte first, int count, bool counted, ref Writer writer) => ...; // values in a row, after
                                                               // their count when counted; only when HasRunLoop
-    bool HasReadRun => false;                                 // the same for a read
+    bool HasNodeWrite => false;
+    int WriteNodes<TWalk>(TWalk walk, int count, int key, ref Writer writer)
+        where TWalk : struct, INinoNodeWalk => ...;
+    bool HasReadRun => HasFlat;                                 // the same for a read
     void ReadRun(in NinoRun run, ref Reader reader) => ...;   // throws: only when HasReadRun
     bool HasFlat => false;                                    // ... and those loops are over a chain of items
     int PrefetchBytes => 0;                                   // long collections of a class prefetch its objects
@@ -89,6 +94,12 @@ public interface INinoFormatter                               // what does not d
     // (a run of pairs holding strings, read from the data and the bytes left rather than the reader)
 }
 ```
+
+## Collection storage
+
+A collection supplies a storage view and the element formatter. The loops are shared by element kind and direction.
+A run describes contiguous, strided or sparse storage. A node walk gives the next value's address, and a gather
+supplies rows to the same loops where neither view is available.
 
 Every contiguous collection (arrays, lists, spans, `Memory<T>`, `ArraySegment<T>`, `ImmutableArray<T>`, each half of a
 `Queue<T>`'s ring, `Stack<T>`, and the entries of `HashSet<T>` and `Dictionary<TKey, TValue>`) writes its elements as a
@@ -101,14 +112,11 @@ constants its caller passes, so a run in a row compiles as a span's). A formatte
 (`HasRunLoop`) gets the whole run in one call: `WriteRow` where the values lie in a row without keys, which is what most
 runs are and takes a reference and a count in registers, and writes that count itself, under the position its loop
 starts from; else `WriteRun`, which takes the run by `in`. A polymorphic
-base's is generated, the compare chain of its subtypes inline in a loop whose steps, in-use test, key write and deep
-path are Nino.Core's; a flat class's or struct's and a pair's or tuple's holding a string is the item loop. A root that
+base supplies the cases to `NinoDispatch`, which owns the loop, its steps, in-use test, key write and deep path.
+A flat class's or struct's and a pair's or tuple's holding a string is the item loop. A root that
 is a class of its own tests its own type first in that chain, so its own values never reach the registry. A class below
 the root has no loop of its own: its collections go value by value, its own type tested inline and the root's dispatch
-after it, which measured faster than a loop per class (#355). A collection that is not one run is gathered a chunk at a
-time into the same loops; a tree of class elements is walked over a struct holding one reference
-(`NinoTreeWalk.Reference`), so the walk is not code shared over every class, which would take each element through a
-lookup and an indirect call. A ring that wraps (a `Queue<T>`'s) is the same write in two segments, one reservation for
+after it, which measured faster than a loop per class (#355). A ring that wraps (a `Queue<T>`'s) is the same write in two segments, one reservation for
 both where the elements have a fixed size; the run itself stays one segment, since every loop over it would read a
 second segment's fields. A pair (a `KeyValuePair`, a value tuple, a generic struct) is one element whose formatter
 composes its items (block, string items, dispatch bit), never a loop of its own. What a composite of any number of items
@@ -150,50 +158,65 @@ the entries of a `HashSet<T>` or `Dictionary<TKey, TValue>` that takes them dire
 comparer, layout and hashing proven) through one read for both (`NinoEntries`): a block scattered into the entries by
 the block kernels (every byte written, the hash code and link 0), the item loops or value by value into their places,
 then linked (below); into any other, each entry read apart and added through the collection.
+`NinoFill` clears a table if the read fails before publication.
 
-A collection that is not one contiguous run (a `SortedSet<T>` or `SortedDictionary<TKey, TValue>` tree, a
-`LinkedList<T>` ring, a concurrent dictionary or queue, the immutable lists, sets, dictionaries, queues and stacks of
-`Nino.Immutable`, a grouping, any other `ICollection<T>` or `IEnumerable<T>`) is gathered: its elements are walked into a
+A collection that is neither one run nor written from its nodes (a grouping, any other `ICollection<T>` or
+`IEnumerable<T>`, or a collection whose layout check failed) is gathered: its elements are walked into a
 chunk of Nino's own per-thread buffer (`NinoGather`, 16 KB a chunk, pinned and 64-byte aligned for values without
 references on .NET 8+, a few kept per element type for nesting, cleared of references when given back), and each chunk
-is written by the same loop per element kind as an array of them; a collection never needs a buffer of its own size. A
-collection says only how it is walked (an `INinoGatherSource<T>`, a struct, so every call is direct); the walk goes
-through its fields where a startup check proved them, else through its own struct enumerator:
+is written by the same loop per element kind as an array of them. A collection says only how it is walked
+(an `INinoGatherSource<T>`, a struct, so every call is direct): a collection that fits one chunk is copied in by its
+`CopyTo`, else its enumerator supplies a chunk at a time.
+
+## Nodes
+
+`INinoNodeWalk` gives `NinoNodes.Write` the next node or slot and the location of its value and optional key.
+Fixed-size items can go straight into a reservation. Other items use rows, the writer's cursor, a formatter's
+`WriteNodes` hook or the per-value path. The walk goes through fields where a startup check proved them,
+else through the collection's enumerator.
+
 - every binary tree through one in-order walk (`NinoTreeWalk`): a node class with its two children at byte offsets, its
-  subtrees ending at null or at the tree's empty node, walked recursively (the path to a node lives in the frames) and
-  saved on a stack from the gather's buffer only when a chunk is full, to resume from there. A `SortedSet<T>`'s red-black tree (also under a `SortedDictionary`), an `ImmutableList<T>`'s and an
-  `ImmutableSortedSet<T>`'s AVL trees take the element at an offset of each node (`NinoTreeItems<T>`); an
+  subtrees ending at null or at the tree's empty node. Fixed-size items are written recursively (the path to a node
+  lives in the frames). Other items use `NinoNodes`, with the ancestors on the stack. A `SortedSet<T>`'s red-black tree
+  (also under a `SortedDictionary`), an `ImmutableList<T>`'s and an `ImmutableSortedSet<T>`'s AVL trees take the
+  element at an offset of each node (`INinoTreeNodes`, `NinoTreeOffsets`). The walk keeps a reference to the
+  node and its offsets, so a class element does not make the walk shared code with a lookup and an indirect
+  call per element. An
   `ImmutableSortedDictionary` makes each node's key and value its pair; an `ImmutableHashSet<T>` or
   `ImmutableDictionary`'s tree of hash buckets yields each bucket's first item and then the further items of keys that
   share its hash, an `ImmutableList`'s tree walked the same way, in the enumerator's order;
-- a `LinkedList<T>`'s ring of nodes, a `ConcurrentDictionary`'s buckets along their chains (`ConcurrentTables.Pairs`, in
+- a `LinkedList<T>`'s ring of nodes, a `ConcurrentDictionary`'s buckets along their chains (`ConcurrentTables.Write`, in
   its enumerator's order), an `ImmutableQueue<T>`'s two stacks of nodes (its front, then its back as the queue keeps it
   reversed; its struct enumerator for a back not reversed yet); an `ImmutableStack<T>`'s nodes, whose only walk is from
-  its top while it is written bottom to top, walked once into chunks written from the last (`WriteReversed`);
-- a collection that fits one chunk copied in by its `CopyTo`, else its enumerator a chunk at a time.
+  its top while it is written bottom to top (`NinoNodes.WriteChainReversed`, with `WriteReversed` for the gathered path);
+- a `SortedList<TKey, TValue>`'s keys and values in two arrays, walked together where the raw interleave does not apply.
 
 Values whose memory is their wire form are walked straight into the writer's buffer, a known count in one reservation,
 an unknown one (a queue, a concurrent dictionary) a step at a time into its free space with the count patched after. The
 walk checks the count and the collection's version against what it found, so a collection changed during the write
-throws. `Nino.Immutable` reaches the gather through `CompilerServices` (`NinoGathered`, `INinoGatherSource<T>`,
-`NinoTreeWalk`, `INinoTreeNodes<T>`, `NinoTreeItems<T>`, hidden from IntelliSense): it says how its trees are walked, Nino.Core how each
-element is written. Reads fill a chunk through
-the read loop and hand it over: a `LinkedList<T>` links each chunk's nodes and sets its fields once at the end, a
+throws. `Nino.Immutable` reaches the gather and node walks through `CompilerServices` (`NinoGathered`, `INinoGatherSource<T>`,
+`NinoTreeWalk`, `INinoTreeNodes`, `NinoTreeOffsets`, hidden from IntelliSense): it says how its trees are walked, Nino.Core how each
+element is written. A `LinkedList<T>` reads through `NinoReads`, links the nodes and sets its fields once at the end. Reads that
+fill a chunk through the read loop hand it over: a
 `SortedList<TKey, TValue>` splits each chunk into its two arrays (pairs whose memory is their wire form straight out of
 the data, with no chunk between) and publishes its size once the keys are found in order under its comparer, the one
-read for every pair (its write is the gather's zip, the interleave kernels taking pairs whose memory is their wire form
+read for every pair (its write uses the split walk, the interleave kernels taking pairs whose memory is their wire form
 straight into the writer's buffer; the Arm64 fused split and order check of integer pairs and the `int` order check
 are layers over the read, #350), a `PriorityQueue<TElement, TPriority>` (.NET 10) reads into its heap and publishes it once every
 priority is at least its parent's, for any element and priority (#350); a collection that takes elements one at a time
 (`Add`, `TryAdd`, `Push`, `Enqueue`) gets each chunk's, where the read loop moves several at once (raw values, slots,
 blocks, strings), else one at a time. Until published, a collection holds none of what a rejected read filled. The
-trees (`SortedSet<T>`, `SortedDictionary<TKey, TValue>`, the immutable collections) and the concurrent stack, queue and
-bag, which are built in one go from all their elements, read the whole count (bounded by the bytes left) into an array
-first.
+trees (`SortedSet<T>`, `SortedDictionary<TKey, TValue>`, the immutable collections) can be built in one go from
+an array of elements bounded by the bytes left. An immutable tree can also take a validated run directly from
+the wire (`NinoTreeInput<T>`). `NinoNodes.ReadChain` builds a chain for a concurrent stack or
+an immutable stack or queue. A concurrent queue can read straight into its segment. The concurrent bag and
+constructor fallbacks read into an array first.
+
+## Item loops
 
 **The item loops.** Strings, pairs and tuples holding them, and classes and structs whose body is flat are all runs of
 *items*: a value read or written at a cursor (`INinoItem`), or a chain of them, each at its offset in the element. One
-loop writes such a run and one reads it (`NinoItemRuns.WriteItems`, `ReadItems`, #355), whatever the item is and
+loop writes such a run and one reads it (`NinoItemRuns.WriteItemsInline`, `ReadItems`, #355), whatever the item is and
 whatever collection holds it. What differs is a type argument, so the JIT compiles a loop of its own for each and pays
 for nothing the case lacks: the item; where the elements lie (`INinoRunShape`: in a row of a known size, at a stride, or
 entries with free ones among them); and, for a read, what becomes of an element (`INinoRunStore`: left in place, in new
@@ -301,8 +324,8 @@ type without references, in this order: raw (an `INinoRawFormatter` whose `NinoL
 and composites whose items are raw or blocks, #348), else per value; with the stride of the block kinds and the read policies that
 follow (`MinWire`, `CopiedWhole`, `ReadOverwrites`, `Heavy`, `HeavyHashed`). Its code is never shared, so it is read
 behind `IsReferenceOrContainsReferences<T>()` (`NinoKind.Of`, `NinoKind.Stride`). Every trait is a query of the
-formatter or a `typeof`, never an `is` test or a cast, and no member is generic (Unity 2022.3's IL2CPP fails on generic
-default members, #405). The loops are one per direction over a storage view (`NinoRuns.WriteLoop`, `NinoRuns.ReadLoop`,
+formatter or a `typeof`, never an `is` test or a cast. The run hooks are non-generic (Unity 2022.3's IL2CPP fails on generic
+default members, #405). The node hook `WriteNodes<TWalk>` takes the walk type. The loops are one per direction over a storage view (`NinoRuns.WriteLoop`, `NinoRuns.ReadLoop`,
 #355): a run's five fields do not fold in the JIT, so an entry point of values in a row passes the constants (the size
 of `T`, no key, every entry in use) rather than reading them from the run, and the loop tests each piece against them
 before calling it, since a call whose test folds inside it is still imported and spends the caller's inlining budget.
@@ -322,7 +345,7 @@ deserialization.
   Multidimensional arrays of every rank have one codec, `MultiDim`, and their elements the loops of a `T[]`. Its
   formatters are shells of a few lines: `Array2DFormatter` to `Array4DFormatter`, whose rank is a JIT-time constant,
   and `HigherRankArrayFormatter` for 5 to 32 dimensions.
-* **Generated formatters** are structs in `<Assembly>.NinoGen`, one per `[NinoType]`. Members call
+* **Generated formatters** are structs in `NinoGen`, one per `[NinoType]`. Members call
   their formatter as `default(TFormatter).Serialize(...)`, which is a direct, inlinable call.
 * **`CachedFormatter<T>`** is a struct that forwards to the formatter `NinoFormatterCache<T>` holds (an internal
   `NinoFormatterBase<T>` class wrapping the struct formatter). It is used for type parameters of generic methods, for
@@ -353,8 +376,8 @@ raw unmanaged values, `[NinoType]`s), every formatter is declared on its assembl
 Nino.Core declares its BCL formatters this way (`Formatters/BuiltInFormatters.cs`; `PriorityQueue<,>` only in its `net8.0`
 and `net10.0` builds, since netstandard and Unity have none), the `Nino.Immutable` package declares the immutable
 collections, `Nino.UnityTypes` (in the Unity package only) Unity's `AnimationCurve`, `Gradient` and `RectOffset`, generated code declares the formatter definition of each generic `[NinoType]`
-(`[assembly: NinoFormatter(typeof(NinoGen.Box_1Formatter<>))]`, which implements `INinoFormatter<Box<T>>` in exactly
-the type's parameters), and any library or application can declare formatters for its own or third-party types. The generator (`FormatterRules`, `FormatterResolver`) and the runtime
+(`[assembly: NinoFormatter(typeof(NinoGen.Box_1Formatter<,>))]`, which implements `INinoFormatter<Box<T>>` with
+the type's parameters followed by their formatters), and any library or application can declare formatters for its own or third-party types. The generator (`FormatterRules`, `FormatterResolver`) and the runtime
 (`NinoFormatterResolver`, for type parameters of generic `[NinoType]`s) apply the same registrations with the same
 rules, and a test checks that both write the same bytes:
 
@@ -397,7 +420,7 @@ every loaded assembly). A formatter-only library may not be loaded yet when only
 
 ## Formatter cache and registration
 
-`NinoFormatterCache<T>.Instance` is a static generic field, so lookup is free after the first use. It is
+`NinoFormatterCache<T>.Instance` is a static property backed by a generic field, so lookup is free after the first use. It is
 populated by:
 
 1. Generated registration code, on demand (including the closed generic `[NinoType]`s the compilation names, see
@@ -433,7 +456,7 @@ context's `Unloading` event, hooked when the assembly registers; the netstandard
 
 ## Polymorphism
 
-Every `[NinoType]` registers one handler, once, in the global (`NinoSubtypes<object>`) registry, from the
+Every concrete `[NinoType]` registers one handler, once, in the global (`NinoSubtypes<object>`) registry, from the
 generated code of its own assembly. Registration is decentralized, so the generator never scans referenced
 assemblies. Each base type (non-sealed class or interface) has its own `NinoSubtypes<TBase>` table, which
 adopts a subtype from the global registry on its first lookup after checking that it derives from `TBase`.
@@ -441,15 +464,23 @@ Registering per type instead of per (base, subtype) pair keeps generated code li
 rather than in the sum of hierarchy depths, and avoids one generic instantiation per pair.
 
 * **Generated dispatch (fast path)**: the topmost dispatching class of each hierarchy in an assembly (and each
-  `[NinoType]` interface) gets two methods, emitted with the registry (`NinoGen.Dispatch.g.cs`), that list the
+  `[NinoType]` interface) gets two methods, emitted separately from the registry (`NinoGen.Dispatch.g.cs`), that list the
   subtypes declared in the same assembly (non-generic, not tracked). A class below the root that dispatches (not
   sealed) gets the same methods over its own subtypes when they are at most half of those of the nearest base with
   methods of its own; any other calls that base's (#355).
-  * Serialize: a chain of `value.GetType() == typeof(Sub)` checks, each one method table compare, writing the
-    subtype's id and body directly (up to 64 subtypes; beyond, the registry). With 20 subtypes this writes 1.3x
+  * Serialize: `NinoDispatch.WriteOne` uses the generated cases, a chain of `value.GetType() == typeof(Sub)`
+    checks, each one method table compare, or a `WriteMap`. The case writes the subtype's id and body directly.
+    IL2CPP can use a compact chain for a single value. With 20 subtypes the compare chain writes 1.3x
     as fast as the registry when the subtypes repeat in a fixed order, and 3x when they come in random order. The
     depth is checked once before the chain; a body too deep goes to the registry out of line with the writer by
-    value (`NinoSubtypes<TBase>.SerializeDeep`), so the dispatch holds no second chain for it.
+    reference (`NinoSubtypes<TBase>.SerializeDeep`), so the dispatch holds no second chain for it.
+  * Runs: the generator supplies `INinoWriteCases` or `INinoMappedCases` to `NinoDispatch.WriteRun`.
+    The direct path uses the item loop for rows and entries, skipping free entries and writing keys before
+    values. `WriteRow` takes a row without keys and `WriteNodes` takes a node walk. A deep run or an IL2CPP
+    run uses `NinoRun.WriteEach`. The generator selects a map above 64 cases, or above eight with a copy
+    plan. For up to eight cases with four-byte bodies the direct tests serve runs shorter than eight, so
+    short runs avoid table initialization. The mapped loop packs four-byte bodies with their ids, copies
+    proved layouts or calls the body writer. A mixed run can switch from copies to body calls.
   * Deserialize: the depth checked once (`NinoObject.IsDeep`), then `switch (id)` over the subtype ids, each case a
     call to a one-line method of the root's formatter (`__ReadExact{n}`, inlined for a flat body, not inlined for
     one holding a class body, each case a tail call) that reads the subtype's body into a slot holding null or that
@@ -465,6 +496,10 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
     body. In random order this reads 1.5x as fast as the registry, whose indirect call mispredicts; a perfect hash
     with a dense switch (an indirect jump) was measured too and mispredicts the same way. When the subtypes repeat
     in a fixed cycle the registry's indirect call is perfectly predicted and the switch is about 10% slower.
+  * Read runs: the generator supplies `INinoReadCases` to `NinoDispatch.ReadRun`. Its `ReadItems` loop
+    advances by the returned cursor, with a key where the run has one. With at least eight eligible
+    layouts, `TryReadMappedRun` can use a `ReadMap` to refill compatible existing objects. The ordinary
+    cases handle other slots and `ReadOther` takes the registry path.
   * A generic base (a generic abstract class or interface, a generic class, or an abstract class nested in a
     generic type) is a root of its own. For each closed instance of it that subtypes in the same assembly derive
     from (`Box<int>` for `IntBox : Box<int>`), a static class `__NinoDispatch{n}` holds the same two methods as a
@@ -489,12 +524,12 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
     project's dispatch file 1.8x as large and the generator benchmark's analysis 1.5x as long, for no measured gain;
     `PolymorphicClassFormatter.ReadBody` still inlines `FooD`'s 20-case switch and runs out of locals, which costs
     nothing measurable). The dispatch grows the 330-type workload by 12%. Writes call
-    `NinoObject.WriteExactShallow` (through `NinoWriteCursor.Body`) from the chain (inlined where the caller's budget
+    `NinoDispatch.WriteBody` from the chain (inlined where the caller's budget
     allows, else shared code): a non-generic method per subtype there too wrote 4.5% fewer instructions for an array
     of 20 subtypes, but more where the bodies would have been inlined, and cost about 2.5% more compile time on the
     330-type workload.
   * A subtype whose body is one raw block (a class that is not version tolerant, keyed or tracked, whose members
-    are all raw values, see `INinoRawBodyFormatter<T>`) is written by `NinoWriteCursor.Raw`: one capacity
+    are all raw values, see `INinoRawBodyFormatter<T>`) is written by `NinoDispatch.WriteRaw`: one capacity
     check (`Reserve`) for its type id and body together, then constant-offset stores, instead of one check for the
     id and another for the body. The same merge applies where the formatter writes its own subtype (`TryWriteOwnRaw`,
     `SerializeRaw`, `SerializeSealedRaw`: id or presence byte with the body) and to whole payloads
@@ -502,7 +537,7 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
     bounded size, takes its presence byte into that first reservation (`INinoHeadedBody<T>.WriteHeaded`, called by
     `NinoObject.SerializeHeaded`). The bytes are the same; the deep path (nesting at `NinoDepth.Inline`) writes the
     header, then defers the body.
-* **Serialize (registry)**: other subtypes (other assemblies, generic subtypes, tracked types, more than 64): look up
+* **Serialize (registry)**: other subtypes (other assemblies, generic subtypes, tracked types): look up
   the runtime type in a lock-free open-addressing table and call the subtype's body serializer through its
   handler.
 * **Deserialize (registry)**: the switch's default case reads the type id's handler from a second
@@ -518,7 +553,7 @@ rather than in the sum of hierarchy depths, and avoids one generic instantiation
      compilation or the definition's assembly, with the arguments the slot gives them (`ListShelf<T> : Shelf<T>`:
      `ListShelf<string>`; a definition whose constraints the arguments may not meet is left out): data another
      process wrote names them by id, though no code here does. They are cases of the same lazy by-id dispatch (`NinoGenUsages`), under the closed type's id
-     (`[NinoFormerName]` types also under the name id): `NinoTypes.Register<Box<int>, Box_1Formatter<int>>(id)`, which
+     (`[NinoFormerName]` types also under the name id): `NinoTypes.Register<Box<int>, Box_1Formatter<int, UnmanagedFormatter<int>>>(id)`, which
      registers the formatter and the subtype handler in one call, so AOT runtimes have the instantiation and a
      reader can map the id back to the type without having seen it. Closed types of a generic `[NinoType]` from
      another assembly (whose formatter is internal to it) are registered with `NinoPolymorphic.TryRegister(typeof(..))`.
@@ -543,8 +578,8 @@ Cache-line reasoning assumes 64-byte lines.
 * No hot path writes shared memory, so serializing threads never contend for a line. Scratch buffers are
   `[ThreadStatic]` and are taken out of their slot while in use, so re-entrant calls are safe. There is no
   global "default buffer" guarded by `Interlocked` (v3 bounced that line between all serializing threads).
-* Formatter lookup is a static generic field (`NinoFormatterCache<T>.Instance`), written once at
-  registration and only read afterwards.
+* Formatter lookup uses a static generic field (`NinoTopFormatter<T>.Formatter`), written once at
+  first use and only read afterwards.
 * Polymorphic tables use 16-byte entries with the key inline next to the handler (four per line) and stay at
   most half full, so a lookup normally reads one line, which also holds the handler it dispatches to. Packing the
   keys in an array of their own (16 ids per line) and comparing them four at a time (`Vector128`) was measured

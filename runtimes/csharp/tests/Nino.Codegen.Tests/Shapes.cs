@@ -418,6 +418,33 @@ namespace Shapes
         public Forty<System.DateOnly> Days;
     }
 
+    /// <summary>The numbers whose NaNs hold bits, wherever TypeScript has a typed array for them.</summary>
+    [NinoType]
+    public sealed class FloatBits
+    {
+        public Forty<float> Long;
+        public Checkpoint Short;
+        public float[,] Floats;
+        public double[,] Doubles;
+    }
+
+    /// <summary>Few enough floats and doubles that TypeScript reads and writes them one by one.</summary>
+    public unsafe struct Checkpoint
+    {
+        public fixed float At[3];
+        public fixed double Speed[2];
+    }
+
+    /// <summary>Keys .NET compares by their ticks, in each form TypeScript reads one in.</summary>
+    [NinoType]
+    public sealed class DateKeys
+    {
+        public Dictionary<System.DateTime, string> Names;
+        public Dictionary<System.DateTime?, string> MaybeNames;
+        public Dictionary<System.DateTime, int> Counts;
+        public HashSet<System.DateTime?> Maybe;
+    }
+
     /// <summary>Keyed, with a former name.</summary>
     [NinoType(format: NinoFormat.Keyed)]
     public sealed class Renamed
@@ -435,6 +462,17 @@ namespace Shapes
     public sealed class ForestHolder
     {
         public Forest Forest;
+    }
+
+    /// <summary>A collection of itself whose items hold it in a tuple: each counts its level, no loop does.</summary>
+    public class Orchard : List<(Orchard, int)>
+    {
+    }
+
+    [NinoType]
+    public sealed class OrchardHolder
+    {
+        public Orchard Orchard;
     }
 
     /// <summary>A union case of a type named Empty (Rust's empty union variant), and of a raw struct.</summary>

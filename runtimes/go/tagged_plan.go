@@ -382,7 +382,7 @@ func checkMemberCount(p *plan, d *layoutDecl, n int) error {
 const ninoNullableName = "Nino.Core.NinoNullable<"
 
 // fieldCodec builds the codec of field f (its place and its member already set), in the variant its tag and its
-// layout member ask for, and checks it against the member's encoding.
+// layout member ask for, and notes the member's encoding for checkLayouts.
 func (b *builder) fieldCodec(p *plan, d *layoutDecl, fi rawFieldInfo, f *field) error {
 	t := p.typ
 	var enc *encoding
@@ -421,9 +421,7 @@ func (b *builder) fieldCodec(p *plan, d *layoutDecl, fi rawFieldInfo, f *field) 
 	}
 	f.c = c
 	if enc != nil {
-		if err := checkEncoding(c, enc); err != nil {
-			return &TagError{Type: t, Field: fi.path, Detail: fmt.Sprintf("layout member %s is %s: %v", d.members[f.member].name, enc.text, err)}
-		}
+		b.checks = append(b.checks, memberCheck{&TagError{Type: t, Field: fi.path}, d.members[f.member].name, enc, c})
 	}
 	return nil
 }

@@ -259,8 +259,11 @@ func ReadPrimitiveEntries[K, V Primitive](r *Reader) []Entry[K, V] {
 		}
 	}
 	// Division by two distinguishes integer and floating-point shapes at compile time.
-	floatKey := K(1)/K(2) != 0
-	if n > 1 && repeatedBits(unsafe.Pointer(unsafe.SliceData(v)), n, size, ks, floatKey, &r.keys) {
+	form := formFloat
+	if K(1)/K(2) == 0 {
+		form = integerForm[K]()
+	}
+	if n > 1 && repeatedBits(unsafe.Pointer(unsafe.SliceData(v)), n, size, ks, form, &r.keys) {
 		r.Fail(CodeDuplicateKey, "")
 		return nil
 	}
@@ -320,6 +323,10 @@ func ReadPrimitiveMap[K, V Primitive](r *Reader) map[K]V {
 			return nil
 		}
 		b = b[wire:]
+	}
+	if integerForm[K]() != formBits && repeatedMapKeys(m, &r.keys) {
+		r.Fail(CodeDuplicateKey, "")
+		return nil
 	}
 	return m
 }
