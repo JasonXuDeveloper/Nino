@@ -147,16 +147,25 @@ namespace Nino.Core.Internal
         {
             if (bytes == null)
                 return null;
-            int source = From(bytes, writes), target = To(bytes, writes), first = 1, last = 4;
+            int first = 1, last = 4;
             if (!tables)
             {
-                int whole = target / Gcd(target, width);
+                int target = To(bytes, writes), whole = target / Gcd(target, width);
                 if (whole <= 4)
                     first = last = whole;
                 else if (!partial)
                     return null;
             }
 
+            return Cheapest(width, bytes, writes, tables, first, last, pairs: tables);
+        }
+
+        // Of the groups of that many vectors and the values apart what costs least a value, by its store instructions too
+        // with pairs.
+        private static NinoLanes Cheapest(int width, NinoBlockBytes bytes, bool writes, bool tables, int first, int last,
+            bool pairs)
+        {
+            int source = From(bytes, writes), target = To(bytes, writes);
             NinoLanes best = null;
             for (int vectors = first; vectors <= last; vectors++)
             for (int form = 0; form < 4; form++)
@@ -169,14 +178,16 @@ namespace Nino.Core.Internal
                 // long run.
                 bool fills = values * target % width == 0;
                 if (closed ? values > 1 && !fills : values > 1 || values == 1 && fills)
-                    best = Cheaper(best, Plan(width, bytes, writes, tables, values, grid, closed));
+                    best = Cheaper(best, Plan(width, bytes, writes, tables, values, grid, closed), pairs);
             }
 
+            if (tables && best is { Shared: null })
+                best.Spread();
             // At the same cost the values apart where shuffles wait for one port. Lookups do not, and their groups end with
             // a value, which leaves none to move alone (eight reads of eight 15-byte blocks: 106 cycles, apart 123, Apple M4).
             var apart = Apart(width, bytes, writes, tables);
             return best == null || apart != null && apart.Vectors * best.Group <= best.Vectors * apart.Group &&
-                apart.CostOver(best) < (tables ? 0 : 1) ? apart : best;
+                apart.CostOver(best, pairs) < (tables ? 0 : 1) ? apart : best;
         }
 
         /// <summary>
@@ -184,10 +195,14 @@ namespace Nino.Core.Internal
         /// blocks that are the first bytes of a value's memory, where packed vectors would be no fewer. What a vector stores
         /// past the end of its value, the next value's cover.
         /// </summary>
+        // Not by 32-byte vectors where 16 bytes hold a value, which are then as many stores: of 5-byte blocks all but one in
+        // 32 would cross a 32-byte boundary, half of the 16-byte ones do. IdleSave, whose map of 120 int to byte was written
+        // so, took 308 to 325 ns on GitHub's EPYC 7763 runners, 228 to 260 by a 16-byte shuffle a value (.NET A/B run
+        // 53070754226).
         private static NinoLanes Apart(int width, NinoBlockBytes bytes, bool writes, bool tables)
         {
             int to = To(bytes, writes), each = (to + width - 1) / width;
-            if (each > 4)
+            if (each > 4 || width == 32 && to <= 16)
                 return null;
             var plan = new NinoLanes(width, bytes, writes, tables, 4 / each, 4 / each * each, apart: true);
             for (int vector = 0; vector < plan.Vectors; vector++)
@@ -215,6 +230,20 @@ namespace Nino.Core.Internal
             plan = Cheaper(plan, Plan(16, bytes, writes, tables, values, grid: false, closed: true));
             plan = Cheaper(plan, Plan(16, bytes, writes, tables, values, grid: true, closed: true));
             return plan is { Group: 1 } && plan.Cost() > 3 * plan.Vectors + 2 ? null : plan;
+        }
+
+        /// <summary>
+        /// The plan by Arm64's lookups for a write too short for <see cref="Solve"/>'s where <see cref="Few"/> has none: the
+        /// group of the fewest loads and lookups a value, or null where that one reaches past its values.
+        /// </summary>
+        // Solve's plan stores in pairs, which pays for the values it leaves alone after a long run, but a run of 2 to 6
+        // Waypoints (15-byte blocks of 24-byte values) or of 2 to 7 (long, bool, long) would be moved one at a time.
+        public static NinoLanes Closed(NinoBlockBytes bytes)
+        {
+            var plan = bytes == null ? null
+                : Cheapest(16, bytes, writes: true, tables: true, first: 1, last: 4, pairs: false);
+            return plan == null || plan.Group == 1 || plan.End > plan.Group * bytes.MemorySize ||
+                plan.Stores[plan.Vectors - 1] + 16 > plan.Group * bytes.Size ? null : plan;
         }
 
         /// <summary>
@@ -262,18 +291,41 @@ namespace Nino.Core.Internal
             }
         }
 
-        // The plan that costs less a value, with three for the loop around a group. On a tie the later one of 16-byte
-        // vectors (more values a round, closed, on the grid) and the first one of 32, which leaves fewer to move alone.
-        private static NinoLanes Cheaper(NinoLanes best, NinoLanes plan)
+        // The plan that costs less a value, with three for the loop around a group. On a tie the one with fewer store
+        // instructions a value where stores come in pairs, then the later one of 16-byte vectors (more values a round,
+        // closed, on the grid) and the first one of 32, which leaves fewer to move alone.
+        private static NinoLanes Cheaper(NinoLanes best, NinoLanes plan, bool pairs = false)
         {
             if (best == null || plan == null)
                 return best ?? plan;
-            int more = plan.CostOver(best);
+            int more = plan.CostOver(best, pairs);
+            if (more == 0 && pairs)
+                more = plan.StoreInstructions() * best.Group - best.StoreInstructions() * plan.Group;
             return more < 0 || more == 0 && plan.Width == 16 ? plan : best;
         }
 
-        // What this plan costs more than another a value, times both groups' values.
-        private int CostOver(NinoLanes other) => (Cost() + 3) * other.Group - (other.Cost() + 3) * Group;
+        // What this plan costs more than another a value, times both groups' values. Where stores come in pairs, a write's
+        // count as much as its loads; a read stores the memory of its values by any plan.
+        private int CostOver(NinoLanes other, bool pairs = false)
+        {
+            int store = pairs && _writes ? 3 : 0;
+            return (Cost() + store * StoreInstructions() + 3) * other.Group -
+                (other.Cost() + store * other.StoreInstructions() + 3) * Group;
+        }
+
+        // The instructions that store a group on Arm64: one for two vectors in a row (stp), from a place it can name, a
+        // multiple of 16. A closed group saves no loads or lookups over an open one often enough to pay for the pairs it
+        // breaks: on GitHub's Neoverse-V3 runners 1,000 Waypoints (two a group, by the same loads and lookups) took 263 ns
+        // stored at 0 and 16, 312 at 0 and 14, and 1,000 DateTimeOffsets 176 ns by three a group at 0 and 16, 242 by four at
+        // 0, 14 and 24 (.NET A/B run 53070754226). Short runs (Few) count none: what a group leaves costs them more.
+        private int StoreInstructions()
+        {
+            int count = 0;
+            for (int v = 0; v < Vectors; v++, count++)
+                if (v + 1 < Vectors && Stores[v] % 16 == 0 && Stores[v + 1] == Stores[v] + 16)
+                    v++;
+            return count;
+        }
 
         private static NinoLanes Plan(int width, NinoBlockBytes bytes, bool writes, bool tables, int group, bool grid,
             bool closed, int phase = 0)
@@ -307,9 +359,34 @@ namespace Nino.Core.Internal
             return tables && grid && plan.Shared == null ? null : plan;
         }
 
+        // Moves the windows of a lookup by a byte where one lies 16 bytes from a window of a lookup before it. The JIT gives
+        // two loads right before their lookup the registers in a row it takes, but it loads two such windows together, as
+        // for an ldp, wherever they lie, and then copies registers. Nearly all would be: the last window of a vector ends
+        // where the next one's first begins. 1,000 KeyValuePair<int, (int, bool)>, seven a group of four lookups, took 251 ns
+        // on GitHub's Neoverse-V3 runners with five copies a group, 224 with three (.NET A/B run 53070754226).
+        private void Spread()
+        {
+            int loads = Loads().Count;
+            for (int vector = 1; vector < Vectors; vector++)
+                // Its first window a byte earlier, its second a byte later, both, or else as they were.
+                for (int shift = 1; shift <= 4 && (Follows(vector) || Loads().Count > loads); shift++)
+                    Place(vector, Stores[vector], Group * To(_bytes, _writes), shift % 4);
+            Bound();
+        }
+
+        // Whether a window of a lookup of two registers lies 16 bytes from one of such a lookup before it.
+        private bool Follows(int vector)
+        {
+            for (int v = 0; v < vector && Window(vector, 1, 0) != None; v++)
+            for (int pair = 0; pair < 4 && Window(v, 1, 0) != None; pair++)
+                if (Math.Abs(Window(vector, pair / 2, 0) - Window(v, pair % 2, 0)) == 16)
+                    return true;
+            return false;
+        }
+
         /// <summary>Stores vector <paramref name="vector"/> at <paramref name="at"/>, of the bytes up to
         /// <paramref name="targets"/>: false where a lane draws on bytes no two windows cover.</summary>
-        private bool Place(int vector, int at, int targets)
+        private bool Place(int vector, int at, int targets, int shift = 0)
         {
             // The source byte of each byte of the vector (-1: padding, any value).
             var sources = new int[Width];
@@ -318,7 +395,7 @@ namespace Nino.Core.Internal
             // The windows of 16- and 64-byte vectors end with the group's sources, where it has as many and is not apart.
             int limit = Width == 32 || IsApart ? int.MaxValue
                 : Math.Max((Group + (_phase > 0 ? 1 : 0)) * From(_bytes, _writes) - Width, 0);
-            if (!Cover(sources, limit, out int[] first, out int[] second, out int third))
+            if (!Cover(sources, limit, shift, out int[] first, out int[] second, out int third))
                 return false;
             Stores[vector] = at;
             _sources[vector] = sources;
@@ -472,7 +549,7 @@ namespace Nino.Core.Internal
         // Loads cost more than the shuffles: a load issues at most twice a cycle on Zen 3 for 32 bytes, and twice when
         // it straddles cache lines; a blend issues on any vector port, a lane permute on one or two. 16-byte plans also
         // differ in their shuffles: one a window, or a vector on Arm64, whose lookup takes two registers as fast as one; none
-        // for a load stored as it is.
+        // for a load stored as it is. Stores are counted where plans are compared (CostOver).
         private int Cost()
         {
             int cost = 3 * Loads().Count;
@@ -494,10 +571,11 @@ namespace Nino.Core.Internal
         /// <summary>
         /// One window for each lane, or two: the first (the lowest that covers the lane's lowest byte, so it reaches
         /// furthest) and a second for the rest; null second when one is enough for every lane. On the grid, both start on a
-        /// multiple of a lane, the second where the first ends. None starts past <paramref name="limit"/>. A 64-byte vector
-        /// alone in its group may take a third one, else <see cref="None"/>.
+        /// multiple of a lane, the second where the first ends; off it <paramref name="shift"/> moves the first a byte
+        /// earlier (1) and the second a byte later (2). None starts past <paramref name="limit"/>. A 64-byte vector alone in
+        /// its group may take a third one, else <see cref="None"/>.
         /// </summary>
-        private bool Cover(int[] sources, int limit, out int[] first, out int[] second, out int third)
+        private bool Cover(int[] sources, int limit, int shift, out int[] first, out int[] second, out int third)
         {
             int size = Lane, lanes = Width / size;
             first = new int[lanes];
@@ -513,10 +591,10 @@ namespace Nino.Core.Internal
                     continue;
                 }
 
-                first[lane] = rest[lane] = Math.Min(_grid ? min & -size : min, limit);
+                first[lane] = rest[lane] = Math.Max(Math.Min(_grid ? min & -size : min, limit) - shift % 2, 0);
                 if (!Range(sources, lane, first[lane] + size, out int low, out int high))
                     continue;
-                rest[lane] = _grid ? Math.Min(first[lane] + size, limit) : high - (size - 1);
+                rest[lane] = Math.Min(_grid ? first[lane] + size : high - (size - 1) + shift / 2, limit);
                 if (Width == 64 && Vectors == 1 && high >= rest[lane] + size)
                     third = Math.Min(first[lane] + 2 * size, limit);
                 if (low < rest[lane] || high >= (third == None ? rest[lane] : third) + size)

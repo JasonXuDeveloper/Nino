@@ -12,7 +12,7 @@ namespace Nino.Core.Internal
         /// <summary>
         /// Reads a run of values with signed fields by vectors, or only checks it, as <typeparamref name="TMode"/> says:
         /// false, for the exact scalar reader to take the whole run, where a field is out of the range they know, and
-        /// where they do not pay.
+        /// where they do not pay, as for a single value.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static bool TryMoveSigned<T, TFormatter, TMode>(ref byte source, ref T first, int count)
@@ -23,9 +23,10 @@ namespace Nino.Core.Internal
                 return false;
             ref byte target = ref Unsafe.As<T, byte>(ref first);
             if (NinoBlockPlan<T, TFormatter>.SignedLane != null)
-                return NinoBlockPlan<T, TFormatter>.SignedLane.Read<TMode>(ref source, ref target, count);
+                return count >= 2 && NinoBlockPlan<T, TFormatter>.SignedLane.Read<TMode>(ref source, ref target, count);
+            // Single values are read alone, but ask the plan first, which initializes its class: LanePlan.FewAlone says why.
             if (NinoBlockPlan<T, TFormatter>.ReadSize <= 0 || NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Group == 0 ||
-                count < NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Least)
+                count < 2 || count < NinoBlockPlan<T, TFormatter>.LanePlan<NinoReads>.Least)
                 return false;
             if (typeof(TMode) != typeof(NinoUncheckedCopy) && NinoBlockPlan<T, TFormatter>.Bools != null)
                 CheckBools<T, TFormatter>(ref source, count);

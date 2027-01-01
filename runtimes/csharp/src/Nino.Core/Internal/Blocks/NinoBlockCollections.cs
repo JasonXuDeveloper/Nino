@@ -44,7 +44,7 @@ namespace Nino.Core.Internal
             }
 
 #if NET8_0_OR_GREATER
-            if (NinoBlockPlan<T, TFormatter>.SignedLane != null && (uint)(count - 1) < 4)
+            if (NinoBlockPlan<T, TFormatter>.LanePlan<NinoWrites>.FewAlone && (uint)(count - 1) < 4)
             {
                 do
                 {
@@ -321,7 +321,7 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
         {
 #if NET8_0_OR_GREATER
-            if (count >= 2 && TryMoveSigned<T, TFormatter, NinoCheckedCopy>(ref source, ref first, count))
+            if (TryMoveSigned<T, TFormatter, NinoCheckedCopy>(ref source, ref first, count))
                 return;
 #endif
             ReadSignedTail<T, TFormatter>(ref source, ref first, count, size);
@@ -346,7 +346,7 @@ namespace Nino.Core.Internal
                 source = ref NinoUnsafe.GetArrayDataReference(copy);
             }
 #if NET8_0_OR_GREATER
-            if (count >= 2 && TryMoveSigned<T, TFormatter, NinoUncheckedCopy>(ref source, ref first, count))
+            if (TryMoveSigned<T, TFormatter, NinoUncheckedCopy>(ref source, ref first, count))
                 return;
 #endif
             ReadTail<T, TFormatter>(ref source, ref first, count, size);
@@ -360,7 +360,7 @@ namespace Nino.Core.Internal
             // Nothing is stored but the values read alone, one over the other.
             T value = default;
 #if NET8_0_OR_GREATER
-            if (count >= 2 && TryMoveSigned<T, TFormatter, NinoCheckOnly>(ref source, ref value, count))
+            if (TryMoveSigned<T, TFormatter, NinoCheckOnly>(ref source, ref value, count))
                 return;
 #endif
             for (int i = 0; i < count; i++)

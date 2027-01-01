@@ -61,6 +61,20 @@ namespace Nino.UnitTests
                 i => new(i, (~i, i % 3 == 0)), 8);
             Check<(int, DateTimeOffset), ValueTupleFormatter<int, DateTimeOffset, UnmanagedFormatter<int>,
                 DateTimeOffsetFormatter>>(plans, i => (i, DateTimeOffset.UnixEpoch.AddTicks(i)));
+            Check<DateTimeOffset, DateTimeOffsetFormatter>(plans,
+                i => DateTimeOffset.UnixEpoch.AddTicks(i).ToOffset(TimeSpan.FromMinutes(i * 7 % 840)));
+            Check<(long, bool, long), ValueTupleFormatter<long, bool, long, UnmanagedFormatter<long>,
+                UnmanagedFormatter<bool>, UnmanagedFormatter<long>>>(plans,
+                i => (~i, i % 3 == 0, i * 0x0102030405060709), 8);
+            Check<(float, float, (int, short), bool), ValueTupleFormatter<float, float, (int, short), bool,
+                UnmanagedFormatter<float>, UnmanagedFormatter<float>, ValueTupleFormatter<int, short,
+                    UnmanagedFormatter<int>, UnmanagedFormatter<short>>, UnmanagedFormatter<bool>>>(plans,
+                i => (i / 4f, -i, (i * 0x01030507, (short)~i), i % 3 == 0), 14);
+            // The entries of a dictionary, only written so.
+            CheckEntries<int, byte>(i => (i * 0x01030507, (byte)~i));
+            CheckEntries<short, long>(i => ((short)~i, i * 0x0102030405060709));
+            CheckEntries<int, double>(i => (i * 0x01030507, i / 8d));
+            CheckEntries<long, int>(i => (i * 0x0102030405060709, ~i));
             // The entries of a hash set, only written so: 64 bytes of items from three loads.
             Check<CollectionFields.SetEntry<int>, NinoEntryFormatter<CollectionFields.SetEntry<int>, int,
                 UnmanagedFormatter<int>>, Vector512<byte>, NinoVectors512, NinoMany>(plans, i => new() { HashCode = ~i, Next = -i, Value = i * 0x01030507 }, null);
@@ -75,12 +89,83 @@ namespace Nino.UnitTests
             AtLeast(bytes ? 24 : 0, "by 64, few");
             AtLeast(bytes ? 3 : 2, "by 64, 8 bytes on");
 
+            void CheckEntries<TKey, TValue>(Func<int, (TKey Key, TValue Value)> create)
+                where TKey : unmanaged where TValue : unmanaged =>
+                Check<CollectionFields.MapEntry<TKey, TValue>, NinoMapEntryFormatter<TKey, TValue, UnmanagedFormatter<TKey>,
+                    UnmanagedFormatter<TValue>>>(plans,
+                    i => new() { HashCode = ~i, Next = -i, Key = create(i).Key, Value = create(i).Value }, null);
+
             void AtLeast(int least, string kind)
             {
                 int count = plans.Count(plan => plan.EndsWith(kind));
                 Assert.IsTrue(count >= least, $"{count} {kind}: {string.Join("; ", plans)}");
             }
         }
+
+        /// <summary>
+        /// Groups written by lookups in two registers, as Arm64 writes them: their vectors stored in pairs, and no load of
+        /// a lookup 16 bytes from one of another, which the JIT would load together and then copy. Solved for any CPU, so
+        /// that a host without lookups sees the choice change too.
+        /// </summary>
+        [TestMethod]
+        [DataRow(new[] { 8, 0, 8, 0, 8, 2 }, 16, 3, 2, DisplayName = "DateTimeOffset")]
+        [DataRow(new[] { 0, 0, 14, 16, 14, 1 }, 24, 2, 2, DisplayName = "the benchmarks' Waypoint")]
+        [DataRow(new[] { 0, 0, 8, 16, 8, 6, 8, 14, 1 }, 24, 2, 2, DisplayName = "(float, float, (int, short), bool)")]
+        [DataRow(new[] { 4, 0, 1, 0, 1, 4 }, 8, 6, 2, DisplayName = "(byte, int)")]
+        [DataRow(new[] { 0, 0, 4, 8, 4, 5 }, 16, 7, 4, DisplayName = "KeyValuePair<int, (int, bool)>")]
+        [DataRow(new[] { 0, 0, 8, 16, 8, 1, 8, 9, 8 }, 24, 3, 4, DisplayName = "(long, bool, long)")]
+        [DataRow(new[] { 8, 0, 2, 16, 2, 8 }, 24, 3, 2, DisplayName = "an entry of a short and a long")]
+        [DataRow(new[] { 8, 0, 4, 16, 4, 8 }, 24, 5, 4, DisplayName = "an entry of an int and a double")]
+        [DataRow(new[] { 8, 0, 8, 16, 8, 4 }, 24, 5, 4, DisplayName = "an entry of a long and an int")]
+        public void LookupsStoreInPairsAndLoadApart(int[] map, int memory, int values, int vectors)
+        {
+            var plan = Solve(16, map, memory, tables: true);
+            Assert.AreEqual(values, plan.Group);
+            CollectionAssert.AreEqual(Enumerable.Range(0, vectors).Select(v => 16 * v).ToArray(),
+                plan.Stores.Take(plan.Vectors).ToArray());
+            // Shared loads come once each, before any lookup, in registers in a row.
+            if (plan.Shared != null)
+                return;
+            var loads = Enumerable.Range(0, vectors).Select(v => new[] { plan.Windows[4 * v], plan.Windows[4 * v + 2] })
+                .Where(pair => pair[1] != NinoLanes.None).ToArray();
+            for (int v = 0; v < loads.Length; v++)
+                foreach (int at in loads[v])
+                    Assert.IsFalse(loads.Take(v).Any(pair => pair.Any(other => Math.Abs(at - other) == 16)),
+                        string.Join("; ", loads.Select(pair => string.Join(", ", pair))));
+        }
+
+        /// <summary>Values stored apart by 32-byte vectors only where 16 bytes do not hold one.</summary>
+        [TestMethod]
+        public void SmallValuesAreNotStoredApartBy32()
+        {
+            Assert.IsNull(Solve(32, new[] { 8, 0, 5 }, 16, tables: false));
+            Assert.IsTrue(Solve(32, new[] { 0, 0, 29 }, 32, tables: false).IsApart);
+        }
+
+        /// <summary>
+        /// Runs too short for a group stored in pairs, of values the smallest groups have no plan for: the group of the
+        /// fewest lookups, where it ends with its last value.
+        /// </summary>
+        [TestMethod]
+        [DataRow(new[] { 0, 0, 14, 16, 14, 1 }, 24, 2, new[] { 0, 14 }, DisplayName = "the benchmarks' Waypoint")]
+        [DataRow(new[] { 0, 0, 8, 16, 8, 1, 8, 9, 8 }, 24, 2, new[] { 0, 9, 18 }, DisplayName = "(long, bool, long)")]
+        [DataRow(new[] { 8, 0, 2, 16, 2, 8 }, 24, 6, new[] { 0, 14, 30, 44 }, DisplayName = "an entry of a short and a long")]
+        [DataRow(new[] { 0, 0, 8, 16, 8, 6, 8, 14, 1 }, 24, 0, new int[0],
+            DisplayName = "(float, float, (int, short), bool), whose bool lies before the (int, short): none")]
+        [DataRow(new[] { 8, 0, 4, 16, 4, 8 }, 24, 0, new int[0], DisplayName = "an entry of an int and a double: none")]
+        [DataRow(new[] { 0, 0, 29 }, 40, 0, new int[0], DisplayName = "values set apart: none")]
+        public void ShortRunsEndWithTheirGroup(int[] map, int memory, int values, int[] stores)
+        {
+            var plan = NinoLanes.Closed(BytesOf(map, memory));
+            Assert.AreEqual(values, plan?.Group ?? 0);
+            CollectionAssert.AreEqual(stores, plan?.Stores.Take(plan.Vectors).ToArray() ?? new int[0]);
+        }
+
+        private static NinoLanes Solve(int width, int[] map, int memory, bool tables) =>
+            NinoLanes.Solve(width, BytesOf(map, memory), writes: true, tables, partial: true);
+
+        private static NinoBlockBytes BytesOf(int[] map, int memory) =>
+            new(map, map.Where((_, i) => i % 3 == 2).Sum(), memory);
 
         private static void Check<T, TFormatter>(List<string> plans, Func<int, T> create, params int[] bools)
             where T : struct
@@ -105,9 +190,9 @@ namespace Nino.UnitTests
         {
             string run = typeof(TRun) == typeof(NinoFew) ? ", few" : typeof(TRun) == typeof(NinoPhase8) ? ", 8 bytes on" : "";
             string name = $"{typeof(T)} by {Unsafe.SizeOf<TVector>()}{run}";
-            // Values with signed fields are not moved by copies of their bytes.
+            // Values with signed fields are not read by copies of their bytes.
             bool signed = NinoBlockPlan<T, TFormatter>.SignedLanes;
-            if (!signed && NinoBlockPlan<T, TFormatter>.LanePlan<NinoWrites, TVector, TRun>.Group > 0)
+            if (NinoBlockPlan<T, TFormatter>.LanePlan<NinoWrites, TVector, TRun>.Group > 0)
             {
                 plans.Add("writes " + name);
                 foreach (int count in Counts(NinoBlockPlan<T, TFormatter>.LanePlan<NinoWrites, TVector, TRun>.Least,

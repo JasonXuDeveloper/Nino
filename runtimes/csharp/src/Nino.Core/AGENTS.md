@@ -472,7 +472,8 @@ NinoBlockPlan.Lanes.cs       its lane plans per direction and vector width (Lane
 NinoWireVectors.cs           a group of sixteen 32-byte values whose blocks are their first bytes, written as whole packed
                              vectors (Arm64, .NET 10 and later)
 NinoLanes.cs                 the solver behind them: the windows a group loads, the shuffles within 16-byte lanes or of
-                             whole 64-byte vectors (AVX-512), and the stores, tried by their cost
+                             whole 64-byte vectors (AVX-512), and the stores, tried by their cost (on Arm64 by the
+                             instructions that store a group, too)
 ```
 
 ### Internal/Layout/
@@ -488,7 +489,8 @@ NinoLayout.Measure.cs        offsets read from an instance (MeasureMemory)
 NinoLayoutCore.cs            the struct layout algorithm shared with the generator (RawLayout): NinoLeaf, NinoLayoutModel
                              (one runtime's rules; Canonical), Measure, CoreCLR's auto layout (PlaceAuto)
 NinoMask.Cleared.cs          AVX-512 cleared copies and their tables
-NinoMask.Copy.cs             which kernel takes a masked copy, the scalar word loops and absent values
+NinoMask.Copy.cs             which kernel takes a masked copy, the copy of up to 64 bytes by its ends (CopyPairs),
+                             the scalar word loops and absent values
 NinoMaskPass.cs              NinoMaskPass: one layout's way through NinoVectorPass, for padding (ForPadding), for the
                              values of absent nullables (ForAbsent) and for checking both in what was read (ForSlots,
                              ForBoolSlots): its step, round and tables, and the width it runs in

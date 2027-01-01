@@ -60,6 +60,12 @@ namespace Nino.Core.Internal
             /// fields.</summary>
             public static readonly bool HasOne = NinoLanes.IsSupported &&
                                                  LanePlan<TDirection, Vector128<byte>, NinoFew>.MovesOne;
+
+            /// <summary>Whether one to four values are written one at a time, before any group is asked for: those that
+            /// are one signed lane.</summary>
+            // In this class, though it only repeats SignedLane, so that asking it initializes the class: a method the JIT
+            // compiles before that keeps a call and a load for each of the class's fields, for good.
+            public static readonly bool FewAlone = typeof(TDirection) == typeof(NinoWrites) && SignedLane != null;
         }
 
         /// <summary>
@@ -208,9 +214,13 @@ namespace Nino.Core.Internal
                     return plain ? NinoLanes.Wide(Bytes, writes, typeof(TRun) == typeof(NinoFew), Phase) : null;
                 bool tables = AdvSimd.Arm64.IsSupported && typeof(TVector) == typeof(Vector128<byte>);
                 if (typeof(TRun) == typeof(NinoFew))
-                    return plain && (Shuffles || NinoLanes.IsSupported && Size >= 16 && Unsafe.SizeOf<T>() <= 32)
+                {
+                    var few = plain && (Shuffles || NinoLanes.IsSupported && Size >= 16 && Unsafe.SizeOf<T>() <= 32)
                         ? NinoLanes.Few(Bytes, writes, tables)
                         : null;
+                    return few == null && writes && tables ? NinoLanes.Closed(Bytes) : few;
+                }
+
                 // Partial groups where nothing else moves several values at a time: without AVX-512 VBMI, and with it for
                 // values its 64-byte vectors do not take (more than 16 bytes in memory: 1,000 values of 24 bytes, 15-byte
                 // blocks, took 1.7 us written one at a time on an AVX-512 Xeon, 0.43 us in groups).

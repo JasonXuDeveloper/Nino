@@ -35,10 +35,12 @@ namespace Nino.Core.Internal
                 NinoKernelHook.TryPermute(ref source, _mask.Length, ref destination, _mask.Length, _kernelTable, count))
                 return;
 #endif
-            if (_padding != null && total >= sizeof(ulong))
+            byte[] row = _row;
+            if (row != null && total >= sizeof(ulong))
             {
-                // Two that may overlap where they hold the run: a call would take as long again.
-                ref byte mask = ref NinoUnsafe.GetArrayDataReference(_row);
+                // The ends of a run, which may overlap, where they hold it: a copy this short waits for the loads in front
+                // of it, and a call of the pass adds a dozen.
+                ref byte mask = ref NinoUnsafe.GetArrayDataReference(row);
                 if (total <= 2 * sizeof(ulong))
                 {
                     nuint tail = total - sizeof(ulong);
@@ -60,16 +62,49 @@ namespace Nino.Core.Internal
                     ops.Store(rest, ref destination, tail);
                     return;
                 }
-#endif
+
+                if (total <= 4 * (nuint)Vector128<byte>.Count)
+                {
+                    CopyPairs(ref destination, ref source, ref mask, total);
+                    return;
+                }
+
+                _padding.Copy(ref destination, ref source, total);
+                return;
+#else
                 if (total >= (nuint)_padding.Least)
                 {
                     _padding.Copy(ref destination, ref source, total);
                     return;
                 }
+#endif
             }
 
             CopyWords(ref destination, ref source, checked((int)total));
         }
+#if NET8_0_OR_GREATER
+
+        /// <summary>
+        /// 32 to 64 bytes, <paramref name="total"/>, as their first two and their last two vectors, which may overlap.
+        /// </summary>
+        // Not one of 32 bytes at each end where the CPU has them: Copy would end in vzeroupper, for shorter runs too.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyPairs(ref byte destination, ref byte source, ref byte mask, nuint total)
+        {
+            var ops = default(NinoVectors128);
+            nuint last = total - 32;
+            ref byte lastSource = ref Unsafe.Add(ref source, last), lastMask = ref Unsafe.Add(ref mask, last),
+                lastDestination = ref Unsafe.Add(ref destination, last);
+            Vector128<byte> v0 = ops.And(ops.Load(ref source, 0), ops.Load(ref mask, 0)),
+                v1 = ops.And(ops.Load(ref source, 16), ops.Load(ref mask, 16)),
+                v2 = ops.And(ops.Load(ref lastSource, 0), ops.Load(ref lastMask, 0)),
+                v3 = ops.And(ops.Load(ref lastSource, 16), ops.Load(ref lastMask, 16));
+            ops.Store(v0, ref destination, 0);
+            ops.Store(v1, ref destination, 16);
+            ops.Store(v2, ref lastDestination, 0);
+            ops.Store(v3, ref lastDestination, 16);
+        }
+#endif
 
         /// <summary>
         /// The copy of <paramref name="total"/> bytes without vectors: a run under one, or a host without them.

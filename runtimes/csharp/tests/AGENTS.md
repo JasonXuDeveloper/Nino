@@ -116,8 +116,10 @@ Layout/                      raw structs, padding, the vector copies that clear 
                              inside raw structs (BclStructLayoutTests: CoreCLR's auto layout of tuples, DateTimeOffset),
                              block structs (BlockStructTests: their kernels too, runs of every length between
                              inaccessible pages; LanePlanTests: every plan of the lane solver, for this CPU or not,
-                             against one value at a time), composites that compose their kind from raw and block items
-                             (CompositeBlockTests: tuples, pairs, generic structs, with Subset's GenericBlock types),
+                             against one value at a time, and which plan it picks where the bytes are the same: stores
+                             in pairs and loads apart on Arm64, a group that ends with a short run), composites that
+                             compose their kind from raw and block items (CompositeBlockTests: tuples, pairs, generic
+                             structs, with Subset's GenericBlock types),
                              fixed-size types, composites and arrays of classes written at their exact size
                              (FixedSizeTests: tuples, pairs, generic structs and tuple objects of fixed items, arrays with
                              and without a null), the unmanaged constraint, top-level fast paths, NinoUnsafe's block copies

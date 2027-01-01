@@ -237,7 +237,7 @@ namespace Nino.Core.Internal
     {
     }
 
-    /// <summary>Too short for that one: the group of the fewest values.</summary>
+    /// <summary>Too short for that one: the group of the fewest values, or one that ends with its last value.</summary>
     internal struct NinoFew : INinoRun
     {
     }
