@@ -732,6 +732,12 @@ a file and a line above. Go, Rust and TypeScript techniques go to `optimize-runt
 - Do not read Zen 5's cycles from llvm-mca: `-mcpu=znver5` is its Zen 4 model (LLVM 23.1.2 prints the same for both),
   which stores one 8-byte word a cycle where Zen 5 stores two. It gave three loops 5.01 cycles an element that took
   800, 898 and 900 ns there (`GenericBoxes`).
+- Give llvm-mca a cache miss before blaming a runner's core for a loop that is faster everywhere else: it takes every
+  load for a hit. `// LLVM-MCA-LATENCY 60` before a load and `// LLVM-MCA-LATENCY` after it set that load's latency (LLVM
+  23; the instruction table still prints the old one). Write out a few elements of the executed path, sweep 0 to 150
+  cycles, and add a wrong jump by hand: nothing after it starts before its target is known. That showed in minutes why
+  a wide base's writes lost on Neoverse-N2 alone, which no timing on an M4 did reliably ([dispatch.md](references/dispatch.md),
+  "Warm the objects of a long scattered row").
 - For AVX-512, which Rosetta lacks, use the matching cross JIT (`asm/cross-jit.sh`) in a private .NET runtime copy.
   A short-copy change (88315b4c) grew `ToArray` from 205 to 412 x64 bytes, or 478 with AVX2 and AVX-512
   disabled, while the x64 serialization caller's normalized listing stayed identical.
