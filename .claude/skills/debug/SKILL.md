@@ -3,7 +3,7 @@ name: debug
 description: "Finding the cause of a Nino failure - wrong or missing values, data that is written but not read back, a crash, access violation, SIGBUS or stack overflow, a test that fails on one CPU, runtime or CI job only, a flaky test - from the first symptom to a test that fails before the fix, with the switches that narrow it down and the causes met before. Use when a test or CI job fails, when a value reads back wrong, when the process ends, or when something fails only sometimes or only on one machine. Triggers: debug, crash, access violation, SIGBUS, SIGSEGV, segfault, stack overflow, flaky, wrong value, does not read back, data loss, reproduce, root cause, test failed, exception, corrupted, only on CI, 调试, 排查, 报错, 崩溃, 闪退, 读错, 读不回来, 丢数据, 为什么会错, 什么导致, 原因, 复现, 偶发, 测试失败."
 metadata:
   internal: true
-  triggers: "咋回事, 怎么回事, 什么原因, 为什么会慢, 栈溢出, 访问冲突, 定位问题, 根因, 只在, 挂了, 异常, 不稳定, 数据丢失, 路径还会错"
+  triggers: "咋回事, 怎么回事, 什么原因, 为什么会慢, 栈溢出, 访问冲突, 定位问题, 根因, 只在, 挂了, 异常, 不稳定, 数据丢失, 路径还会错, tests fail*, service index, test-packages"
 ---
 
 # Finding the cause
@@ -56,6 +56,7 @@ both sides are ours, a round trip agrees with itself: compare with the bytes .NE
 | Stale or foreign values after a rejected read | storage published before it was complete | `audit-security`, the poisoned fuzz targets |
 | Slower on x64, level on Arm64 | a value too many for the five registers x64 keeps across a call, a call per short list, a store read back wider | #587; `optimize` references/jit.md, listings through `rosetta.sh` |
 | Slower on one machine only | that CPU, a repeated payload the predictor learned, or noise | `benchmark`, before touching code |
+| Analyzer and code-fix tests fail on net8.0 only: "Unable to load the service index for source https://api.nuget.org" | they compile against a package kept in `$TMPDIR/test-packages`; macOS deletes old files there at night, read lately or not, and a sandbox cannot download it again | `TestReferences.cs`; copy `microsoft.netcore.app.ref` back from another `test-packages`, and run one such class before the whole suite |
 
 ## 4. Fix and prove
 
