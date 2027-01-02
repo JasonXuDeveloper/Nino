@@ -10,50 +10,54 @@ namespace Nino.Core
         where TKeyFormatter : struct, INinoFormatter<TKey>
         where TValueFormatter : struct, INinoFormatter<TValue>
     {
+        // String keys of a table that protects itself: a JIT-time constant.
+        private static bool GuardsKeys
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => HashTables.GuardsStrings && NinoKind<TKeyFormatter>.Strings;
+        }
+
         // One outlined entry for allocation and fill, and a short one for no pairs, which would enter the fill's frame
-        // for nothing. A rejected read leaves the caller's slot untouched.
+        // for nothing. Each returns the map instead of taking the slot's address: a rejected read leaves the caller's
+        // slot untouched, and a local slot stays in a register.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int ReadNewCursor(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
             int available)
         {
-            if (HashTables.GuardsStrings && NinoKind<TKeyFormatter>.Strings)
-            {
-                ref var map = ref Unsafe.As<Dictionary<TKey, TValue>, Dictionary<string, TValue>>(ref dictionary);
-                if (length == 0)
-                {
-                    map = NinoDictionary.CreateEmptyGuarded<TValue, TValueFormatter>();
-                    return 0;
-                }
-                return NinoKind<TKeyFormatter>.IsString
-                    ? NinoDictionary.ReadNewGuardedPairs<TValue, StringFormatter, TValueFormatter>(
-                        ref map, length, ref data, available)
-                    : NinoDictionary.ReadNewGuardedPairs<TValue, Utf8StringFormatter, TValueFormatter>(
-                        ref map, length, ref data, available);
-            }
             if (length == 0)
             {
-                dictionary = CreateEmpty();
+                dictionary = GuardsKeys
+                    ? Unsafe.As<Dictionary<TKey, TValue>>(NinoDictionary.CreateEmptyGuarded<TValue, TValueFormatter>())
+                    : CreateEmpty();
                 return 0;
             }
-            return ReadNewCursorEntries(ref dictionary, length, ref data, available);
+            int read;
+            if (!GuardsKeys)
+                dictionary = ReadNewCursorEntries(length, ref data, available, out read);
+            else
+                dictionary = Unsafe.As<Dictionary<TKey, TValue>>(NinoKind<TKeyFormatter>.IsString
+                    ? NinoDictionary.ReadNewGuardedPairs<TValue, StringFormatter, TValueFormatter>(
+                        length, ref data, available, out read)
+                    : NinoDictionary.ReadNewGuardedPairs<TValue, Utf8StringFormatter, TValueFormatter>(
+                        length, ref data, available, out read));
+            return read;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static Dictionary<TKey, TValue> CreateEmpty() => CreateWithCapacity(0);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadNewCursorEntries(ref Dictionary<TKey, TValue> dictionary, int length, ref byte data,
-            int available)
+        private static Dictionary<TKey, TValue> ReadNewCursorEntries(int length, ref byte data, int available,
+            out int read)
         {
             int capacity = Capacity(length, available);
             var created = CreateWithCapacity(capacity);
             // Create gave the new table the default comparer and reserved every entry on this path.
             // A seeded comparer or clamped capacity still needs the instance check.
-            int read = CanFill(created, length, capacity == length)
+            read = CanFill(created, length, capacity == length)
                 ? FillAndLinkCursorEntries(created, length, ref data, available)
                 : AddCursorEntries(created, length, ref data, available);
-            dictionary = created;
-            return read;
+            return created;
         }
 
         /// <summary>
@@ -65,7 +69,7 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int ReadCursor(Dictionary<TKey, TValue> dictionary, int length, ref byte data, int end)
         {
-            if (NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStrings)
+            if (GuardsKeys)
             {
                 var map = Unsafe.As<Dictionary<string, TValue>>(dictionary);
                 if (HashTables.CanRefillStringMap(map, length))

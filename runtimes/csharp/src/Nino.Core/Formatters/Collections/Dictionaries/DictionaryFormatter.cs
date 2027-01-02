@@ -90,7 +90,13 @@ namespace Nino.Core
                         ref Unsafe.As<TDictionary, Dictionary<TKey, TValue>>(ref value), length, ref reader.Peek(),
                         reader.Remaining));
                 else
-                    reader.UnsafeAdvance(ReadCursor(ref value, length, ref reader.Peek(), reader.Remaining, plain));
+                {
+                    // By value: a local slot whose address any call takes lies in memory on every path, also on
+                    // the short one of a new empty map.
+                    var map = ReadCursor(value, length, ref reader.Peek(), reader.Remaining, plain, out int read);
+                    value ??= map;
+                    reader.UnsafeAdvance(read);
+                }
                 return;
             }
 
@@ -98,12 +104,13 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int ReadCursor(scoped ref TDictionary value, int length, ref byte data, int available,
-            bool plain)
+        private static TDictionary ReadCursor(TDictionary value, int length, ref byte data, int available,
+            bool plain, out int read)
         {
             var reader = new Reader(MemoryMarshal.CreateReadOnlySpan(ref data, available));
             Fill(ref value, length, ref reader, plain);
-            return available - reader.Remaining;
+            read = available - reader.Remaining;
+            return value;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
