@@ -34,13 +34,17 @@ namespace Nino.Core
             else if (length != 0)
             {
 #if NET8_0_OR_GREATER
-                // Flat pairs (FormatterTraits.Flat) hand on a copy: a body reads them through a local reader, which any
-                // call that takes its address keeps on the stack, even one that never runs. Tests of types, which fold
-                // before the JIT looks for such calls; the field behind FormatterTraits.Flat folds only after that.
+                // Pairs of raw values and strings hand on a copy: their caller reads them through a local reader, which
+                // any call that takes its address keeps on the stack, even one that never runs (CursorPairs returned
+                // above). Raw keys, which a flat body reads (FormatterTraits.Flat), ask the types themselves: .NET 8
+                // folds a property's tests only after it has looked for such calls. String keys ask the property: in
+                // code shared over a class each test written out adds to the unoptimized frame of every nested map.
                 if (RawFormatter.IsMarked<TKey, TKeyFormatter>() &&
-                    (RawFormatter.IsMarked<TValue, TValueFormatter>() ||
-                     typeof(TValueFormatter) == typeof(StringFormatter) ||
-                     typeof(TValueFormatter) == typeof(Utf8StringFormatter)))
+                        (RawFormatter.IsMarked<TValue, TValueFormatter>() ||
+                         typeof(TValueFormatter) == typeof(StringFormatter) ||
+                         typeof(TValueFormatter) == typeof(Utf8StringFormatter)) ||
+                    !typeof(TKey).IsValueType &&
+                        NinoKind<TKeyFormatter>.RawOrStrings && NinoKind<TValueFormatter>.RawOrStrings)
                 {
                     Reader copy = default;
                     reader.CopyTo(ref copy);
@@ -163,9 +167,13 @@ namespace Nino.Core
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             public TDictionary Create(int length, ref Reader reader, out bool filled)
             {
-                // The key's kind first: other maps drop the call before it can keep a local reader on the stack (Read).
-                if (!typeof(TKey).IsValueType && _plain && !CursorPairs && NinoKind<TKeyFormatter>.Strings &&
-                    HashTables.GuardsStrings)
+                // The kinds of the key and the value first: other maps drop the call before it can keep a local reader
+                // on the stack (Read). Raw values and strings beside a string are CursorPairs.
+                if (!typeof(TKey).IsValueType &&
+#if NET8_0_OR_GREATER
+                    !NinoKind<TValueFormatter>.RawOrStrings &&
+#endif
+                    _plain && !CursorPairs && NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStrings)
                 {
                     filled = true;
                     return Unsafe.As<TDictionary>(ReadNewStringValues(length, ref reader));

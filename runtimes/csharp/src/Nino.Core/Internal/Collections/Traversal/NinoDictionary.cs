@@ -168,7 +168,15 @@ namespace Nino.Core
 
     internal static class NinoDictionary
     {
-        // A fresh string map can fill its private entries before linking the buckets.
+        // Out of line: inlined, the constructors took the inlining budget of every caller that reads a map. Closed over
+        // string keys as ReadNewGuardedPairs is, so the code is exact where the value is a value type.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static Dictionary<string, TValue> CreateEmptyGuarded<TValue, TValueFormatter>()
+            where TValueFormatter : struct, INinoFormatter<TValue> =>
+            NinoDictionary<string, TValue, StringFormatter, TValueFormatter>.CreateWithCapacity(0);
+
+        // A fresh string map can fill its private entries before linking the buckets. Never called for 0 pairs
+        // (ReadNewCursor).
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int ReadNewGuardedPairs<TValue, TKeyFormatter, TValueFormatter>(ref Dictionary<string, TValue> value,
             int length, ref byte data, int available)
@@ -177,14 +185,14 @@ namespace Nino.Core
         {
             int capacity = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.Capacity(length, available);
             var map = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.CreateWithCapacity(capacity);
-            int read = 0;
+            int read;
             if (HashTables.CanFillNewStringMap(length, capacity))
             {
                 read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
                     map, length, ref data, available);
                 HashTables.LinkStringMap(map, length);
             }
-            else if (length != 0)
+            else
                 read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.AddCursorEntries(
                     map, length, ref data, available);
             value = map;

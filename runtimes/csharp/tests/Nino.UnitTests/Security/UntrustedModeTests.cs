@@ -207,6 +207,9 @@ public static partial class SettingsProbes
         var set = NinoDeserializer.Deserialize<HashSet<long>>(NinoSerializer.Serialize(keys.ToHashSet()));
         var names = NinoDeserializer.Deserialize<Dictionary<string, int>>(
             NinoSerializer.Serialize(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 }));
+        // Empty, made by a path of its own: a server fills it with its clients' keys later.
+        var unnamed = NinoDeserializer.Deserialize<Dictionary<string, int>>(
+            NinoSerializer.Serialize(new Dictionary<string, int>()));
         var guids = NinoDeserializer.Deserialize<HashSet<Guid>>(NinoSerializer.Serialize(new HashSet<Guid> { Guid.Empty }));
         // Strings, read by the item loops: into tables with the seeded comparer too.
         var tags = NinoDeserializer.Deserialize<HashSet<string>>(
@@ -219,11 +222,12 @@ public static partial class SettingsProbes
             NinoSerializer.Serialize(new[] { "a", "bb" }.ToLookup(s => s.Length)));
         if (map.Count != keys.Length || keys.Any(k => map[k] != (int)k) || set.Count != keys.Length ||
             !keys.All(set.Contains) || names["b"] != 2 || !guids.Contains(Guid.Empty) || lookup[2].Single() != "bb" ||
-            tags.Count != 5 || !tags.Contains("e") || texts["b"] != "y")
+            tags.Count != 5 || !tags.Contains("e") || texts["b"] != "y" || unnamed.Count != 0)
             return "contents";
         if (ReferenceEquals(map.Comparer, EqualityComparer<long>.Default) ||
             ReferenceEquals(set.Comparer, EqualityComparer<long>.Default) ||
             ReferenceEquals(names.Comparer, EqualityComparer<string>.Default) ||
+            ReferenceEquals(unnamed.Comparer, EqualityComparer<string>.Default) ||
             ReferenceEquals(tags.Comparer, EqualityComparer<string>.Default) ||
             ReferenceEquals(texts.Comparer, EqualityComparer<string>.Default) ||
             ReferenceEquals(guids.Comparer, EqualityComparer<Guid>.Default))

@@ -23,7 +23,7 @@ namespace Nino.Core.CompilerServices
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] Serialize<T, TFormatter>(in T value) where TFormatter : struct, INinoFormatter<T> =>
-            NinoKind<TFormatter>.SizedWrite && NinoSized.Serialize<T, TFormatter>(value) is { } sized
+            NinoSized.Applies<T, TFormatter>() && NinoSized.Serialize<T, TFormatter>(value) is { } sized
                 ? sized
                 : NinoScratch.ToArray(value, default(DirectWriter<T, TFormatter>));
 
@@ -178,11 +178,31 @@ namespace Nino.Core.CompilerServices
         /// Writes a null class with a presence byte as a whole payload into <paramref name="buffer"/>: the byte alone,
         /// where a formatter's <see cref="INinoTopFormatter{T}.Write"/> finds the value null, without a writer (one
         /// created and flushed out of line took longer than v3's inlined null, 3.5 ns against 2.6 in
-        /// v4.0.0-rc.10's NullableTest.NinoSerializeNullableObject). Out of line: inlined, its reservation (and the
-        /// buffer's growth) nearly doubled every top-level call of such a class (SimpleClass's 88 to 161 bytes).
+        /// v4.0.0-rc.10's NullableTest.NinoSerializeNullableObject).
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteNull(NinoArrayBufferWriter buffer)
+        {
+            // Inlined, a null is a few instructions where its call alone took as many. The growth writes the byte as
+            // well: an array and an index kept over it, or the reference a reservation returns, take registers that
+            // the write of every value beside this null saves for its sake.
+            var bytes = buffer.Buffer;
+            int index = buffer.Index;
+            if ((uint)index < (uint)bytes.Length)
+            {
+                bytes[index] = NinoWire.Null;
+                buffer.Index = index + 1;
+            }
+            else
+                GrowAndWriteNull(buffer);
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void WriteNull(NinoArrayBufferWriter buffer) => buffer.Reserve(1) = NinoWire.Null;
+        private static void GrowAndWriteNull(NinoArrayBufferWriter buffer)
+        {
+            buffer.Grow(1);
+            WriteNull(buffer);
+        }
 
         /// <summary>
         /// Whether the payload <paramref name="data"/> is a null value (its presence byte 0), where a formatter's

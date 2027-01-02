@@ -448,10 +448,18 @@ namespace Nino.Core
         }
 
         /// <summary>
+        /// Whether <see cref="Serialize{T,TFormatter}"/> may apply: the formatter says so
+        /// (<see cref="NinoKind{TFormatter}.SizedWrite"/>), or the value is a block (a DateTimeOffset, a closed generic
+        /// struct: their formatters are not asked HasSizedWrite, and <see cref="NinoSerializer.GetFixedSize{T}"/> stays
+        /// -1 for them).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool Applies<T, TFormatter>() where TFormatter : struct, INinoFormatter<T> =>
+            NinoKind<TFormatter>.SizedWrite || NinoBlockCollections.FixedSize<T, TFormatter>() >= 0;
+
+        /// <summary>
         /// <paramref name="value"/> as a new array of exactly its bytes, written straight into it; null when its size is
-        /// not known up front. The same bytes as a writer writes. Only where
-        /// <see cref="NinoKind{TFormatter}.SizedWrite"/> or the value is a block
-        /// (<see cref="StructFormatter{T,TFormatter}.Sized"/>).
+        /// not known up front. The same bytes as a writer writes. Only where <see cref="Applies{T,TFormatter}"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] Serialize<T, TFormatter>(T value) where TFormatter : struct, INinoFormatter<T>
@@ -756,11 +764,9 @@ namespace Nino.Core
         internal override INinoRawArrayFormatter RawArray =>
             default(TFormatter) is INinoRawArrayFormatter raw && raw.ElementSize != 0 ? raw : null;
 
-        // A block too: DateTimeOffset, a closed generic struct (their formatters are not asked HasSizedWrite, and
-        // NinoSerializer.GetFixedSize, which FixedSize answers, stays -1 for them). Asked once: in code shared over a
-        // class .NET 8 does not inline a property that calls a generic method, a call for every tuple with a string.
-        private static readonly bool IsSized =
-            NinoKind<TFormatter>.SizedWrite || NinoBlockCollections.FixedSize<T, TFormatter>() >= 0;
+        // Asked once: in code shared over a class .NET 8 does not inline a property that calls a generic method, a call
+        // for every tuple with a string.
+        private static readonly bool IsSized = NinoSized.Applies<T, TFormatter>();
 
         internal override bool Sized => IsSized;
 
