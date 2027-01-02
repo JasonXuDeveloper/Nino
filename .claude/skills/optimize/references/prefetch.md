@@ -145,9 +145,10 @@ prefetch again anywhere.
   Share the 16-element driver between flat classes, eligible dispatch, existing-object reads and gathered
   chunks. Estimate a gathered source by its total count, then bound all loads by the filled prefix.
   For a dictionary or set, follow the entry stride from the value, preserving the original key
-  writer. Leave sparse entries and linked and tree walks alone. The ordinal loop already stages
-  32 headers and shares the 4,096-element floor with dispatch lookahead. Keep the actual threshold
-  above that floor when the cache budget requires it. Two stages for elements with reference
+  writer. Leave sparse entries and linked and tree walks alone. A polymorphic base's runs start at
+  4,096 elements, above that where the cache budget requires it (`NinoKind.DispatchPrefetchThreshold`);
+  the loop of a wide base looks one element ahead besides, at any length ([dispatch.md](dispatch.md),
+  "Branches in mixed write runs"). Two stages for elements with reference
   members: at i prefetch element i+2D, at i+D prefetch its members' targets. A prefetch on
   every element cost 14-15 % on 1,000 cached objects, and a large-collection branch that needed a runtime generic
   lookup spilled the caller (Shapes 1 to 7 stack accesses). Platforms: .NET x64 `Sse.Prefetch0`; .NET Arm64 has no

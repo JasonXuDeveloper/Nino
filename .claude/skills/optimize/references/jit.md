@@ -214,6 +214,16 @@ where that is so, and its x64 sizes are listings, not throughput.
   does inline it, so nothing but .NET 8 shows the loss. Evidence (claude/node-walks, .NET 8, over the time before #634):
   1,000 strings of a `LinkedList` 1.41 with the items picked in the loop, .78 so, `<int, string>` pairs of a
   `ConcurrentDictionary` 1.25 and .53; on .NET 11 one string .41 and .36, 1,000 .76 and .74.
+- **On .NET 8 put a test of the class into the compiled method itself, or behind a member generic over the formatter
+  alone** (`NinoItems.TryWriteRun`, `NinoKind<TFormatter>.Raw`). Why: it inlines no method whose code names the class
+  that its own code is shared over, `typeof(T).IsValueType` and `IsReferenceOrContainsReferences<T>()` included, so a
+  helper that only returns a constant is a look-up and a call there. .NET 11 inlines them all. Evidence (claude/polymorphic-ahead, local M4, .NET 8, a row of
+  one element, instructions: three or more such helpers in front of its write, the tests in the method, before both):
+  `(Base, int)` 596 (1.22 of the cycles), 505, 499; `(int, Sealed)` 587, 517, 506; `(Base, string)` 569, 522, 515.
+  The same intrinsic in front of a branch of `NinoItems.WriteValues` left that a call: `(Base, string)` 723 for 695
+  with the field `Raw` in its place, `(Base, Base)` 771 for 748. With that, one method writes rows and sparse runs;
+  before, two copies of its tests looked cheaper. Count with an exact caller too: a probe that is generic over a class
+  is shared code itself, and hid the writer kept in memory of "The caller's `ref Writer` is such an address" below.
 - **Call a generic method of an interface from the out-of-line loop itself, never from a helper that is to be inlined
   into it** (`INinoFixedItem.Write<TWalk>` in `NinoNodes.WriteFixed`). Why: .NET 8 inlines no method whose code makes
   such a call, on an exact struct and marked `AggressiveInlining` too (its inlining events say "generic virtual"), while
@@ -387,6 +397,10 @@ where that is so, and its x64 sizes are listings, not throughput.
   `SimpleClass`'s top-level writer through its `Dictionary<int,string>` member before the kind test folded.
   Giving that fallback a full state copy restored Arm64 Tier1 stack accesses from 181 to 24 in
   `__SerializeTop` and from 184 to 22 in `__WriteTop`.
+  A copy pays only where no other call takes the address, and every call pays for it: with a writer of its own,
+  `NinoItems.WriteMixed` of two structs left one `(int?, int)` at 278 instructions on .NET 8 (248 without the call,
+  300 with it), whose top-level write hands the address to two more calls, and a row of 8 took 42 more (.NET 11: 34;
+  M4, dropped on claude/polymorphic-ahead: the run does not take that loop there at all now).
   A body that reads through a local reader needs the same for every call left out of line, even one that never runs
   there: the JIT marks the address before it folds a property whose body has `||`, or a `static readonly` read
   through an inlined method. Give the call a copy (`CopyTo` both ways), or write its test out in the `if` ("Tests that
@@ -680,6 +694,10 @@ where that is so, and its x64 sizes are listings, not throughput.
   statics at every use. Put `!RuntimeHelpers.IsReferenceOrContainsReferences<T>()` in front of it, both in the branch
   itself and not in a property: what a property answers is known once it is inlined, and by then the arm not taken was
   inlined too (222 inlined calls in the link of a set, 93 with the fields).
+  Where an inlined helper asks it so that Native AOT has a constant too (`NinoRuns.KeyOf`), ask under
+  `#if NET10_0_OR_GREATER` and let .NET 8 read the field: there each test of the answer was a call, three for a row.
+  Evidence (claude/polymorphic-ahead, local M4, .NET 8, instructions an element): four `(Base, int)` read 388 -> 357,
+  one entry of a `Dictionary<int, Base>` read 1,349 -> 1,119 and written 789 -> 586.
 - Give a loop that small collections skip no small BCL method to call: .NET compiles what the first calls skipped as
   cold, for good, and in cold code `double.GetHashCode` and `double.Equals` stay calls. Evidence (#587, M4, .NET 11,
   main's cycles over ours, new; in place): `HashSet<double>` linked two values at a time read 32 to 1,000 values at
@@ -739,6 +757,18 @@ where that is so, and its x64 sizes are listings, not throughput.
   (M4, .NET 8, a new `decimal?`, a type the test rules out): `NullableWords<T>.Applies` as a property over the sizes
   61.4 → 67.5 instructions and 9.1-9.4 → 11.3 cycles, as a field 61.5 and 9.15; .NET 10 ran 3 to 4 instructions more
   without losing cycles, .NET 11 none. Time such a test on .NET 8 and 10 with the types it rules out.
+  A dead arm spends the inlining budget too, and what is then left a call is the code that runs, the last in the
+  method: for one `(int?, Base)` .NET 8 inlined 493 calls into `NinoItems.TryWriteRun`, most of them the loop of a key
+  that type has not, and called `WriteValues`. Instructions with the test behind an inlined call, with the key's field
+  in the `if`, and before there was an arm: 553, 493, 491 (.NET 11: 317, 282, 277; M4, claude/polymorphic-ahead).
+  The arm of the cursor form had the same cost for two values: a `Dictionary<int, (int?, int)>` 390 with its test a
+  call, 354 with a field over the two formatters in front (`NinoItems.Formatters.HaveItem`). Such a field does not replace
+  the tests of the classes: without them `(Base, string)` paid the look-up and the call again, 754 for 699.
+  So count a shared loop that takes a new type on .NET 8 too, in rows of 3 and 8: at 1,000 elements and on .NET 11 it
+  shows less or nothing. Evidence (reads through `NinoItems.ReadMixed`, instructions an element, .NET 8: the common
+  loop before, the pairs' loop with its tests in `bool` locals and a property, then as fields in each `if`): eight
+  `(Sealed, int)` 398, 464-475, 356 (at 1,024: 332, 369, 275); eight `(int?, int)` 72, 190, 75, so two values without
+  a reference stay in the common loop (`NinoItems.HasReadRun`).
 - Read a generic class's `static readonly` on the path every call takes, not only in an arm that may run for the first
   time after Tier1. Why: the JIT folds the field and drops the class-init check only if the class is initialized when
   it compiles the method, and it never compiles a Tier1 method again: the arm keeps a helper call and a load per static
@@ -840,6 +870,12 @@ where that is so, and its x64 sizes are listings, not throughput.
   `FixedBytes == WriteSpace`, two inlined getters of one struct, and the arm that never ran kept the whole writer in
   memory: `BclArray32`'s caller had 887 bytes, 64 stack accesses and 8 calls on x64. With the marker in the `if`
   (`typeof(INinoFixedBody).IsAssignableFrom(typeof(TLayout))`, which folds while it is imported) it had 525, 9 and 6.
+  An arm that runs only for longer runs costs a lone value as much, so a loop behind a call has to pay for the types it
+  takes at 1, 3 and 8 elements too: `NinoItems.WriteMixed(..., ref writer)` took one `(int?, int)` on .NET 8 from 248 to
+  300 instructions and three from 99 to 122 each, its caller from 8 to 78 stack accesses, and 1,000 ran no faster
+  (29.7 and 30.8 instructions). Two values without a reference therefore stay in the common loop before .NET 10
+  (`NinoItems.HasRunLoop`); on .NET 11, where 1,000 take 0.45 of the cycles, one costs 1 % more instructions (M4,
+  claude/polymorphic-ahead).
 - Decide "copy memory" against "convert" by a `static readonly` computed before Tier1 (`NinoLayout<T>.IsCanonical`,
   `CopiesAsIs`, `HasPadding`, `Size`), so the common platform (64-bit CoreCLR) pays nothing and every other one adapts
   to it (the owner's rule: 32-bit adapts to 64-bit, never the reverse). Prove it with JitDisasm of a scratch program
@@ -920,7 +956,13 @@ where that is so, and its x64 sizes are listings, not throughput.
   down. A `fixed` (a pinned slot) is such a local too: two stack stores where it is used and frame zeroing in the
   prolog of every call, so keep it in the paths that need it and out of an entry other paths share (the AVX-512
   string writer: a masked helper inside the shared out-of-line entry made 32-63-char writes 1.15 times as long;
-  [vectors-strings.md](vectors-strings.md#narrowing-writes)).
+  [vectors-strings.md](vectors-strings.md#narrowing-writes)). Make the rare call's arguments behind the fast path, and
+  write what only you know into the `if` as a `typeof` test, or the arms it rules out are compiled too. Evidence:
+  `NinoItems.ReadMixed` for new `(string, SealedClass)` pairs on x64, 893 bytes with 30 stack accesses before it had a
+  path for readers too deep for the loop. That path inlined: 3,050 bytes, 113, a frame of 216 bytes instead of 56 and
+  96 of them zeroed for every run. As a call chosen by the depth alone: 1,005, 42 and 24 bytes zeroed, because the
+  loops for existing elements took the run's address for a reader that never gets there. With the `typeof` in the
+  `if`: 911, 32, nothing zeroed (claude/polymorphic-ahead).
 - A smaller listing is not a faster one: measure. Reading TimeZoneInfo's two strings through one out-of-line helper
   with two `out` strings cut the listing but put both on the stack: 7.5 to 12.8 % slower on runners. A constant
   parameter at each call site (`share: false`) let the inliner drop the dead branch per caller instead, with the

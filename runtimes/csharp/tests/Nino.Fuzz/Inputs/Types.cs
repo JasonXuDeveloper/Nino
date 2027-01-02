@@ -250,6 +250,7 @@ namespace Nino.Fuzz
     [NinoType] public sealed class RunItem { public int X; public long Y; }
     [NinoType] public class RunOpenItem { public int X; public long Y; }
     [NinoType] public sealed class RunOpenItemSub : RunOpenItem { public string S; }
+    [NinoType] public class RunOpenAlone { public int X; public string S; }
 
     [NinoType]
     public sealed class Runs
@@ -257,6 +258,11 @@ namespace Nino.Fuzz
         public CopyShape[] Shapes; public RunBox<int>[] Ints; public List<RunBox<(int, long)>> Tuples;
         public RunBox<(int, string)>[] Texts; public RunBox<(RunItem, int)>[] Sealeds;
         public List<RunBox<(RunOpenItem, int)>> Opens; public RunBox<DateTime>[] Dates;
+        // Two items, one of them polymorphic, or a flat class: sealed, which leaves the run for null data over a held
+        // object, or not, with no subtype, whose run loop writes no keys.
+        public (CopyShape, int)[] ShapesFirst; public List<(CopyShape, string)> ShapesNamed;
+        public KeyValuePair<RunBox<int>, int>[] BoxesFirst; public (int, FlatSealed)[] SealedLast;
+        public List<(FlatSealed, string)> SealedFirst; public (RunOpenAlone, int)[] OpensFirst;
     }
 
     [NinoType]

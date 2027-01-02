@@ -38,6 +38,7 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "617的问题加到unit test了吗，是什么导致的，怎么修呢": "debug",
     "为什么还会慢？为什么路径还会错？没看明白": "debug",
     "the conformance job crashes with SIGBUS on arm64": "debug",
+    "205 tests failed on net8.0: Unable to load the service index for source https://api.nuget.org": "debug",
     "three Rust cases of cargo bench got slower on the runners": "optimize-runtimes",
     "The nesting count and the small calls in Rust, Go and TypeScript: free where they can be": "optimize-runtimes",
     "Reader::enter_struct counts up and down in memory, give it the writer's form": "optimize-runtimes",

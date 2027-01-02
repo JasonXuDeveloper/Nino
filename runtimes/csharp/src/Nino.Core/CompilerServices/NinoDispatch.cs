@@ -43,7 +43,8 @@ namespace Nino.Core.CompilerServices
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoMappedCases
     {
-        /// <inheritdoc cref="INinoWriteCases.WriteSpace"/>
+        /// <summary>The bytes free at the cursor that a case needs to begin with. One the table copies
+        /// (<see cref="NinoDispatch.EncodeCopyPlan{TField}"/>) needs all of its bytes, the type id included.</summary>
         int WriteSpace { get; }
 
         /// <summary>
@@ -98,6 +99,25 @@ namespace Nino.Core.CompilerServices
                 internal nint Handle;
                 internal int Body;
                 internal int Id;
+
+                /// <summary>The body and, above it, the id.</summary>
+                internal ulong Known
+                {
+                    // One load, not aligned on 32-bit platforms.
+                    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                    get => BitConverter.IsLittleEndian
+                        ? Unsafe.ReadUnaligned<ulong>(ref Unsafe.As<int, byte>(ref Body))
+                        : (uint)Body | ((ulong)(uint)Id << 32);
+                }
+            }
+
+            /// <summary>The hash of a table's entries, kept where one more entry would be in front of them: a loop then
+            /// needs one address for a whole lookup.</summary>
+            [StructLayout(LayoutKind.Sequential, Size = Entry.Size)]
+            private struct Hash
+            {
+                internal ulong Multiplier;
+                internal nint Mask;
             }
 
 #if NET8_0_OR_GREATER && !ENABLE_IL2CPP
@@ -111,9 +131,6 @@ namespace Nino.Core.CompilerServices
 
             private readonly Entry[] _entries;
             private readonly Entry[] _cases;
-            private readonly ulong _multiplier;
-            private readonly nint _mask;
-            private readonly bool _probes;
             internal readonly int UniformPlan;
             internal readonly bool OverlappingWords;
             internal readonly bool HasCopyPlans;
@@ -139,7 +156,7 @@ namespace Nino.Core.CompilerServices
 
                 // The table owns only handles of types already named by the generated owner.
                 // In particular, no miss can publish a handle for a plugin.
-                var entries = new Entry[capacity];
+                var entries = new Entry[1 + capacity];
                 var known = new Entry[cases.Length];
                 int uniformPlan = cases.Length != 0 && cases[0].Body < 0 ? cases[0].Body : 0;
                 bool overlap = false, otherWidth = false;
@@ -168,7 +185,7 @@ namespace Nino.Core.CompilerServices
                     if (size != 0)
                     {
                         capacity *= 2;
-                        entries = new Entry[capacity];
+                        entries = new Entry[1 + capacity];
                         multiplier = FirstMultiplier;
                     }
                     for (int attempt = 0; attempt < PerfectHashAttempts; attempt++)
@@ -189,17 +206,15 @@ namespace Nino.Core.CompilerServices
                     foreach (var entry in known)
                     {
                         nint slot = Slot(entry.Handle, multiplier, mask);
-                        while (entries[slot / Entry.Size].Handle != 0)
+                        while (entries[1 + slot / Entry.Size].Handle != 0)
                             slot = (slot + Entry.Size) & mask;
-                        entries[slot / Entry.Size] = entry;
+                        entries[1 + slot / Entry.Size] = entry;
                     }
                 }
 
+                HashOf(ref First(entries)) = new Hash { Multiplier = multiplier, Mask = Mask(entries) };
                 _entries = entries;
                 _cases = preferOrdinals ? BuildOrdinals(entries, known, multiplier) : entries;
-                _multiplier = multiplier;
-                _mask = Mask(entries);
-                _probes = !placed;
                 UniformPlan = uniformPlan;
                 OverlappingWords = overlap && !otherWidth;
                 HasCopyPlans = overlap || otherWidth;
@@ -215,9 +230,9 @@ namespace Nino.Core.CompilerServices
                 {
                     nint handle = known[i].Handle;
                     nint slot = Slot(handle, multiplier, mask);
-                    while (entries[slot / Entry.Size].Handle != handle)
+                    while (entries[1 + slot / Entry.Size].Handle != handle)
                         slot = (slot + Entry.Size) & mask;
-                    ordinals[slot / Entry.Size].Body = i + 1;
+                    ordinals[1 + slot / Entry.Size].Body = i + 1;
                 }
                 return ordinals;
             }
@@ -227,7 +242,7 @@ namespace Nino.Core.CompilerServices
                 nint mask = Mask(entries);
                 foreach (var entry in known)
                 {
-                    nint slot = Slot(entry.Handle, multiplier, mask) / Entry.Size;
+                    nint slot = 1 + Slot(entry.Handle, multiplier, mask) / Entry.Size;
                     if (entries[slot].Handle != 0)
                         return false;
                     entries[slot] = entry;
@@ -236,7 +251,7 @@ namespace Nino.Core.CompilerServices
             }
 
             // The offsets of the entries are the multiples of their size up to this one.
-            private static nint Mask(Entry[] entries) => (nint)(entries.Length - 1) * Entry.Size;
+            private static nint Mask(Entry[] entries) => (nint)(entries.Length - 2) * Entry.Size;
 
             // The offset of the entry a handle hashes to. The mask is one of offsets and the shift a constant: with a
             // shift by the table's size each lookup took a register, a masked shift count and a scaling more.
@@ -244,51 +259,55 @@ namespace Nino.Core.CompilerServices
             internal static nint Slot(nint handle, ulong multiplier, nint mask) =>
                 (nint)(unchecked((ulong)(nuint)handle * multiplier) >> 32) & mask;
 
-            /// <summary>Returns the body and id of a non-null value, or zeroes on an exact-type miss.</summary>
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public (int Body, int Id) Find(object value) => Find(ref First(_cases), HandleOf(value));
-
-            /// <summary>As <see cref="Find(object)"/>, a copy's plan where the type has one.</summary>
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal (int Body, int Id) FindPlan(object value) => Find(ref First(_entries), HandleOf(value));
-
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal (int Body, int Id) Find(ref Entry first, nint handle)
+            /// <summary>Returns the body and id of a value, or zeroes for null and on an exact-type miss.</summary>
+            public (int Body, int Id) Find(object value)
             {
-                nint slot = Slot(handle, _multiplier, _mask);
-                ref var entry = ref Unsafe.AddByteOffset(ref first, slot);
-                if (entry.Handle == handle)
-                    return (entry.Body, entry.Id);
-                if (_probes && entry.Handle != 0)
-                    return FindProbed(ref first, handle, slot, _mask);
-                return default;
+                ulong known = Known(value);
+                return ((int)known, (int)(known >> 32));
             }
 
-            /// <summary>The slots of the entries of <paramref name="count"/> values, for
-            /// <see cref="BodyAt"/>.</summary>
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            internal void FindSlots(ref byte item, nint stride, int count, ref int slots)
+            /// <summary>What the map knows of a value's type (<see cref="Entry.Known"/>), zero for null and on a miss. In
+            /// one register: as a pair it went through the stack, and the jump to the body waited for it.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal ulong Known(object value) => Known(ref Cases(), value);
+
+            /// <summary>As <see cref="Known(object)"/>, a copy's plan where the type has one.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal ulong KnownPlan(object value) => Known(ref Plans(), value);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static ulong Known(ref Entry first, object value) =>
+                value != null && TryFindSlot(ref first, HandleOf(value), out nint slot)
+                    ? Unsafe.AddByteOffset(ref first, slot).Known
+                    : 0;
+
+            /// <summary>The entry of <see cref="Cases"/> the type of a value hashes to, for
+            /// <see cref="Known(ref Entry, object, ref Entry)"/>: that of another type for one the map does not have, any
+            /// for null.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static ref Entry Guess(ref Entry first, object value)
             {
-                ulong multiplier = _multiplier;
-                nint mask = _mask;
-                for (int i = 0; i < count; i++, item = ref Unsafe.Add(ref item, stride))
+                // Only where a handle is one load: elsewhere it is looked up with calls, and once a value is enough.
+                if (!UsesObjectHeader || value == null)
+                    return ref first;
+                ref Hash hash = ref HashOf(ref first);
+                return ref Unsafe.AddByteOffset(ref first, Slot(CheckedHeader(value), hash.Multiplier, hash.Mask));
+            }
+
+            /// <summary>As <see cref="Known(object)"/> for a value, not null, whose entry in <see cref="Cases"/> may be
+            /// <paramref name="guess"/>.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static ulong Known(ref Entry first, object value, ref Entry guess)
+            {
+                if (UsesObjectHeader)
                 {
-                    object value = NinoRun.Value<object>(ref item);
-                    Unsafe.Add(ref slots, i) = (int)Slot(value == null ? 0 : CheckedHeader(value), multiplier, mask);
+                    nint handle = guess.Handle;
+                    ulong known = guess.Known;
+                    if (handle == CheckedHeader(value))
+                        return known;
                 }
+                return Known(ref first, value);
             }
-
-            /// <summary>The ordinal of the body of <paramref name="value"/>, whose entry is at <paramref name="slot"/>
-            /// unless it probed or a callback or another thread has replaced the value since.</summary>
-            [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal int BodyAt(int slot, object value)
-            {
-                ref var entry = ref Unsafe.AddByteOffset(ref First(_cases), (nint)(uint)slot);
-                return entry.Handle == CheckedHeader(value) ? entry.Body : FindBody(value);
-            }
-
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            private int FindBody(object value) => Find(value).Body;
 
             /// <summary>
             /// Writes the ids and the words of up to <paramref name="count"/> values and returns how many it left:
@@ -298,9 +317,9 @@ namespace Nino.Core.CompilerServices
             [MethodImpl(MethodImplOptions.NoInlining)]
             internal int WriteWordBlock(ref byte item, nint stride, int count, ref byte destination, nint offset)
             {
-                ref var first = ref First(_entries);
-                ulong multiplier = _multiplier;
-                nint mask = _mask;
+                ref var first = ref Plans();
+                ulong multiplier = HashOf(ref first).Multiplier;
+                nint mask = HashOf(ref first).Mask;
                 for (; count >= 2; count -= 2)
                 {
                     if (!TryWriteWord(ref item, ref first, multiplier, mask, ref destination, offset))
@@ -341,9 +360,9 @@ namespace Nino.Core.CompilerServices
             internal int WriteCopyBlock<TWidth>(ref byte item, nint stride, int count, ref Writer writer)
                 where TWidth : struct
             {
-                ref var first = ref First(_entries);
-                ulong multiplier = _multiplier;
-                nint mask = _mask;
+                ref var first = ref Plans();
+                ulong multiplier = HashOf(ref first).Multiplier;
+                nint mask = HashOf(ref first).Mask;
                 var cursor = new NinoWriteCursor(ref writer);
                 ref byte destination = ref cursor.Peek(out int available);
                 int room = available;
@@ -360,16 +379,9 @@ namespace Nino.Core.CompilerServices
                         continue;
                     }
 
-                    nint handle = HandleOf(value);
-                    nint slot = Slot(handle, multiplier, mask);
+                    if (!TryFindSlot(ref first, HandleOf(value), multiplier, mask, out nint slot))
+                        break;
                     ref var entry = ref Unsafe.AddByteOffset(ref first, slot);
-                    if (entry.Handle != handle)
-                    {
-                        slot = Probe(ref first, handle, slot, mask);
-                        if (slot < 0)
-                            break;
-                        entry = ref Unsafe.AddByteOffset(ref first, slot);
-                    }
                     int plan = entry.Body;
                     int width = CopyWidth(plan);
                     if (plan >= 0 || room < width)
@@ -386,37 +398,41 @@ namespace Nino.Core.CompilerServices
                 return count;
             }
 
-            /// <summary>The entries with the plans of the copies, for a loop that keeps them in a register.</summary>
+            /// <summary>The entries of the types, for a loop that keeps their address in a register.</summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal ref Entry Cases() => ref First(_cases);
+
+            /// <summary>As <see cref="Cases"/>, with the plan of each type that has one.</summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal ref Entry Plans() => ref First(_entries);
 
-            /// <summary>Finds the slot of an exact type among <see cref="Plans"/>. It probes in place, where
-            /// <see cref="Find(ref Entry, nint)"/> calls, for a loop that is to have no call.</summary>
+            /// <summary>Finds the slot of an exact type in <see cref="Cases"/> or <see cref="Plans"/>.</summary>
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal bool TryFindSlot(ref Entry first, nint handle, out nint slot)
+            internal static bool TryFindSlot(ref Entry first, nint handle, out nint slot) =>
+                TryFindSlot(ref first, handle, HashOf(ref first).Multiplier, HashOf(ref first).Mask, out slot);
+
+            // Every lookup but that of a word's loop. It probes in place: a loop with a call in it, even one never taken,
+            // keeps its values in the registers a call leaves, and the rest on the stack.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static bool TryFindSlot(ref Entry first, nint handle, ulong multiplier, nint mask, out nint slot)
             {
-                slot = Slot(handle, _multiplier, _mask);
+                slot = Slot(handle, multiplier, mask);
                 if (Unsafe.AddByteOffset(ref first, slot).Handle == handle)
                     return true;
-                slot = Probe(ref first, handle, slot, _mask);
+                slot = Probe(ref first, handle, slot, mask);
                 return slot >= 0;
             }
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            private static ref Entry First(Entry[] entries) => ref NinoUnsafe.GetArrayDataReference(entries);
-
-            [MethodImpl(MethodImplOptions.NoInlining)]
-            private static (int Body, int Id) FindProbed(ref Entry first, nint handle, nint slot, nint mask)
-            {
-                slot = Probe(ref first, handle, slot, mask);
-                if (slot < 0)
-                    return default;
-                ref var entry = ref Unsafe.AddByteOffset(ref first, slot);
-                return (entry.Body, entry.Id);
-            }
+            private static ref Entry First(Entry[] entries) =>
+                ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(entries), 1);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            internal static nint Probe(ref Entry first, nint handle, nint slot, nint mask)
+            private static ref Hash HashOf(ref Entry first) =>
+                ref Unsafe.As<Entry, Hash>(ref Unsafe.Subtract(ref first, 1));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            private static nint Probe(ref Entry first, nint handle, nint slot, nint mask)
             {
                 while (true)
                 {

@@ -66,7 +66,7 @@ namespace Nino.Fuzz
             Untrusted(Make("FlatUntrusted", "Untrusted mode's checks of a flat class's DateTime, decimal, NinoNullable and bool members, in runs and alone", Samples.Flat)),
             Make("Cursor", "classes read through a local reader: runs of them (raw members, a list, NinoNullable members), bodies around maps; other maps, sets of structs", Samples.Cursor),
             Untrusted(Make("CursorUntrusted", "Untrusted mode's checks of values read through a local reader: a map's DateTimes one by one, NinoNullable and int? members", Samples.Cursor)),
-            Make("Runs", "runs of polymorphic elements: long runs of one type and of every type of a hierarchy; closed types of a generic base over an int, a DateTime and tuples of raw values, a string and classes; subtypes that are not sealed and hold runs", Samples.Runs),
+            Make("Runs", "runs of polymorphic elements: long runs of one type and of every type of a hierarchy; closed types of a generic base over an int, a DateTime and tuples of raw values, a string and classes; subtypes that are not sealed and hold runs; tuples and pairs of two with such an element or a flat class", Samples.Runs),
             Untrusted(Make("RunsUntrusted", "Untrusted mode's checks of the values in runs of polymorphic elements", Samples.Runs)),
             Make("Node", "deep nesting: a positional chain 300 deep", () => Samples.Chain(300)),
             Make("VNode", "deep nesting: a version-tolerant chain", () => Samples.VChain(300)),

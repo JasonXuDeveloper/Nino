@@ -94,7 +94,7 @@ namespace Nino.Core.CompilerServices
                     object existing = NinoRun.Value<object>(ref slot);
                     if (existing == null)
                         break;
-                    if (!table.TryFindSlot(ref first, CheckedHeader(existing), out nint at))
+                    if (!WriteMap.TryFindSlot(ref first, CheckedHeader(existing), out nint at))
                         break;
                     ref var entry = ref Unsafe.AddByteOffset(ref first, at);
                     // Every entry of a read table is a proved copy (ReadMap), so a hit needs no test of its plan.

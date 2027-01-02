@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
@@ -273,33 +275,230 @@ namespace Nino.UnitTests
 
             static void Check<T>(T[] run) where T : class
             {
-                Grow(run);
-                Grow(run.ToHashSet());
-                Grow(new LinkedList<T>(run));
-                Grow(run.Select((value, i) => (i, value)).ToDictionary(p => p.i, p => p.value));
-                Grow(run.Select((value, i) => (i, value)).ToDictionary(p => "key" + p.i, p => p.value));
-                Grow(new SortedDictionary<int, T>(run.Select((value, i) => (i, value)).ToDictionary(p => p.i, p => p.value)));
+                GrowsAtEveryByte(run);
+                GrowsAtEveryByte(run.ToHashSet());
+                GrowsAtEveryByte(new LinkedList<T>(run));
+                GrowsAtEveryByte(run.Select((value, i) => (i, value)).ToDictionary(p => p.i, p => p.value));
+                GrowsAtEveryByte(run.Select((value, i) => (i, value)).ToDictionary(p => "key" + p.i, p => p.value));
+                GrowsAtEveryByte(new SortedDictionary<int, T>(run.Select((value, i) => (i, value)).ToDictionary(p => p.i, p => p.value)));
+            }
+        }
+
+        /// <summary>Writes <paramref name="value"/> with a first window that ends after each of its bytes in turn:
+        /// always the bytes <paramref name="expected"/>, or those of a plain write.</summary>
+        private static void GrowsAtEveryByte<T>(T value, byte[] expected = null)
+        {
+            expected ??= NinoSerializer.Serialize(value);
+            var pool = new OnRentPool();
+            for (int size = 1; size <= expected.Length; size++)
+            {
+                using var buffer = new NinoArrayBufferWriter(size, pool);
+                NinoSerializer.Serialize(value, buffer);
+                Assert.IsTrue(buffer.WrittenSpan.SequenceEqual(expected), $"{typeof(T)}, {size} bytes");
+            }
+        }
+
+        [TestMethod]
+        public void MappedRunsStepOverEveryFreeEntry()
+        {
+            // Copies, bodies of other kinds and a null between them. The loop looks for the next entry in use while it
+            // writes this one: none in front, none behind, several in a row, one left, none at all.
+            Check(NarrowRun(40, every: 1).Skip(12).Take(12).ToArray());
+            Check(MixedRun(40, every: 1).Skip(12).Take(12).ToArray());
+
+            static void Check<T>(T[] values) where T : class
+            {
+                int last = values.Length - 1;
+                foreach (var free in new Func<int, bool>[]
+                {
+                    i => i == 0, i => i == last, i => i % 2 == 0, i => i % 2 == 1, i => i is 1 or 2 or 3 or 7 or 8,
+                    i => i != 0, i => i != last, i => i != 8, _ => true
+                })
+                {
+                    var set = new HashSet<T>(values, ByReference<T>.Instance);
+                    set.RemoveWhere(value => free(Array.FindIndex(values, other => ReferenceEquals(other, value))));
+                    Assert.AreEqual(Enumerable.Range(0, values.Length).Count(i => !free(i)), set.Count);
+                    GrowsAtEveryByte(set, Elements(set, set.Count));
+                    Keyed(values, free, i => i);
+                    Keyed(values, free, i => (long)i << 40);
+                    Keyed(values, free, i => "key" + i);
+                    Keyed(values, free, i => new Guid(i, 1, 2, new byte[8]));
+                }
             }
 
-            // ElementsMatch holds the bytes; here the first window ends after each of them in turn.
-            static void Grow<T>(T value)
+            static void Keyed<TKey, T>(T[] values, Func<int, bool> free, Func<int, TKey> key) where T : class
             {
-                byte[] expected = NinoSerializer.Serialize(value);
-                var pool = new OnRentPool();
-                for (int size = 1; size <= expected.Length; size++)
+                var dictionary = new Dictionary<TKey, T>();
+                for (int i = 0; i < values.Length; i++)
+                    dictionary.Add(key(i), values[i]);
+                for (int i = 0; i < values.Length; i++)
                 {
-                    using var buffer = new NinoArrayBufferWriter(size, pool);
-                    NinoSerializer.Serialize(value, buffer);
-                    Assert.IsTrue(buffer.WrittenSpan.SequenceEqual(expected), $"{typeof(T)}, {size} bytes");
+                    if (free(i))
+                        Assert.IsTrue(dictionary.Remove(key(i)));
                 }
+                GrowsAtEveryByte(dictionary, Pairs(dictionary));
+            }
+        }
+
+        [TestMethod]
+        public void AMappedRunWritesTheObjectInTheSlotWhateverTypeWasFoundAhead()
+        {
+            // The loop finds the type of the next value before it writes this one. Here the buffer grows in between, for
+            // some of its first sizes, and the pool replaces that value: the loop writes the old object or the new one,
+            // never one of them by the type of the other.
+            var kinds = new MixedRoot[]
+            {
+                new Mixed84 { Id = 1, T = 84 }, new Mixed5 { Id = 2, A = 5 }, new MixedText0 { Id = 3, S = "text" },
+                new MixedInts { Id = 4, A = new[] { 1, 2, 3 } }, null
+            };
+            foreach (var before in kinds)
+            {
+                foreach (var after in kinds.Where(kind => kind != before))
+                {
+                    var values = new[] { new MixedText0 { S = "grows" }, before, new MixedText1 { S = "last" } };
+                    byte[] old = NinoSerializer.Serialize(values);
+                    values[1] = after;
+                    byte[] replaced = NinoSerializer.Serialize(values);
+
+                    int replacements = 0;
+                    for (int size = 1; size <= 256; size++)
+                    {
+                        values[1] = before;
+                        var pool = new OnRentPool();
+                        using var growing = new NinoArrayBufferWriter(size, pool);
+                        pool.OnNextRent = () => values[1] = after;
+                        NinoSerializer.Serialize(values, growing);
+                        bool isReplaced = growing.WrittenSpan.SequenceEqual(replaced);
+                        Assert.IsTrue(isReplaced || growing.WrittenSpan.SequenceEqual(old),
+                            $"{before?.GetType().Name} to {after?.GetType().Name}, {size} bytes");
+                        replacements += isReplaced ? 1 : 0;
+                    }
+                    Assert.AreNotEqual(0, replacements);
+                }
+            }
+        }
+
+        private class Hashed
+        {
+            public int A, B;
+        }
+
+        private sealed class Hashed<T1, T2> : Hashed
+        {
+        }
+
+        // Writes what the copy of a type does, and no id any type has for one the map does not know.
+        private readonly struct HashedCases : INinoMappedCases
+        {
+            public int WriteSpace => 3 * sizeof(int);
+
+            public int WriteBody(int body, object value, ref NinoWriteCursor cursor, int at, ref Writer writer)
+            {
+                Unsafe.WriteUnaligned(ref cursor.At(at), body == 0 ? -1 : body);
+                Unsafe.WriteUnaligned(ref cursor.At(at + sizeof(int)), ((Hashed)value).A);
+                Unsafe.WriteUnaligned(ref cursor.At(at + 2 * sizeof(int)), ((Hashed)value).B);
+                return at + 3 * sizeof(int);
+            }
+        }
+
+        [TestMethod]
+        public void AMapOfMoreTypesThanOneHashKeepsApartFindsEachOfThem()
+        {
+            // Past 512 types the map looks for no hash without collisions: a type may lie behind the slot it hashes to.
+            Type[] arguments =
+            {
+                typeof(bool), typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(int), typeof(uint),
+                typeof(long), typeof(ulong), typeof(char), typeof(float), typeof(double), typeof(decimal),
+                typeof(string), typeof(object), typeof(Guid), typeof(DateTime), typeof(TimeSpan),
+                typeof(DateTimeOffset), typeof(Type), typeof(Version), typeof(Uri), typeof(Array), typeof(Delegate),
+                typeof(Exception)
+            };
+            var random = new Random(587);
+            var values = arguments.SelectMany(_ => arguments, static (a, b) =>
+                (Hashed)Activator.CreateInstance(typeof(Hashed<,>).MakeGenericType(a, b))).ToArray();
+            Assert.IsTrue(values.Length > 512);
+            foreach (var value in values)
+                (value.A, value.B) = (random.Next(), random.Next());
+
+            // No copies, as many as other bodies, nothing else.
+            foreach (int copies in new[] { 0, 2, 1 })
+            {
+                var cases = values.Select((value, i) => (Type: value.GetType(),
+                    Body: copies != 0 && i % copies == 0
+                        ? NinoDispatch.EncodeCopyPlan(value, in value.A, 2 * sizeof(int))
+                        : i + 1, Id: i + 1)).ToArray();
+                Assert.AreEqual(copies != 0, cases[0].Body < 0);
+                foreach (bool preferOrdinals in new[] { false, true })
+                {
+                    var map = new NinoDispatch.WriteMap(cases, preferOrdinals);
+                    bool ordinals = preferOrdinals && NinoDispatch.WriteMap.UsesObjectHeader;
+                    for (int i = 0; i < values.Length; i++)
+                        Assert.AreEqual((ordinals ? i + 1 : cases[i].Body, i + 1), map.Find(values[i]));
+                    foreach (object other in new[] { null, new object(), "text", new Hashed() })
+                        Assert.AreEqual((0, 0), map.Find(other));
+
+                    var run = values.Select((value, i) => (Value: value, Id: i + 1))
+                        .Append(default).Append((Value: new Hashed { A = 1, B = 2 }, Id: -1))
+                        .OrderBy(_ => random.Next()).ToArray();
+                    Writes(map, run);
+                    // Starts in the loop of copies, where there are any, and leaves it at the other bodies.
+                    Writes(map, run.OrderBy(item => item.Id <= 0 || cases[item.Id - 1].Body >= 0).ToArray());
+                }
+            }
+
+            static void Writes(NinoDispatch.WriteMap map, (Hashed Value, int Id)[] items)
+            {
+                object[] run = items.Select(static item => (object)item.Value).ToArray();
+                int[] expected = items.SelectMany(static item => item.Value == null
+                    ? new[] { 0 }
+                    : new[] { item.Id, item.Value.A, item.Value.B }).ToArray();
+
+                using var buffer = new NinoArrayBufferWriter();
+                var writer = new Writer(buffer);
+                NinoDispatch.WriteRun<HashedCases>(map, new NinoRun(ref Unsafe.As<object, byte>(ref run[0]), run.Length,
+                    IntPtr.Size, NinoRun.NoKey, NinoRun.AllInUse), ref writer);
+                writer.Flush();
+                CollectionAssert.AreEqual(expected, MemoryMarshal.Cast<byte, int>(buffer.WrittenSpan).ToArray());
+            }
+        }
+
+        [TestMethod]
+        public void AMapThatCopiesMoreThanItsCasesAskRoomForIsRefused()
+        {
+            // The loops reserve what the cases ask for: a longer copy would leave the buffer.
+            const int fits = 2 * sizeof(int);
+            WriteOne(Map(fits));
+            Assert.ThrowsExactly<InvalidOperationException>(static () => WriteOne(Map(fits + 1)));
+            Assert.ThrowsExactly<InvalidOperationException>(static () =>
+                new NinoDispatch.Mapped<HashedCases>(Map(fits + 1)));
+
+            static NinoDispatch.WriteMap Map(int bytes)
+            {
+                var copied = new Hashed<int, int>();
+                return new NinoDispatch.WriteMap(new[]
+                {
+                    (typeof(Hashed), 1, 1),
+                    (copied.GetType(), NinoDispatch.EncodeCopyPlan(copied, in copied.A, bytes), 2)
+                });
+            }
+
+            static void WriteOne(NinoDispatch.WriteMap map)
+            {
+                object[] run = { new Hashed() };
+                using var buffer = new NinoArrayBufferWriter();
+                var writer = new Writer(buffer);
+                NinoDispatch.WriteRun<HashedCases>(map, new NinoRun(ref Unsafe.As<object, byte>(ref run[0]), run.Length,
+                    IntPtr.Size, NinoRun.NoKey, NinoRun.AllInUse), ref writer);
+                writer.Flush();
+                Assert.AreEqual(default(HashedCases).WriteSpace, buffer.WrittenSpan.Length);
             }
         }
 
         [TestMethod]
         public void AScatteredMappedRunReloadsSlotsChangedAfterTheirTypesWereFound()
         {
-            // Enough values in random order for the loop that finds the types of 32 before it writes the first. That
-            // write grows the buffer, and the pool replaces values the loop has already looked up.
+            // A long run in random order. Its first write grows the buffer, and the pool replaces values near its start,
+            // whose types a loop may have found before.
             var random = new Random(587);
             var values = MixedRun(4200, every: 2).Where(static v => v != null).OrderBy(_ => random.Next())
                 .Append(null).ToArray();
