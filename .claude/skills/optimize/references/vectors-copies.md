@@ -271,6 +271,23 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   (run 43887807866, floor 1.00x); built only where `Pieces` holds, 1.00x (run 43894580385). So allocate a kernel's
   tables only for the types that take it, and read a regression with unchanged listings on AMD as a buffer that moved
   before suspecting the code.
+- Give every kernel that loads one range and stores another the same two protections against 4K aliasing: load all of a
+  round before the first store, and on x64 take the rounds from the end where `NinoUnsafe.Aliases` holds
+  (`NinoMask.CopyRounds`). Why: #597 protected the plain copy alone. The masked copy stored each vector before it loaded
+  the next, so with the destination less than a vector past the source modulo 4 KB each load waited for the store before
+  it and the copy became one chain. The array and the buffer keep their distance for the life of a process, so a case
+  takes one of two times by the process: read such a case as addresses first, and look through the logs of earlier runs
+  for other CPUs. Evidence: `Inventory` written (1,000 structs of 7 bytes in 8) took 83 or 215 to 228 ns on EPYC 9V74,
+  84 to 90 or 189 to 250 on 7763, 38 to 43 or 60 to 87 on 9V45 and 111 to 117 or 241 on Xeon 8370C (rounds of several
+  A/B runs, both sides). Grouped loads alone do not do on the 7763 and 9V74: df177383 measured 96 to 332 ns forward at
+  4 to 516 bytes. The fix itself has not run on those CPUs yet: `MaskedCopyGapProbe` and the case decide. Under Rosetta
+  the new loop took .70 to .92 of the time for structs of 8 to 24 bytes at every distance (`vpand` still takes its
+  vector from memory; local).
+  - Do not turn the copy round on Arm64. On an M4 from the end, structs of 8 to 24 bytes took 1.05 to 1.1 of the time at
+    1 KB, and 1,000 of 72 bytes, whose masks are loaded per vector, 2,100 to 3,000 ns against 1,010, also once the odd
+    vector had left the loop of pairs. Forward with the loads grouped is level with pairs (local, three rounds).
+  - Open: the plain copy asks `Aliases` for 64-byte vectors only, so a CPU with AVX2 alone copies forward at every
+    distance.
 - Skip the copy when a growing byte writer is empty, otherwise copy its bounded written span
   (`NinoArrayBufferWriter.Grow`). The local Arm64 probe lowered growth latency with the same allocations, at the cost
   of a larger native helper.

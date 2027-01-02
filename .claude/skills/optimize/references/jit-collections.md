@@ -370,6 +370,14 @@ Rules in short:
   2,854,270 and 2,011,467 (local counts). The ways to open a list stand in an inlined method of their own
   (`ListFormatter.OpenReferences`), for the stack of unoptimized code alone ([vectors-checks.md](vectors-checks.md),
   "Keep a path of its own").
+  Open: on EPYC 7763 (Zen 3) that read still takes 1.13 to 1.14 of main's time, and on no other CPU (0.82 to 0.97). Do
+  not look for it in the listing again. For AVX2 an empty list runs 62 instructions, 13 conditional branches, 3 calls
+  and 23 loads and stores against main's 79, 15, 4 and 30; an inner one 91, 6 calls and 29 against 118, 7 and 41. Both
+  test a list's length twice and the end of the loop once, both recurse one call a level (7 levels against a return
+  predictor of 32), and neither stores a vector a narrower load reads: what main copies, the reader, this one passes by
+  reference. An EPYC 9V74 whose VM hides AVX-512 runs the same code in 96 to 99 us against main's 113 to 120. Its time
+  on the 7763 goes by the process (102 to 148 us, main 102 to 123, equal at best), which points to addresses, the
+  branch predictor's or the heap's; `SelfTreeProbe` is there to tell them apart, run against main.
 - Inline the levels a depth test only counts, and keep the test against the limit and the stack in one cold call
   (`EnterStruct` and `EnterChecked` of `Reader` and `Writer`). Why: a collection that holds itself opens a level for
   each of its lists, and below `NinoDepth.Checked` no level can be refused, as `MaxDepth` is never under 128 and the
