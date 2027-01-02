@@ -560,7 +560,7 @@ namespace Nino.Core.Internal
             // The previous part's strings belong to the collection.
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && from != 0)
                 part.Clear();
-            NinoRuns.ReadFresh<T, TFormatter>(part, ref _reader);
+            NinoRuns.Read<T, TFormatter>(part, ref _reader, fresh: true);
 #if NET8_0_OR_GREATER
             _first = ref MemoryMarshal.GetReference(part);
 #endif

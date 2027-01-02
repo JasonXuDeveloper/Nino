@@ -257,7 +257,7 @@ Run what the change reaches before pushing:
 
 ```bash
 dotnet run --project runtimes/csharp/tools/BenchGen -- --check          # generated cases and bench-cases.json current
-dotnet run --project runtimes/csharp/benchmarks/Nino.Benchmark -c Release -- --verify   # every case reads back right
+TZ=UTC dotnet run --project runtimes/csharp/benchmarks/Nino.Benchmark -c Release -- --verify   # every case reads back right
 NINO_BENCH_V3=true dotnet build runtimes/csharp/benchmarks/Nino.Benchmark -c Release    # the v3 build (then --verify on bin/v3)
 dotnet build runtimes/csharp/benchmarks/Nino.Benchmark -c Release -p:NinoBenchLegacy=true  # the build ab-bench.yml runs on an older release (then --verify)
 (cd runtimes/go/bench && ./generate.sh --data && go test -run TestCases .)                # Go: each case and adapter checked

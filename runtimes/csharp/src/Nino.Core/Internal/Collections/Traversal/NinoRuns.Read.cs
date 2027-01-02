@@ -14,31 +14,13 @@ namespace Nino.Core.Internal
         /// <param name="fresh">
         /// The elements are new storage that nobody sees before the read returns (a rented chunk, the slots past an
         /// empty ring's count): raw values Nino checks are then checked while they are copied
-        /// (<see cref="NinoChecks.CopyValues{T}"/>).
+        /// (<see cref="NinoChecks.CopyValues{T}"/>), and a string's slot is stored without a look at what it holds.
         /// </param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Read<T, TFormatter>(scoped Span<T> values, ref Reader reader, bool prechecked = false,
             bool fresh = false)
             where TFormatter : struct, INinoFormatter<T> =>
             Read<T, TFormatter>(ref MemoryMarshal.GetReference(values), values.Length, ref reader, prechecked, fresh);
-
-        /// <summary>Reads into unpublished scratch storage (<c>fresh</c> of <see cref="Read{T,TFormatter}(Span{T}, ref Reader, bool, bool)"/>).</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadFresh<T, TFormatter>(scoped Span<T> values, ref Reader reader)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            // Written out, as ListFormatter.ReadElements says.
-            if (typeof(TFormatter) == typeof(StringFormatter) || typeof(TFormatter) == typeof(Utf8StringFormatter))
-            {
-                int available = reader.Remaining;
-                reader.UnsafeAdvance(available - NinoItemRuns.ReadValues<T, TFormatter>(
-                    ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(values)), values.Length, ref reader.Peek(),
-                    available, fresh: true));
-                return;
-            }
-
-            Read<T, TFormatter>(values, ref reader, fresh: true);
-        }
 
         /// <summary>
         /// The one read of values in a row (#355), every entry point's: an array's, a list's backing array, a ring's
@@ -113,11 +95,16 @@ namespace Nino.Core.Internal
             if (count == 0)
                 return;
 
-            // Strings and pairs holding them: the item loops, with the data and the bytes left, not the reader,
-            // which stays in the caller's registers. Raw values and blocks that reach here are read one by one with
-            // their checks, as before.
-            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && NinoCursor.Own<T, TFormatter>() &&
-                !ShortFlatValues<T, TFormatter>(count))
+            if (NinoKind<TFormatter>.ItemRows)
+            {
+                ReadItems<T, TFormatter>(ref first, count, ref reader, fresh);
+                return;
+            }
+
+            // Pairs holding strings and flat values: the item loops, as above. Raw values and blocks that reach here
+            // are read one by one with their checks, as before.
+            if (typeof(T).IsValueType && RuntimeHelpers.IsReferenceOrContainsReferences<T>() &&
+                NinoCursor.Own<T, TFormatter>() && !ShortFlatValues<T, TFormatter>(count))
             {
                 var run = new NinoRun(ref Unsafe.As<T, byte>(ref first), count, Unsafe.SizeOf<T>(),
                     NinoRun.NoKey, NinoRun.AllInUse);
@@ -129,6 +116,19 @@ namespace Nino.Core.Internal
                 reader = ReadEachValue<T, TFormatter>(ref first, count, reader);
             else
                 ReadClassElements<T, TFormatter>(ref first, count, ref reader);
+        }
+
+        /// <summary>
+        /// Reads a row of items (<see cref="NinoKind{TFormatter}.ItemRows"/>): one loop for every such row, with the
+        /// data and the bytes left, not the reader, which stays in the caller's registers.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadItems<T, TFormatter>(scoped ref T first, int count, ref Reader reader, bool fresh)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            int available = reader.Remaining;
+            reader.UnsafeAdvance(available - NinoItemRuns.ReadValues<T, TFormatter>(
+                ref Unsafe.As<T, byte>(ref first), count, ref reader.Peek(), available, fresh));
         }
 
         /// <summary>
@@ -171,25 +171,24 @@ namespace Nino.Core.Internal
         /// <paramref name="data"/> (<paramref name="end"/> bytes); returns the bytes read.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int ReadCursorRun<T, TFormatter>(scoped in NinoRun run, ref byte data, int end)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            if (!NinoCursor.FormatterItem<TFormatter>())
-                return default(TFormatter).ReadCursorRun(run, ref data, end);
-
-            return NinoItemRuns.Read(run, default(TFormatter), ref data, end, default(NinoItemRuns.InPlace));
-        }
+            where TFormatter : struct, INinoFormatter<T> =>
+            default(TFormatter).ReadCursorRun(run, ref data, end);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static ref byte TakeElements(ref Reader reader, int count, int stride, bool prechecked) =>
             ref (prechecked ? ref reader.UnsafeAdvance(count * stride) : ref reader.ReadElements(count, stride));
 
-        /// <summary>Copies the raw payload after the adapter has bounded its byte count and checked its layout.</summary>
+        /// <summary>
+        /// Copies <paramref name="count"/> raw values after the adapter has bounded their bytes and checked their
+        /// layout.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void CopyPrecheckedRaw(ref byte destination, ref Reader reader, int bytes, bool mayOverlap,
-            bool preferShortCopy = false)
+        internal static void CopyPrecheckedRaw<T>(ref T destination, ref Reader reader, int count, bool mayOverlap)
         {
-            ref byte source = ref reader.UnsafeAdvance(bytes);
-            NinoUnsafe.CopyElements(ref destination, ref source, (uint)bytes, mayOverlap, preferShortCopy);
+            nuint bytes = (nuint)(uint)count * (uint)Unsafe.SizeOf<T>();
+            ref byte source = ref reader.Peek();
+            reader.Skip(bytes);
+            NinoUnsafe.CopyElements(ref Unsafe.As<T, byte>(ref destination), ref source, (uint)bytes, mayOverlap);
         }
 
         // The caller has selected a readable raw or block stride. Only private storage can use
@@ -400,14 +399,21 @@ namespace Nino.Core.Internal
 #endif
 
         /// <summary>
-        /// Reads a nonempty run of references for an array or list that opened its slots itself. A short run of a
-        /// base's values is one call, the hierarchy's own loop; every other run takes
+        /// Reads a nonempty run of references for an array or list that opened its slots itself
+        /// (<paramref name="fresh"/>: they are all empty, which a string's read need not look at). A short run of a
+        /// base's values is one call, the hierarchy's own loop; every other run of objects takes
         /// <see cref="ReadClassElements{T,TFormatter}"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static void ReadReferences<T, TFormatter>(scoped ref T first, int count, ref Reader reader)
+        internal static void ReadReferences<T, TFormatter>(scoped ref T first, int count, ref Reader reader, bool fresh)
             where TFormatter : struct, INinoFormatter<T>
         {
+            if (NinoKind<TFormatter>.ItemRows)
+            {
+                ReadItems<T, TFormatter>(ref first, count, ref reader, fresh);
+                return;
+            }
+
             if (UseReadRun<TFormatter>(count) && (NinoKind<TFormatter>.Traits & NinoBodyTraits.Dispatches) != 0 &&
                 count <= NinoKind<TFormatter>.PrefetchThreshold)
             {

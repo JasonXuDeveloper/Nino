@@ -888,6 +888,25 @@ namespace Nino.UnitTests
         }
 
         /// <summary>
+        /// The element loop reads a UTF-8 string's two counts itself where each takes one byte (1 to 126 chars, up to
+        /// 127 bytes) and leaves all others to a call: the strings on both sides of that border, each as the last one
+        /// of the data and with others after it, new and held, and cut short.
+        /// </summary>
+        [TestMethod]
+        public void Utf8CountsOfOneByteAndLonger()
+        {
+            var values = new[]
+            {
+                "a", "é", "界", new string('a', 126), new string('a', 127), new string('é', 63),
+                new string('é', 64), new string('界', 42), new string('界', 43), "é" + new string('a', 125),
+                "é" + new string('a', 126),
+            };
+            Elements<Utf8StringFormatter>(values);
+            foreach (var value in values)
+                Elements<Utf8StringFormatter>(new[] { "first", value });
+        }
+
+        /// <summary>
         /// Sorted and concurrent dictionaries move their pairs through a rented array of pairs, whose element is the
         /// pair: with strings in it, the element loop over the pair's cursor form. Their bytes are a dictionary's.
         /// </summary>

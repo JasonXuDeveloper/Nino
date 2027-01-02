@@ -150,8 +150,8 @@ namespace Nino.Core
             }
 
             var array = NinoElements.EnsureLength<T, UnmanagedFormatter<T>>(ref value, length, uninitialized: true);
-            ref byte destination = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(array));
-            NinoRuns.CopyPrecheckedRaw(ref destination, ref reader, (int)bytes, mayOverlap: false);
+            NinoRuns.CopyPrecheckedRaw(ref NinoUnsafe.GetArrayDataReference(array), ref reader, length,
+                mayOverlap: false);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

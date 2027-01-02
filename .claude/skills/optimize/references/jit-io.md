@@ -105,11 +105,14 @@ Rules in short:
   Evidence: the standalone IL fell from 29 to 14 bytes and the x64 ReadyToRun body from 57 to 49 bytes, with the same
   Arm64 Tier 1 caller size; switching the portable slice to the byref form regressed the local 1-byte and 32 KiB
   probes. Byte output, failure cursor and steady-state allocations matched.
-- Keep the existing cursor advance after a fixed-size bounds check unless passing the loaded length down wins on
-  whole reads. Sharing that length in `ReadBlock`, `ReadElements` and `UnsafeRead` removed 21 length loads in
-  `PolymorphicFooBase.__ReadRun` (4,528 to 4,436 bytes, eight stack accesses on both sides, Arm64 Tier 1).
-  PolymorphicClassArray took 97.3 and 93.1 µs against 94.9 and 86.8 on the base in two local Quick runs.
-  SimpleClasses took 21.3 and 23.0 µs against 21.7 and 21.2. All 251 benchmark output files matched (#355).
+- Keep the existing cursor advance after a fixed-size bounds check: the length loaded once and passed down to it takes
+  instructions, not time. The second load comes from the store of the position before it (a store through the caller's
+  reader makes the length unknown to the JIT), and it is a load that hits. Evidence: sharing the length in `ReadBlock`,
+  `ReadElements` and `UnsafeRead` removed 21 loads in `PolymorphicFooBase.__ReadRun` (4,528 to 4,436 bytes, Arm64
+  Tier 1), and PolymorphicClassArray took 97.3 and 93.1 µs against 94.9 and 86.8 in two local Quick runs (#355).
+  Counted again on whole reads with every fixed read, count and key changed: 11 to 9 instructions a read on Arm64, x64
+  level in fused operations; `Graph`, `Tree`, `DeepTree`, `LogBatch` and `Zoos` took 0.99, 0.99, 0.99, 1.00 and 1.00 of
+  the instructions and 1.00, 1.01, 1.01, 0.99 and 1.01 of the cycles (local M4, the least of three processes each).
 - Move the cursor before a block's copy, and find the copy's step again from the count and its destination back from the
   moved cursor (`Writer.Write<T>(ReadOnlySpan<T>)`, `ReserveText`). Why: a top-level call inlines all of it into its
   caller, and what is live over the calls that hardly ever run (the growth, a copy past 64 bytes) has five registers on
@@ -120,6 +123,17 @@ Rules in short:
   its own: one reservation for null, nothing and a block (a count of -1) made that caller 487 bytes, but every inner
   list 6 to 8 instructions and a taken branch longer (`NestedLists` 1.12 to 1.15 of the time before #631 on a local M4,
   1.01 with null apart). The same rule for arrays: [vectors-multidim.md](vectors-multidim.md), "Keep one `Reserve`".
+- Keep the objects of tracked types in a struct held by the read context, each at the index the data gives it (slot 0
+  stays null), and record a new one once, as soon as it exists. Why: a table object behind the context, a subtraction
+  for every index and a second recording when the object was done cost 37 instructions an object. `Find` has the
+  array's bounds check alone and answers null for an index without an object, the reader tests the type once, and every
+  refusal is one helper that never returns and works out its message (`NinoThrow.BadReference`). Store through one
+  address, without a check between its parts: the JIT then takes the write barrier that does not ask whether the slot
+  lies in the heap. Keep the second recording (`EndReference`) where the instance can be another one at the end:
+  collections, whose formatter may replace it, re-created types, and bases and interfaces, whose subtype can be either.
+  Evidence: `Graph` (200 nodes, each with four references) 80,832 -> 72,799 instructions and 10,473 -> 9,733 cycles
+  (main 80,854 and 10,549; local M4, the least of three processes each); a node's body went from 627 instructions and
+  53 calls to 469 and 35.
 
 ## NinoArrayBufferWriter and short copies
 

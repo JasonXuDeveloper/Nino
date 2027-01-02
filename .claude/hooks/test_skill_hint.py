@@ -48,6 +48,9 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "怎么变成v5.0的里程碑了": "track-work",
     "看看agents.md和skills之类的有什么需要调整的": "audit-layout",
     "NINO029 fires on a type that is fine": "audit-analyzer",
+    "the JIT refuses inlines in this read: too many locals": "optimize",
+    "the first NativeAOT publish of a tree ends in MSB4022": "platforms",
+    "Nino.Codegen.Integration.Tests fails here: package bufio is not in std": "verify",
 }
 SILENT = ["进度如何", "继续任务，之前进度如何", "好的"]
 CSHARP_ONLY = {  # edits that must not load the skills of the other languages

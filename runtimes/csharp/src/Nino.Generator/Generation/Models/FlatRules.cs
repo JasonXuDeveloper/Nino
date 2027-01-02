@@ -361,13 +361,14 @@ internal static class FlatRules
     }
 
     // Counted by .NET 11's inlining events over classes of up to 50 members of a kind, reading into existing objects (the
-    // most): a string's read has its lengths, the comparison with the string held, its allocation and the transcoding.
+    // most): a string's read has its lengths, the comparison with the string held, its allocation and the transcoding;
+    // a UTF-8 one its short form only, the rest in calls.
     private static int PartLocals(FlatItem item, NinoFormat format) =>
         (format == NinoFormat.Positional ? 0 : 13) + (!item.Property ? 0 : item.Reference ? 20 : 12) +
         item.Kind switch
         {
             FlatItemKind.String => 65,
-            FlatItemKind.Utf8 => 15,
+            FlatItemKind.Utf8 => 23,
             FlatItemKind.Slot => 13,
             FlatItemKind.Nested => 20 + item.NestedLocals,
             _ => 5,

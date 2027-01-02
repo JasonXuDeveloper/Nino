@@ -465,10 +465,21 @@ internal static class FormatterEmitter
         w.Line();
         w.Line(names.Inline);
         w.Open(Signature.Deserialize(t));
-        w.Line("if (!reader.ReadReference(ref value, out int __index))");
-        w.IndentedLine("return;");
-        w.Line($"{read};");
-        w.Line("reader.EndReference(__index, value);");
+        // The body records its instance as soon as it exists (SetReference). It is another one at the end only where a
+        // collection's formatter replaced it or the class is re-created from its values, here or in a subtype.
+        if (m.Kind == FormatterKind.SealedClass && !m.IsCollection && !m.Construction.Recreate)
+        {
+            w.Line("if (reader.ReadReference(ref value, out _))");
+            w.IndentedLine($"{read};");
+        }
+        else
+        {
+            w.Line("if (!reader.ReadReference(ref value, out int __index))");
+            w.IndentedLine("return;");
+            w.Line($"{read};");
+            w.Line("reader.EndReference(__index, value);");
+        }
+
         w.Close();
     }
 

@@ -3,7 +3,7 @@ name: verify
 description: "The full Nino gate before anything reaches main or the test branch - build, the unit test matrix, runtime internals, AOT, fuzz, conformance, Go/Rust/TypeScript checks, codegen, actionlint, agent instructions, the docs site - then landing through a pull request and how the owner cuts a release. Use before opening a pull request to main or pushing to the test branch, after landing other branches, and before a release. Triggers: push, pull request, PR, landing, land on main, merge to main, fast-forward, cherry-pick, release, \"is it ready\", all checks, 合入, 合进, 提 PR, 合并 PR, 合到 main, 分支能不能合, 推送, 推到, 发版, 发布, 全部检查."
 metadata:
   internal: true
-  triggers: "合并, 能合并, 能合, merge the PR, PR 合, 合好"
+  triggers: "合并, 能合并, 能合, merge the PR, PR 合, 合好, Nino.Codegen.Integration.Tests, not in std"
 ---
 
 # Verify
@@ -30,7 +30,7 @@ dotnet test runtimes/csharp/tests/Nino.UnitTests -f net8.0 -p:NinoRegularCalls=t
 rm runtimes/csharp/tests/Nino.UnitTests/obj/*/net8.0/Nino.UnitTests.dll    # or the next line tests this build (below)
 dotnet test runtimes/csharp/tests/Nino.UnitTests -f net8.0 -p:NinoGeneratorBuild=4.8       # the .NET 8 SDK generator
 DOTNET_EnableHWIntrinsic=0 dotnet test runtimes/csharp/tests/Nino.UnitTests -c Release     # no SIMD (also AVX512=0, AVX2=0 for vector code)
-for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests; do dotnet test tests/$p; done  # one project per call (MSB1008)
+for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests; do dotnet test runtimes/csharp/tests/$p; done  # one project per call (MSB1008)
 ```
 
 - Delete the tests' DLL in `obj/<configuration>/<framework>` before a run that differs from the last one only in
@@ -39,6 +39,10 @@ for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests
   configuration pass under the name of the new one. The netstandard2.1 suite "without interceptors" ran that way: its
   build took 0.85 s, and `LC_ALL=C grep -c InterceptsLocationAttribute <dll>` still said 1 (0 without them; #638). CI
   builds each configuration in a fresh checkout.
+- In a sandbox that keeps the tools' caches read-only, give `Nino.Codegen.Integration.Tests` writable ones, `GOCACHE` and
+  `CARGO_TARGET_DIR`. Without them its Go test fails as if Go were broken ("package bufio is not in std") and its Rust
+  tests on `.cargo-build-lock`; with `GOCACHE` set the Go one passed. The Rust ones also need `~/.rustup/settings.toml`
+  readable.
 - Runtime internals on every runtime a change to `CollectionViews`, mirrors or retyping reaches (`runtime-internals`,
   `platforms`: .NET, Mono, Arm64 and Arm32 under qemu); trimmed and Native AOT publish of `runtimes/csharp/tests/Nino.AotTests`.
 - A path that a nested value runs through (a collection's, an item's, a base's or a body's read or write): also
@@ -56,7 +60,7 @@ for p in Nino.AspNetCore.Tests Nino.Codegen.Tests Nino.Codegen.Integration.Tests
   with and without `DOTNET_EnableHWIntrinsic=0` (`audit-security`).
 - Read or write path: `python3 runtimes/csharp/benchmarks/asm/asm.py compare origin/main`, every listed method explained (`optimize`).
 - Bytes: `dotnet run --project runtimes/csharp/tests/Nino.Conformance -c Release -- --verify tests/conformance/corpus` (`wire-format`).
-- Benchmarks or a type a benchmark reads: `dotnet run --project runtimes/csharp/benchmarks/Nino.Benchmark -c Release -- --verify`
+- Benchmarks or a type a benchmark reads: `TZ=UTC dotnet run --project runtimes/csharp/benchmarks/Nino.Benchmark -c Release -- --verify`
   (ci.yml runs it on x64 and Arm64; `benchmark`).
 
 ## Other runtimes and nino-gen

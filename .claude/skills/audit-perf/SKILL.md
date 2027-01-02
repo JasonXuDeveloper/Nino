@@ -47,6 +47,14 @@ owns the search; measuring is `benchmark`, the code-level techniques are `optimi
      #598);
    - the final storage at its exact size, filled in place, without a buffer between (#606, #613);
    - a call per element in code shared over classes, and bodies past the JIT's 512 locals, split (#612, #613).
+   **Split a read's time before looking in its code**: the same objects made by `new` and the `string` constructors
+   with the data at hand (the allocator's part), then with the bytes copied, transcoded and hashed and the collection
+   filled as the read must; what is left is Nino's. Leave a case where that is under a tenth. Evidence: of 35 reads
+   level with main, allocation took half or more of all but one, and Nino's own part, noise apart, more than a tenth of
+   two (`Graph` 47 %, `Utf8MixedStrings` 19 %), which then lost 7 % of their cycles each. Of the others only `Events`
+   gained as much (6 %: the copy of each short array is no call any more); a few instructions off an object or a string
+   hardly showed (local M4). A floor without the transcoding, the hashing or the fill names the wrong cases: `LogBatch`
+   came out at 19 % instead of 0, `PriorityQueueStrings` at 22 instead of 5.
    **Prove that a gap is real before working on it**: the same case on several CPUs (one loss of 10 % existed on
    Haswell alone, which no runner has), with payloads that change (`benchmark`), and in a process of its own.
 1. **Read first.** What does the code do now, what would change, which benchmark shows it, what did earlier attempts
