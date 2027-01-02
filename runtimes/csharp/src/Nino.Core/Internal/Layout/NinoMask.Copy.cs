@@ -233,6 +233,9 @@ namespace Nino.Core.Internal
         /// the mask loaded and its offset wrapped per vector, 1,000 structs of 40 bytes took 26,100 instructions
         /// against 7,600 (Arm64). The run is a whole number of elements too, so the last round starts where an element
         /// does: at the first byte of <paramref name="mask"/>, which is repeated over a round and one vector.
+        /// Each round is loaded before it is stored, and on x64 the rounds run from the end down where
+        /// <c>NinoUnsafe.Aliases</c> holds: no load then waits for a store that only looks like its own. Not on Arm64:
+        /// an Apple M4 took two to three times as long for 1,000 structs of 72 bytes from the end.
         /// <typeparamref name="TVector"/> is <see cref="Vector{T}"/> of bytes, or a 64-byte vector where those are
         /// accelerated (not on CPUs that slow down for them): measured on an AVX-512 Xeon, structs of 8 bytes with a
         /// padding byte, source and destination of different alignments, 8,000 bytes in 66 ns (97 ns with 32-byte
@@ -262,18 +265,30 @@ namespace Nino.Core.Internal
                 ops.Store(ops.And(ops.Load(ref source, 0), ops.Load(ref mask, 0)), ref destination, 0);
                 ref byte aligned = ref AlignedSide(ref destination, ref source);
                 nuint i = width - ((nuint)Unsafe.AsPointer(ref aligned) & (width - 1));
-                ref byte stop = ref Unsafe.Add(ref source, last);
+                nint left = (nint)(last - i), step = (nint)round;
+                ref byte masks = ref Unsafe.Add(ref mask, i);
+#if NET8_0_OR_GREATER
+                bool down = Sse2.IsSupported && NinoUnsafe.Aliases(ref destination, ref source, total);
+#else
+                bool down = false;
+#endif
+                if (down)
+                {
+                    i += ((nuint)left - 1) / round * round;
+                    step = -step;
+                }
+
                 ref byte from = ref Unsafe.Add(ref source, i);
                 ref byte to = ref Unsafe.Add(ref destination, i);
-                ref byte masks = ref Unsafe.Add(ref mask, i);
                 if (vectors == 0)
                 {
                     do
                     {
-                        CopyRound<TVector, TOps, TRound>(ref to, ref from, ref masks, round);
-                        from = ref Unsafe.Add(ref from, round);
-                        to = ref Unsafe.Add(ref to, round);
-                    } while (Unsafe.IsAddressLessThan(ref from, ref stop));
+                        CopyLongRound<TVector, TOps>(ref to, ref from, ref masks, round, down);
+                        from = ref Unsafe.Add(ref from, step);
+                        to = ref Unsafe.Add(ref to, step);
+                        left -= (nint)round;
+                    } while (left > 0);
                 }
                 else
                 {
@@ -284,17 +299,11 @@ namespace Nino.Core.Internal
                         g = vectors > 6 ? ops.Load(ref masks, 6 * width) : default;
                     do
                     {
-                        CopyPair<TVector, TOps>(ref to, ref from, 0, a, b);
-                        CopyPair<TVector, TOps>(ref to, ref from, 2 * width, c, d);
-                        if (vectors > 5)
-                            CopyPair<TVector, TOps>(ref to, ref from, 4 * width, e, f);
-                        if (vectors == 5)
-                            ops.Store(ops.And(ops.Load(ref from, 4 * width), e), ref to, 4 * width);
-                        if (vectors == 7)
-                            ops.Store(ops.And(ops.Load(ref from, 6 * width), g), ref to, 6 * width);
-                        from = ref Unsafe.Add(ref from, round);
-                        to = ref Unsafe.Add(ref to, round);
-                    } while (Unsafe.IsAddressLessThan(ref from, ref stop));
+                        CopyRound<TVector, TOps, TRound>(ref to, ref from, a, b, c, d, e, f, g);
+                        from = ref Unsafe.Add(ref from, step);
+                        to = ref Unsafe.Add(ref to, step);
+                        left -= (nint)round;
+                    } while (left > 0);
                 }
             }
             else if (last != 0)
@@ -318,35 +327,106 @@ namespace Nino.Core.Internal
             where TRound : struct, IMaskRound
         {
             var ops = default(TOps);
-            nuint width = (nuint)Unsafe.SizeOf<TVector>(), vectors = (nuint)default(TRound).Vectors, i = 0;
+            nuint width = (nuint)Unsafe.SizeOf<TVector>(), vectors = (nuint)default(TRound).Vectors;
             if (vectors == 0)
+            {
+                CopyLongRound<TVector, TOps>(ref destination, ref source, ref mask, round, down: false);
+                return;
+            }
+
+            CopyRound<TVector, TOps, TRound>(ref destination, ref source, ops.Load(ref mask, 0),
+                ops.Load(ref mask, width), ops.Load(ref mask, 2 * width), ops.Load(ref mask, 3 * width),
+                vectors > 4 ? ops.Load(ref mask, 4 * width) : default,
+                vectors > 5 ? ops.Load(ref mask, 5 * width) : default,
+                vectors > 6 ? ops.Load(ref mask, 6 * width) : default);
+        }
+
+        /// <summary>
+        /// One round of four to seven vectors under the masks <paramref name="a"/> to <paramref name="g"/>, all of them
+        /// loaded before the first is stored. Storing each before the next load makes every load of a run wait for the
+        /// store before it where the destination lies less than a vector past the source modulo 4 KB, which is so for
+        /// the life of a process: 1,000 structs of 8 bytes took 83 or 215 ns on an EPYC 9V74.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyRound<TVector, TOps, TRound>(ref byte destination, ref byte source, TVector a, TVector b,
+            TVector c, TVector d, TVector e, TVector f, TVector g)
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector>
+            where TRound : struct, IMaskRound
+        {
+            var ops = default(TOps);
+            nuint width = (nuint)Unsafe.SizeOf<TVector>();
+            int vectors = default(TRound).Vectors;
+            LoadPair<TVector, TOps>(ref source, 0, ref a, ref b);
+            LoadPair<TVector, TOps>(ref source, 2 * width, ref c, ref d);
+            if (vectors > 5)
+                LoadPair<TVector, TOps>(ref source, 4 * width, ref e, ref f);
+            if (vectors == 5)
+                e = ops.And(ops.Load(ref source, 4 * width), e);
+            if (vectors == 7)
+                g = ops.And(ops.Load(ref source, 6 * width), g);
+            ops.Store(a, ref destination, 0);
+            ops.Store(b, ref destination, width);
+            ops.Store(c, ref destination, 2 * width);
+            ops.Store(d, ref destination, 3 * width);
+            if (vectors > 4)
+                ops.Store(e, ref destination, 4 * width);
+            if (vectors > 5)
+                ops.Store(f, ref destination, 5 * width);
+            if (vectors > 6)
+                ops.Store(g, ref destination, 6 * width);
+        }
+
+        /// <summary>
+        /// A round of more vectors than the registers hold masks for, in pairs and a single one where their number is
+        /// odd. From its end <paramref name="down"/> where the run is copied so; <paramref name="round"/> is then a
+        /// whole number of vectors.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void CopyLongRound<TVector, TOps>(ref byte destination, ref byte source, ref byte mask,
+            nuint round, bool down)
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector>
+        {
+            var ops = default(TOps);
+            nuint width = (nuint)Unsafe.SizeOf<TVector>(), i = down ? round & (0 - 2 * width) : 0;
+            if (!down)
             {
                 for (; i + width < round; i += 2 * width)
                     CopyPair<TVector, TOps>(ref destination, ref source, i, ops.Load(ref mask, i),
                         ops.Load(ref mask, i + width));
-                if (i < round)
-                    ops.Store(ops.And(ops.Load(ref source, i), ops.Load(ref mask, i)), ref destination, i);
-                return;
             }
 
-            CopyPair<TVector, TOps>(ref destination, ref source, 0, ops.Load(ref mask, 0), ops.Load(ref mask, width));
-            CopyPair<TVector, TOps>(ref destination, ref source, 2 * width, ops.Load(ref mask, 2 * width),
-                ops.Load(ref mask, 3 * width));
-            if (vectors > 5)
-                CopyPair<TVector, TOps>(ref destination, ref source, 4 * width, ops.Load(ref mask, 4 * width),
-                    ops.Load(ref mask, 5 * width));
-            if ((vectors & 1) != 0)
-                ops.Store(ops.And(ops.Load(ref source, (vectors - 1) * width), ops.Load(ref mask, (vectors - 1) * width)),
-                    ref destination, (vectors - 1) * width);
+            if (i < round)
+                ops.Store(ops.And(ops.Load(ref source, i), ops.Load(ref mask, i)), ref destination, i);
+
+            while (down && i != 0)
+            {
+                i -= 2 * width;
+                CopyPair<TVector, TOps>(ref destination, ref source, i, ops.Load(ref mask, i),
+                    ops.Load(ref mask, i + width));
+            }
         }
 
-        /// <summary>
-        /// Two masked vectors. Arm64 loads both before it stores either (ldp and stp of q registers, as the C
-        /// library's memcpy copies); elsewhere each mask takes its vector from memory (one instruction on x64).
-        /// </summary>
+        /// <summary>Two masked vectors, both loaded before either is stored.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void CopyPair<TVector, TOps>(ref byte destination, ref byte source, nuint offset, TVector first,
             TVector second)
+            where TVector : struct
+            where TOps : struct, INinoVectors<TVector>
+        {
+            var ops = default(TOps);
+            LoadPair<TVector, TOps>(ref source, offset, ref first, ref second);
+            ops.Store(first, ref destination, offset);
+            ops.Store(second, ref destination, offset + (nuint)Unsafe.SizeOf<TVector>());
+        }
+
+        /// <summary>
+        /// Loads two vectors into their masks. Arm64 loads both before it masks either (ldp of q registers, as the C
+        /// library's memcpy copies); elsewhere each mask takes its vector from memory (one instruction on x64).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void LoadPair<TVector, TOps>(ref byte source, nuint offset, ref TVector first, ref TVector second)
             where TVector : struct
             where TOps : struct, INinoVectors<TVector>
         {
@@ -357,15 +437,13 @@ namespace Nino.Core.Internal
             {
                 var low = ops.Load(ref source, offset);
                 var high = ops.Load(ref source, next);
-                low = ops.And(low, first);
-                high = ops.And(high, second);
-                ops.Store(low, ref destination, offset);
-                ops.Store(high, ref destination, next);
+                first = ops.And(low, first);
+                second = ops.And(high, second);
                 return;
             }
 #endif
-            ops.Store(ops.And(ops.Load(ref source, offset), first), ref destination, offset);
-            ops.Store(ops.And(ops.Load(ref source, next), second), ref destination, next);
+            first = ops.And(ops.Load(ref source, offset), first);
+            second = ops.And(ops.Load(ref source, next), second);
         }
 
         /// <summary>

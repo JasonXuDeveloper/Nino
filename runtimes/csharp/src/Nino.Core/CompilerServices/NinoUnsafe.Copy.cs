@@ -176,7 +176,7 @@ namespace Nino.Core.CompilerServices
                     // Keep the widest loop for cache-sized copies. The longer loop uses 32-byte loads.
                     if (Vector512.IsHardwareAccelerated && size <= MaxVectorCopy)
                     {
-                        if (size >= MinAliasing && Aliases(ref destination, ref source))
+                        if (Aliases(ref destination, ref source, size))
                             CopyVectorsDown(ref destination, ref source, size);
                         else
                             CopyVectors<Vector512<byte>>(ref destination, ref source, size);
@@ -309,14 +309,14 @@ namespace Nino.Core.CompilerServices
 
 #if NET8_0_OR_GREATER
         /// <summary>
-        /// Whether a forward copy from <paramref name="source"/> to <paramref name="destination"/> runs into 4K
-        /// aliasing: the destination fewer than <see cref="AliasWindow"/> bytes past the source modulo 4 KB, so loads
-        /// match the low 12 bits of stores still pending ahead of them and wait for them (glibc's memmove copies
-        /// backward then too). Only a hint: a moving collection may change the distance, which makes a copy slower,
-        /// never wrong.
+        /// Whether a forward copy of <paramref name="size"/> bytes from <paramref name="source"/> to
+        /// <paramref name="destination"/> runs into 4K aliasing: the destination fewer than <see cref="AliasWindow"/>
+        /// bytes past the source modulo 4 KB, so loads match the low 12 bits of stores still pending ahead of them and
+        /// wait for them (glibc's memmove copies backward then too). Only a hint: a moving collection may change the
+        /// distance, which makes a copy slower, never wrong.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static unsafe bool Aliases(ref byte destination, ref byte source) =>
+        internal static unsafe bool Aliases(ref byte destination, ref byte source, nuint size) => size >= MinAliasing &&
             (((nuint)Unsafe.AsPointer(ref destination) - (nuint)Unsafe.AsPointer(ref source)) & 4095) < AliasWindow;
 
         /// <summary>

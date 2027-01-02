@@ -176,6 +176,43 @@ namespace Nino.UnitTests
             }
         }
 
+        // From 1 KB on, x64 copies a run whose destination lies a little past its source modulo 4 KB from its end
+        // (NinoUnsafe.Aliases). Strides of every round: 8 (4 vectors), 20, 24, 28 (5 to 7), 72 and 104 (longer ones).
+        [TestMethod]
+        public unsafe void MaskedCopyClearsOnlyPaddingAtEveryGap()
+        {
+            const int region = 1 << 15;
+            var memory = new byte[3 * region];
+            var random = new System.Random(7);
+            fixed (byte* start = memory)
+            {
+                byte* page = start + (4096 - ((long)start & 4095));
+                foreach (int size in new[] { 8, 20, 24, 28, 36, 72, 104 })
+                {
+                    var pattern = new byte[size];
+                    for (int i = 0; i < size; i++)
+                        pattern[i] = (byte)(i % 3 == 1 ? 0 : 0xFF);
+                    var mask = NinoMask.Create(pattern);
+                    foreach (int count in new[] { 1023 / size, 1024 / size + 1, 2048 / size, 8000 / size + 1 })
+                    foreach (int gap in new[] { 0, 4, 36, 64, 132, 1028, 2047, 2048, 4036 })
+                    foreach (int shift in new[] { 0, 5, 40 })
+                    {
+                        byte* source = page + shift, destination = page + region + shift + gap;
+                        int total = count * size;
+                        random.NextBytes(memory);
+                        var expected = new byte[total + 2];
+                        expected[0] = destination[-1];
+                        expected[total + 1] = destination[total];
+                        for (int i = 0; i < total; i++)
+                            expected[i + 1] = (byte)(source[i] & pattern[i % size]);
+                        mask.Copy(ref *destination, ref *source, count);
+                        Assert.IsTrue(new System.ReadOnlySpan<byte>(destination - 1, total + 2).SequenceEqual(expected),
+                            $"size {size}, count {count}, gap {gap}, shift {shift}");
+                    }
+                }
+            }
+        }
+
         // A T? whose padding, and whose value when it has none, hold garbage: MemoryPack copies both as they are
         // (its 1.22.0 adds SafeNullable<T> for it); Nino writes a presence byte and the value, or the fixed stride
         // with its padding and an absent value zeroed (spec §6.2, §6.5), so it needs no such type.
