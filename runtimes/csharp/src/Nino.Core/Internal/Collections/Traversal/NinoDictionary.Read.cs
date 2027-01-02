@@ -173,7 +173,7 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
                     !NinoKind<TValueFormatter>.RawOrStrings &&
 #endif
-                    _plain && !CursorPairs && NinoKind<TKeyFormatter>.Strings && HashTables.GuardsStrings)
+                    _plain && !CursorPairs && GuardsKeys)
                 {
                     filled = true;
                     return Unsafe.As<TDictionary>(ReadNewStringValues(length, ref reader));

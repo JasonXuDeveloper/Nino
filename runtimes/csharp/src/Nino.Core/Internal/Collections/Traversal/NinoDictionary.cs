@@ -178,14 +178,13 @@ namespace Nino.Core
         // A fresh string map can fill its private entries before linking the buckets. Never called for 0 pairs
         // (ReadNewCursor).
         [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int ReadNewGuardedPairs<TValue, TKeyFormatter, TValueFormatter>(ref Dictionary<string, TValue> value,
-            int length, ref byte data, int available)
+        internal static Dictionary<string, TValue> ReadNewGuardedPairs<TValue, TKeyFormatter, TValueFormatter>(
+            int length, ref byte data, int available, out int read)
             where TKeyFormatter : struct, INinoFormatter<string>
             where TValueFormatter : struct, INinoFormatter<TValue>
         {
             int capacity = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.Capacity(length, available);
             var map = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.CreateWithCapacity(capacity);
-            int read;
             if (HashTables.CanFillNewStringMap(length, capacity))
             {
                 read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.ReadCursorEntries(
@@ -195,8 +194,7 @@ namespace Nino.Core
             else
                 read = NinoDictionary<string, TValue, TKeyFormatter, TValueFormatter>.AddCursorEntries(
                     map, length, ref data, available);
-            value = map;
-            return read;
+            return map;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

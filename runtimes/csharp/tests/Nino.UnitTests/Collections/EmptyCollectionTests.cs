@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
+using Nino.UnitTests.UserCollections;
 
 #nullable disable
 namespace Nino.UnitTests;
@@ -64,6 +65,38 @@ public class EmptyCollectionTests
         Assert.AreSame(EqualityComparer<TKey>.Default, back.Comparer);
         back.Add(key, value);
         Assert.AreEqual(value, back[key]);
+
+        var refilled = NinoDeserializer.Deserialize<Dictionary<TKey, TValue>>(EmptyBytes);
+        var same = refilled;
+        NinoDeserializer.Deserialize(NinoSerializer.Serialize(back), ref refilled);
+        Assert.AreSame(same, refilled);
+        CollectionAssert.AreEqual(back.ToArray(), refilled.ToArray());
+    }
+
+    /// <summary>A map reaches the caller's slot once it is complete, whichever call made it.</summary>
+    [TestMethod]
+    public void RejectedMapsLeaveTheSlotNull()
+    {
+        CheckRejected(new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 });
+        CheckRejected(new Dictionary<string, string> { ["a"] = "1", ["b"] = "2" });
+        CheckRejected(new Dictionary<int, string> { [1] = "1", [2] = "2" });
+        CheckRejected(new Dictionary<int, int> { [1] = 1, [2] = 2 });
+        CheckRejected(new CaseInsensitiveDictionary { ["a"] = 1, ["b"] = 2 });
+    }
+
+    private static void CheckRejected<T>(T map) where T : class
+    {
+        var bytes = NinoSerializer.Serialize(map);
+        T slot = null;
+        for (int length = 0; length < bytes.Length; length++)
+        {
+            var cut = bytes.AsSpan(0, length).ToArray();
+            Assert.ThrowsExactly<NinoDataException>(() => NinoDeserializer.Deserialize(cut, ref slot));
+            Assert.IsNull(slot, $"{typeof(T).Name} cut at {length}");
+        }
+
+        NinoDeserializer.Deserialize(bytes, ref slot);
+        CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(slot));
     }
 
     [TestMethod]

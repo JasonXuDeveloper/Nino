@@ -489,7 +489,17 @@ Rules in short:
   53030401559); made inline 0.96 and 0.98, but the reads of `FrozenStringIntMap32` and `ReadOnlyStringIntMap32` then
   left `MapEntry`'s offsets and `Reader.ReadElements` calls (`asm.py --inline`); made in the short call 1.09 and 1.11
   with the caller's reader on the stack, 0.96 and 1.00 with it in registers ([jit.md](jit.md), "Registers": the calls
-  that never run).
+  that never run). Return the map from every call that makes or fills one, with the bytes read in an `out`, and never
+  hand out the slot's address, not even on the refill's branch (`ReadCursor` in `DictionaryFormatter`): one address
+  taken on a block that never runs kept the local slot in memory, six stack accesses on the empty path, a store read
+  back among them. Runners had the empty map 2 to 4 ns behind main on every CPU (run 53214501486). Cycles over main's
+  before and after, local, x64 under Rosetta: 1.26 and 1.18 in two runs, then 1.05 and 0.99; Arm64 0.95 both times, so
+  this Mac does not show the loss there. Removing only one of the two addresses was not enough.
+  `Dictionary<int, int>`, made through `MergeDestination.Create`, went from 1.32 to 0.96 on Arm64 with the same change
+  (1.03 on x64 both times), maps with pairs and as members stayed level. Keep passing string maps their comparer, for
+  no pairs too: letting the constructor choose it was about even with `int` values, but took about 80 instructions
+  more with reference values (by reading: shared code looks up the type to cast the chosen comparer to): an empty
+  `Dictionary<string, string>` on Arm64 took 1.44 to 1.50 of main's cycles, against 1.04 to 1.07.
 - Share the actual presizing clamp in `NinoElements.Capacity` and keep the cheap eligibility tests at the hash set and
   dictionary callers. Why: a shared inline branch shortened the two callers by 10 IL bytes but added a 14-byte helper,
   for nothing measurable. Evidence: the Arm64 listings kept their sizes, only the x64 set listing shrank (6 bytes), and
