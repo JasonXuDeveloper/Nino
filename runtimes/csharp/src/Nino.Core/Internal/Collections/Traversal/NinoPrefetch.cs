@@ -47,7 +47,8 @@ namespace Nino.Core.Internal
         /// </summary>
         public static int Sink;
 
-        // The fewest values of a base worth sampling for software prefetch. Its cache estimate applies as well.
+        // The fewest values of a base worth sampling for software prefetch. The cache estimate applies as well, except to a
+        // wide base's writes (NinoDispatch.WriteMapped), which gain as soon as the objects leave a core's own cache.
         internal const int LongRun = 4096;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -67,6 +68,9 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter =>
             run.Count >= 3 * Run && run.InUse == NinoRun.AllInUse &&
             Scattered(ref run.First, run.Stride, read && NinoKind<TFormatter>.ReverseReadIsLocal);
+
+        // Stands for the formatter of values whose members nobody names: their objects alone are warmed.
+        internal readonly struct Objects : INinoFormatter { }
 
         internal ref struct Chunks<TFormatter> where TFormatter : struct, INinoFormatter
         {
@@ -151,19 +155,19 @@ namespace Nino.Core.Internal
 
         // Read only reference slots within the run. A short tail need not supply two more chunks.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Ahead<TFormatter>(ref byte first, int stride, int left)
+        internal static void Ahead<TFormatter>(ref byte first, int stride, int left)
             where TFormatter : struct, INinoFormatter
         {
             int sum = 0;
-            int far = Math.Min(left - 2 * Run, Run);
-            for (int i = 0; i < far; i++)
-                sum += At(Unsafe.As<byte, object>(ref Unsafe.Add(ref first, (nint)(2 * Run + i) * stride)));
+            nint offset = (nint)(2 * Run) * stride;
+            for (int far = Math.Min(left - 2 * Run, Run); far > 0; far--, offset += stride)
+                sum += At(Unsafe.As<byte, object>(ref Unsafe.Add(ref first, offset)));
             if (NinoKind<TFormatter>.PrefetchMembers)
             {
-                int near = Math.Min(left - Run, Run);
-                for (int i = 0; i < near; i++)
+                offset = (nint)Run * stride;
+                for (int near = Math.Min(left - Run, Run); near > 0; near--, offset += stride)
                 {
-                    object value = Unsafe.As<byte, object>(ref Unsafe.Add(ref first, (nint)(Run + i) * stride));
+                    object value = Unsafe.As<byte, object>(ref Unsafe.Add(ref first, offset));
                     if (value != null)
                         sum += default(TFormatter).PrefetchMembers(value);
                 }

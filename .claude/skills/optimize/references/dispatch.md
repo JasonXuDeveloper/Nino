@@ -864,15 +864,29 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   LuminPack's loop, which knows the type early. Hold only the address of the entry the next object hashes to, and read
   the object and its type again when its turn comes: a growth or a user's formatter may have replaced it, and a wrong
   entry then means an ordinary lookup, never the body of another type. Evidence (claude/polymorphic-ahead, local M4,
-  44 types, best cycles an element before and after): random order, 1,024 elements 47.8 and 32.0, 32,768 54.2 and 39.8,
-  131,072 54.5 and 41.9, a million, out of every cache, 74.6 and 72.6; a dictionary of 131,072 64.8 and 47.2; 0.96 to
-  1.02 of the time in a cyclic order and for one type. In llvm-mca's x64 models, which guess every jump right, what the
-  bodies share takes 8 to 15 % more cycles, because the position and the free bytes go through the stack once an
-  element: no x64 runner has timed it yet.
-  It replaced a second loop for long runs, which looked up 32 elements ahead into a buffer on the stack (local M4,
-  50,000 elements in random order: 793 µs without it, 758, 720 and 758 with 16, 32 and 64 ahead; 1,000 in a cyclic
-  order 3.70 and 4.97 µs). If long runs lose on a CPU, give this loop a constant distance to prefetch at, not a loop of
-  their own.
+  44 types, best cycles an element before and after): random order, 1,024 elements 47.8 and 32.0, 32,768 54.2 and
+  39.8, 131,072 54.5 and 41.9, a million, out of every cache, 74.6 and 72.6; a dictionary of 131,072 64.8 and 47.2;
+  0.96 to 1.02 of the time in a cyclic order and for one type. It replaced a second loop for long runs, which looked
+  up 32 elements ahead into a buffer on the stack (local M4, 50,000 elements in random order: 793 µs without it, 758,
+  720 and 758 with 16, 32 and 64 ahead; 1,000 in a cyclic order 3.70 and 4.97 µs). Runners (run 53251282146,
+  `PolymorphicWideMixedShuffled`, 32,768 objects, µs before and after): EPYC 7763 761 and 564, 9V45 623 and 507, Xeon
+  8370C 778 and 590, but Neoverse-N2 606 and 677: the next bullet.
+- Warm the objects of a long scattered row in batches beside the look one element ahead, not with a load an element
+  (`NinoDispatch.WarmObjects`, in `WriteMapped` from 4,096 elements on: 16 objects, 32 elements ahead). Why: the
+  header has one element's time to arrive. Where the last-level cache is far (the case's 2.5 MB leave the N2's own 1
+  MB) and the types come in no order, every wrong jump waits for a miss of its own, and the N2's window of 160
+  instructions holds no second element of 90 meanwhile. Loads in a tight loop fit that window and overlap. Hang the
+  batch on the loop's one end test (`offset <= stop`), so a row that is not warmed runs no instruction more an
+  element. Evidence: llvm-mca's N2 model of both listings with a latency for the header's miss (`LLVM-MCA-LATENCY`,
+  [SKILL.md](../SKILL.md), "Reading the listings"), cycles an element with every jump guessed wrong, for a miss of 0,
+  60 and 150 cycles: 32 lookups ahead 37, 40, 49; one element ahead 25, 47, 92; with one load an element besides 25,
+  35, 80; with a batch of 8 26, 30, 41, of 16 26, 28, 34, of 32 26, 28, 34. Local M4, random order, cycles an element
+  with one element ahead and with the batches: a million elements 76.0 and 58.5, 131,072 on efficiency cores 138 and
+  113; where the objects still fit the near cache it costs 3 to 6 % (32,768 elements 38.8 and 39.8, efficiency cores
+  45.2 and 47.8, x64 under Rosetta 54.3 and 56.5); rows below 4,096 elements and rows in allocation order run the same
+  instructions. The N2 itself has not timed it yet. The runs of 16 that `NinoPrefetch.Chunks` hands to other loops
+  lost to it here (local M4, 32,768 elements 41.1 and 39.3 cycles, efficiency cores 50.0 and 46.4): a call and a
+  prolog a chunk, and no look ahead at each chunk's start.
 - Keep what a loop over bodies holds from element to element down to what the registers a call saves can take, five on
   x64 Linux: the writer, the table, the last entry, one offset that is zero there, both place and count, and the entry
   found ahead. Keep the room an element asks for a constant, with one check where the table is taken

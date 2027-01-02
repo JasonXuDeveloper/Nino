@@ -147,8 +147,8 @@ prefetch again anywhere.
   For a dictionary or set, follow the entry stride from the value, preserving the original key
   writer. Leave sparse entries and linked and tree walks alone. A polymorphic base's runs start at
   4,096 elements, above that where the cache budget requires it (`NinoKind.DispatchPrefetchThreshold`);
-  the loop of a wide base looks one element ahead besides, at any length ([dispatch.md](dispatch.md),
-  "Branches in mixed write runs"). Two stages for elements with reference
+  the writes of a wide base look one element ahead at any length and, from 4,096 scattered elements on whatever the
+  cache, warm batches of their own ([dispatch.md](dispatch.md), "Branches in mixed write runs"). Two stages for elements with reference
   members: at i prefetch element i+2D, at i+D prefetch its members' targets. A prefetch on
   every element cost 14-15 % on 1,000 cached objects, and a large-collection branch that needed a runtime generic
   lookup spilled the caller (Shapes 1 to 7 stack accesses). Platforms: .NET x64 `Sse.Prefetch0`; .NET Arm64 has no

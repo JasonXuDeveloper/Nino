@@ -255,8 +255,12 @@ namespace Nino.Core.CompilerServices
             if (offset > 0)
                 return;
 
+            // The loop's one end test serves both: a row that is not warmed stops at its last entry only.
+            nint stop = count >= NinoPrefetch.LongRun && IsScattered(ref first, count, shape.Stride, shape.InUse)
+                ? WarmObjects(ref last, offset, shape.Stride)
+                : 0;
             var cursor = new NinoWriteCursor(ref writer);
-            do
+            while (true)
             {
                 cursor.Room(space, ref writer);
                 if (typeof(TKey) == typeof(EncodedKey))
@@ -289,9 +293,31 @@ namespace Nino.Core.CompilerServices
 #else
                 cursor.Advance(written);
 #endif
-            } while (offset <= 0);
+                if (offset <= stop)
+                    continue;
+                if (stop == 0)
+                    break;
+                stop = WarmObjects(ref last, offset, shape.Stride);
+            }
 
             writer.UnsafeSetCursor(ref cursor.Cur, cursor.Avail);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool IsScattered(ref byte first, int count, nint stride, int inUse) =>
+            NinoPrefetch.Supported && NinoPrefetch.Start<NinoPrefetch.Objects>(
+                new NinoRun(ref first, count, (int)stride, NinoRun.NoKey, inUse), read: false);
+
+        // Loads the objects of a later batch, and returns the last entry to write before the next one. The loop's look one
+        // value ahead is enough only where a header comes from a near cache. Where the last level is far, each mispredicted
+        // jump waits for a miss of its own, and a short window (160 instructions on Neoverse-N2) holds no other value
+        // meanwhile. A batch of loads fits that window, so its misses overlap; a load an element inside the loop does not.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static nint WarmObjects(ref byte last, nint offset, nint stride)
+        {
+            NinoPrefetch.Ahead<NinoPrefetch.Objects>(ref Unsafe.Add(ref last, offset), (int)stride,
+                1 - (int)(offset / stride));
+            return (nint)Math.Min(0L, offset + (NinoPrefetch.Run - 1) * stride);
         }
 
         // Moves to the next entry in use and returns the guess for its value, any behind the last entry.

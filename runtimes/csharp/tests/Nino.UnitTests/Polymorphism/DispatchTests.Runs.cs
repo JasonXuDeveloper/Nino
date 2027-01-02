@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
+using Nino.Core.Internal;
 
 namespace Nino.UnitTests
 {
@@ -143,6 +144,22 @@ namespace Nino.UnitTests
                 bytes = NinoSerializer.Serialize(run.Select((value, i) => (i, value)).ToDictionary(p => p.i, p => p.value));
                 CollectionAssert.AreEqual(bytes, NinoSerializer.Serialize(NinoDeserializer.Deserialize<Dictionary<int, T>>(bytes)));
             }
+        }
+
+        [TestMethod]
+        public void LongScatteredMappedRunsWriteEveryValueAsAlone()
+        {
+            const int count = 5000;   // the last batch is short
+            MixedRoot[] run = MixedRun(count, every: 2);
+            var random = new Random(count);
+            for (int i = count - 1; i > 0; i--)
+            {
+                int j = random.Next(i + 1);
+                (run[i], run[j]) = (run[j], run[i]);
+            }
+            Assert.IsTrue(NinoPrefetch.Scattered(ref Unsafe.As<MixedRoot, object>(ref run[0])), "long enough, but not warmed");
+            Assert.AreEqual(1, run.Count(static value => value == null));
+            ElementsMatch(run);
         }
 
         /// <summary>Objects of the types of <paramref name="values"/> with nothing set, null for a null.</summary>
