@@ -47,8 +47,7 @@ namespace Nino.Core.Internal
         /// </summary>
         public static int Sink;
 
-        // The dispatch table stages 32 candidates at a time. Both paths need a long enough run
-        // to amortize sampling. The cache estimate also applies to software prefetch.
+        // The fewest values of a base worth sampling for software prefetch. Its cache estimate applies as well.
         internal const int LongRun = 4096;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -184,10 +183,7 @@ namespace Nino.Core.Internal
         /// first shape of the benchmark's array lay 132 KB after the second. Shuffled, a step that short is
         /// improbable. A null among them (a new array being read) is not prefetched either.
         /// </summary>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool Scattered(ref object first) => Scattered(ref first, reverseIsLocal: false);
-
-        private static bool Scattered(ref object first, bool reverseIsLocal) =>
+        internal static bool Scattered(ref object first, bool reverseIsLocal = false) =>
             Scattered(ref Unsafe.As<object, byte>(ref first), IntPtr.Size, reverseIsLocal);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

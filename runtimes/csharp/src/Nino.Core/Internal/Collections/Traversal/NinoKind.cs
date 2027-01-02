@@ -163,6 +163,12 @@ namespace Nino.Core.Internal
 
         public static readonly bool SealedRunItem = default(TFormatter).HasSealedRunItem;
 
+        /// <summary>Whether the formatter may write raw memory: where the value's layout allows it, or where the
+        /// formatter behind a <c>CachedFormatter</c> does (<see cref="RawFormatter.Is{T,TFormatter}"/> says it), asked
+        /// without the value's type, for .NET 8 (<see
+        /// cref="NinoItems.TryWriteRun{TA,TB,TFormatterA,TFormatterB,TStorage}"/>).</summary>
+        public static readonly bool Raw = Facts != null || typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter));
+
         /// <summary><see cref="INinoFormatter.HasRunLoop"/>: the values of a run (<see cref="NinoRun"/>) in one
         /// generated loop.</summary>
         public static readonly bool Runs = Facts?.Runs ?? default(TFormatter).HasRunLoop;
@@ -176,10 +182,13 @@ namespace Nino.Core.Internal
         public static readonly bool KeyItemRuns = Facts?.KeyItemRuns ??
             (KeyedRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter)));
 
-        /// <summary>Whether that loop is a polymorphic base's, where a key of four or eight bytes costs one more item and
-        /// any other a call (<see cref="NinoDispatch.WriteEntries{TCases}"/>).</summary>
+        /// <summary>Whether the loop that writes a key (<see cref="KeyedRuns"/>) is a polymorphic base's, where one of
+        /// four or eight bytes costs one more item and any other a call
+        /// (<see cref="NinoDispatch.WriteEntries{TCases}"/>). Not every loop of values that dispatch writes one: a flat
+        /// class that is not sealed, with no subtype known here, writes its run by its items, which see no key.
+        /// </summary>
         public static readonly bool WordKeyRuns = Facts?.WordKeyRuns ??
-            (Runs && (Traits & NinoBodyTraits.Dispatches) != 0);
+            (KeyedRuns && (Traits & NinoBodyTraits.Dispatches) != 0);
 
         public static readonly bool NodeWrite = default(TFormatter).HasNodeWrite;
 
@@ -198,6 +207,11 @@ namespace Nino.Core.Internal
             (ReadRuns && (Traits & NinoBodyTraits.Dispatches) != 0 &&
              typeof(TFormatter).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
                  { Tool: "Nino.Generator.KeyedReadRun", Version: "1" });
+
+        /// <summary>Whether a loop of the values reads keys of some kind between them: false drops that loop before
+        /// it is inlined, where <see cref="NinoItems.ReadLoop{TA,TFormatterA,TFormatterB}"/>, a call, says it too
+        /// late for .NET 8, whose budget a dead arm spends as well.</summary>
+        public static readonly bool KeyReads = Cursor || KeyedReadRuns || IntKeyedReadRuns;
 
         /// <summary><see cref="INinoFormatter.HasFlat"/>: a class whose runs the item loops move.</summary>
         public static readonly bool Flat = Facts?.Flat ?? default(TFormatter).HasFlat;
@@ -222,8 +236,7 @@ namespace Nino.Core.Internal
         /// <see cref="INinoFormatter.PrefetchBytes"/>.</summary>
         public static readonly int PrefetchThreshold = NinoPrefetch.Threshold(PrefetchBytes, PrefetchMembers);
 
-        // The ordinal dispatcher and lookahead share the same minimum count. Cache the
-        // combined test so an eligible dispatch entry needs only one comparison.
+        // Both minimum counts in one field: a dispatch entry needs only one comparison.
         public static readonly int DispatchPrefetchThreshold = Math.Max(NinoPrefetch.LongRun - 1, PrefetchThreshold);
 
         // A nested serializer can call the same loop again. Keep those calls inline.

@@ -533,8 +533,12 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
 - Keep a branch that no caller can take out of a method shared over a class, value tuples and structs that hold a
   reference included (their code is shared too): its test is no JIT-time constant there, and what it guards is
   compiled into every caller. Evidence (#587, x64, `NinoDictionary.WriteEntries` for `<int, (int, string, long)>`):
-  1,217 instructions (5,594 bytes) where it called `NinoItems.WriteRun`, which also takes runs with a key of their own
-  in front, 938 (4,316) where it calls `WriteRunLoop`: a map's entries never have such a key.
+  1,217 instructions (5,594 bytes) where it called the write of a run of pairs (`NinoItems.TryWriteRun` now), which also
+  takes runs with a key of their own in front, 938 (4,316) where it calls `WriteRunLoop`: a map's entries never have
+  such a key. The offsets of a pair's items are no constants there either. A test of them in front of the loops, which
+  a run never fails (it is there because they are known), compiled every loop behind it: the read of a run of
+  `KeyValuePair<int, Base>` had 4,167 bytes with it and has 250 without, the write of a row of
+  `KeyValuePair<string, int>` 960 and 269 (`NinoItems.Known`; claude/polymorphic-ahead).
 - Move value tuples and pairs that hold a string through that keyed chain too, as a map's values and as its keys. As
   keys the chain is shifted by one item: on the wire the second item of a pair lies in front of the next pair's first,
   so the first item's loop takes it as the key of its run (`WriteShifted` from 8 pairs, `ReadShifted` from 4, runs
@@ -544,17 +548,28 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   17,264, `Tuple<int, long>` keys in 3,550 instead of 15,185; their reads take only 5 to 6 % fewer instructions, since
   `Tuple.GetHashCode` boxes each item (about 450 of 600 instructions a pair).
   Do not shift a first item whose loop writes the key by itself (`NinoRun.WriteKey`, `NinoWriteCursor.Key`): lists
-  took 97 cycles instead of 84 for 8 pairs, 6,952 instead of 6,124 for 1,000. A hierarchy gains only where all its
-  subtypes are raw and the second item has 4 or 8 bytes: 1,000 pairs in 0.56 (`int`) and 0.62 (`long`) of the time,
-  `MixedPairsPolymorphicKey` 9,562 to 4,519 (LuminPack 5,988), but `Guid`s 3.2 times as long. With a string in one
-  subtype `int` values took 0.63 to 0.89 where half the objects are of it and up to 1.17 where none is, `long` and
-  string values 1.4. Only the generator knows which hierarchy it is (`DispatchEntry.RawBody` of every case);
-  telling the loops, by a flag of `BodyTraits`, is still open.
+  took 97 cycles instead of 84 for 8 pairs, 6,952 instead of 6,124 for 1,000. A hierarchy's loop is the exception for
+  keys of 4 or 8 bytes, which cost it one store where any other key is a call (`NinoKind.WordKeyRuns`): a map's 1,000
+  `int` values behind such keys in 0.56 of the time, `long`s in 0.62, `MixedPairsPolymorphicKey` 9,562 to 4,519
+  (LuminPack 5,988). Strings took 1.2 to 1.5 of the pair loop's cycles there, `Guid`s 1.7.
+- Send a tuple or a pair with a polymorphic item through the loops a map's entries have (`NinoItems`: the base's loop
+  with the other item as its key, shifted where the base comes first, else `WriteMixed` with both formatters bound),
+  never one by one through its own formatter. Evidence (claude/polymorphic-ahead, 1,000 `(Base, X)` each, cycles over
+  those of the base's tuple formatter, local M4): with an `int` written in 0.44 (20 types) and 0.52 (44 types), a `long`
+  0.42, a `Guid` 0.63, a string 0.77; `int`s read in 0.70 and 0.83, over the objects already there in 0.43, as
+  `KeyValuePair` in 0.62 and 0.22. Still one by one: `(string, Base)` and `(long, Base)` reads (the generated read loop
+  takes an `int` in front only), tuples of three or more items with a base among them.
+- Open no loop for a short run in code shared over a class: every step to it is a look-up and a call there. Ask the
+  count first and move the pairs where they stand (`NinoItems.TryWriteRun`: 8 pairs written, 4 read), and keep the call
+  of the loop itself in the composite's own method, since a generic method that is inlined looks up what its calls need
+  where it is inlined, on the short path too. Evidence (as above, `(Base, int)[]`): one pair 68.2 cycles through the
+  steps to the loop, 34.5 in place, 34.1 before; the row's write 687 and 156 instructions. Hand the items' offsets down
+  as numbers: a member of a struct nested in the composite's formatter is a look-up and a call through a pointer too.
 - Keep two loops that one run-time test chooses between in two methods, and share no inlined helper between them whose
   branch goes the other way. Why: Tier1 lays out as cold code the one that had not run when the profile was taken.
   Evidence (#587, local Arm64): keyed and plain runs of value tuples behind one test in one method took 18 to 46 %
   more cycles at 2 to 3 % more instructions, one of them moved out of line 10 to 20 % more for small arrays, separate
-  hooks (`NinoItems.WriteRun` with a key in front, `Write` without) none. Still open: `NinoRun.Skips` is inlined in
+  methods (`NinoItems.WriteFirst` with a key in front, `Write` without) none. Still open: `NinoRun.Skips` is inlined in
   the loops for runs with and without free entries, and a map with freed entries takes 12 % more cycles in a process
   that also writes dense runs, none alone or with `DOTNET_TieredPGO=0`. Time such a case alone, after the other one,
   and without the profile. Compare the listings before the times, and list each build twice: the cycles of equal code
@@ -842,24 +857,36 @@ adding a formatter lookup, a delegate or an interface call to a hot path. Go, Ru
   3.71 to 14.00 ns per element. It also raised the fixed-only sample of the mixed base from 193 to
   688 µs per call. Keep the short copy-plan sample for this latter run. The ordinals lie in
   a copy of the table's entries, in the plan's place; in an array of their own they cost a second load an element.
-- For long, scattered ordinal runs, compute the candidate slots for 32 elements before writing.
-  Keep only indices on the stack. Reload each object and recheck its exact header before using the
-  candidate. Retry the lookup on a mismatch with the outlined ordinal lookup. Keep both the
-  direct and staged switches in their own loops. Merging the retry into the ordinary lookup
-  and sharing the body decision cost 488 → 541 µs on the shuffled mixed write, with both
-  tables collision-free (local Arm64). Reverting those changes brought the two orders back
-  to 478 → 479 and 479 → 482 µs against the baseline. Match the probe flags before timing
-  the uniform copy case. Two loads of the same binary took 2,679 and 622 ns for WideArray
-  with and without probing, respectively. Passing
-  the current slot by reference to a shared loop does not advance the caller's reference when that
-  loop rebinds its local. After fixing the block advance, the merged loop took 11.02 → 11.97 µs on
-  the cyclic mixed write and 1,461 → 1,475 µs on the 32,768-element shuffled write (local Arm64,
-  three process medians per version, tiering off). Use the direct loop below 4,096 or for nearby allocations.
-  On local Arm64 the 50,000-element shuffled probe took 793 µs directly and 758 / 720 / 758 µs
-  with 16 / 32 / 64 ahead. Unconditional staging made the 1,000-element cyclic run slower
-  (3.70 → 4.97 µs at 32). The mixed-refill experiment lost at both lengths. Header warming for the
-  20-case chain helped the 50,000-element shuffled write (316 → 254 µs) and cost the ordered and
-  1,000-element runs. Keep those reader and short-chain kernels until their own guarded forms are proved.
+- Find the type of the next element while the current one is written, in the one loop of every wide base
+  (`NinoDispatch.WriteMapped`: rows, sets and dictionaries of any length). Why: the jump to a body otherwise waits for
+  the object, its header, the hash, the entry and the jump table in turn. Where the types come in no order the CPU
+  guesses that jump, and learns that it was wrong only at the end of the chain: 55 to 57 cycles a wrong guess, 28 in
+  LuminPack's loop, which knows the type early. Hold only the address of the entry the next object hashes to, and read
+  the object and its type again when its turn comes: a growth or a user's formatter may have replaced it, and a wrong
+  entry then means an ordinary lookup, never the body of another type. Evidence (claude/polymorphic-ahead, local M4,
+  44 types, best cycles an element before and after): random order, 1,024 elements 47.8 and 32.0, 32,768 54.2 and 39.8,
+  131,072 54.5 and 41.9, a million, out of every cache, 74.6 and 72.6; a dictionary of 131,072 64.8 and 47.2; 0.96 to
+  1.02 of the time in a cyclic order and for one type. In llvm-mca's x64 models, which guess every jump right, what the
+  bodies share takes 8 to 15 % more cycles, because the position and the free bytes go through the stack once an
+  element: no x64 runner has timed it yet.
+  It replaced a second loop for long runs, which looked up 32 elements ahead into a buffer on the stack (local M4,
+  50,000 elements in random order: 793 µs without it, 758, 720 and 758 with 16, 32 and 64 ahead; 1,000 in a cyclic
+  order 3.70 and 4.97 µs). If long runs lose on a CPU, give this loop a constant distance to prefetch at, not a loop of
+  their own.
+- Keep what a loop over bodies holds from element to element down to what the registers a call saves can take, five on
+  x64 Linux: the writer, the table, the last entry, one offset that is zero there, both place and count, and the entry
+  found ahead. Keep the room an element asks for a constant, with one check where the table is taken
+  (`NinoDispatch.Mapped`'s constructor: a copy longer than the generated room is refused), and the hash's multiplier
+  and mask in front of the table's entries, one address for both. Why: as the larger of the two the room was a value in
+  the sixth register, and the entry went to the stack. Together they took single values to 0.93 of the time and linked
+  nodes to 0.84, which do not look ahead.
+- Do not look ahead in the reads of a wide base. The refill from the table (`NinoDispatch.ReadMappedRun`) has no jump
+  on the type, and the other reads jump on the id in the data, which is known only once the item before it is read. A
+  refill that staged its lookups lost at both lengths.
+- Do not warm headers ahead for a chain of compares: for 20 cases it helped 50,000 elements in random order (316 to
+  254 µs) and cost ordered runs and runs of 1,000.
+- Match the probe flags before timing the uniform copy case: two loads of the same binary took 2,679 and 622 ns for
+  `WideArray` with and without probing.
 
 ### The run loops of a base (#587)
 

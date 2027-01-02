@@ -323,19 +323,33 @@ namespace Nino.Fuzz
         {
             return new Runs
             {
-                Shapes = Enumerable.Range(0, 60).Select(i => (i < 20 ? 0 : i % 9) switch
-                {
-                    0 => new CopyShapeA { X = i, Y = -i }, 1 => new CopyShapeB { X = i, Y = 8, Z = 32 },
-                    2 => new CopyShapeC { Y = i }, 3 => new CopyShapeD { Y = i }, 4 => new CopyShapeE { Y = i },
-                    5 => new CopyShapeF { Y = i }, 6 => new CopyShapeG { Y = i }, 7 => new CopyShapeH { Y = i },
-                    _ => i % 2 == 0 ? null : (CopyShape)new CopyShapeText { Text = "shape " + i },
-                }).ToArray(),
+                Shapes = Enumerable.Range(0, 60).Select(i => Shape(i < 20 ? 0 : i % 9, i)).ToArray(),
                 Ints = Boxes(48, i => i).Append(new RunInt { Value = 1, Extra = -1 }).ToArray(),
                 Tuples = Boxes(40, i => (i, -1000L * i)).Append(new RunPair { Value = (1, 2), Name = "pair", Extra = 3 }).ToList(),
                 Texts = Boxes(40, i => (i, i % 5 == 0 ? null : i % 7 == 3 ? "日本" + i : "text " + i)),
                 Sealeds = Boxes(40, i => (i % 6 == 5 ? null : new RunItem { X = i, Y = -i }, i)),
                 Opens = Boxes(40, i => (i % 6 == 5 ? null : i % 4 == 3 ? new RunOpenItemSub { X = i, S = "sub" } : new RunOpenItem { X = i, Y = -i }, i)).ToList(),
                 Dates = Boxes(36, i => new DateTime(2024, 1, 2, 3, 4, 5, (DateTimeKind)(i % 3)).AddDays(i)),
+                ShapesFirst = Enumerable.Range(0, 30).Select(i => (Shape(i % 9, i), -i)).ToArray(),
+                ShapesNamed = Enumerable.Range(0, 20).Select(i => (Shape(i % 9, i), i % 4 == 1 ? null : "n" + i)).ToList(),
+                BoxesFirst = Boxes(30, i => i).Select((box, i) => new KeyValuePair<RunBox<int>, int>(box, i * 31)).ToArray(),
+                SealedLast = Enumerable.Range(0, 20).Select(i => (i, Sealed(i))).ToArray(),
+                SealedFirst = Enumerable.Range(0, 20).Select(i => (Sealed(i), i % 4 == 2 ? null : "s" + i)).ToList(),
+                OpensFirst = Enumerable.Range(0, 20).Select(i => (i % 5 == 1 ? null : new RunOpenAlone { X = i, S = "o" + i }, i)).ToArray(),
+            };
+
+            static CopyShape Shape(int kind, int i) => kind switch
+            {
+                0 => new CopyShapeA { X = i, Y = -i }, 1 => new CopyShapeB { X = i, Y = 8, Z = 32 },
+                2 => new CopyShapeC { Y = i }, 3 => new CopyShapeD { Y = i }, 4 => new CopyShapeE { Y = i },
+                5 => new CopyShapeF { Y = i }, 6 => new CopyShapeG { Y = i }, 7 => new CopyShapeH { Y = i },
+                _ => i % 2 == 0 ? null : new CopyShapeText { Text = "shape " + i },
+            };
+
+            static FlatSealed Sealed(int i) => i % 5 == 3 ? null : new FlatSealed
+            {
+                Id = i, Name = "f" + i, Tag = i % 2 == 0 ? null : "日", At = new DateTime(2024, 1, 2).AddDays(i),
+                Flag = i % 2 == 0, Text = "", Price = i,
             };
 
             // A run of one type, then every type in turn, with a null among them.

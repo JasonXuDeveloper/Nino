@@ -84,7 +84,10 @@ Collections/                 arrays, BCL and user collections, empty ones, Stack
                              (CursorTests: every string, UTF-8, raw and block pairing, [NinoUtf8] members, sorted and
                              concurrent dictionaries, merges, hostile pairs, and hostile runs: bad lengths at any string
                              rejected before one is read, invalid UTF-8, repeated keys; tuple objects, alone and in runs,
-                             against their items' own writes and reads), the item loops of classes
+                             against their items' own writes and reads), pairs and tuples in runs against each written
+                             and read alone (CompositionTests: a base, a flat class, a string or a nullable value as
+                             either item, over old values, growing at every byte, every cut, a changed value at every
+                             byte; an emptied dictionary filled again), the item loops of classes
                              whose body is flat (FlatTests, with Subset's FlatTypes.cs: bytes against the generated
                              body, which runs take the loops (no element-by-element frame), subtypes, reuse, sets, runs
                              past the inline depth, hostile data; FlatTests.Bodies.cs: keyed, version-tolerant and
@@ -125,9 +128,10 @@ Layout/                      raw structs, padding, the portable (canonical) layo
                              (BlockCopyTests)
 Polymorphism/                inheritance, dispatch (DispatchTests; DispatchTests.Runs.cs: runs through a base's type
                              table and bodies a run loop calls, against each value written alone, the buffer growing at
-                             every byte; refills through that table into objects of the right type and of others, from
-                             cut data and unknown ids), the registry, generic polymorphic bases, cross-assembly
-                             subtypes, C# union cases and their wire type ids (.NET 11),
+                             every byte, free entries anywhere, slots replaced once their type was found, more types
+                             than one hash keeps apart; refills through that table into objects of the right type and
+                             of others, from cut data and unknown ids), the registry, generic polymorphic bases,
+                             cross-assembly subtypes, C# union cases and their wire type ids (.NET 11),
                              what attributes on interface members do and explicit implementations of them
                              (InterfaceMemberAttributeTests)
 Versioning/                  version-tolerant and keyed types read across versions

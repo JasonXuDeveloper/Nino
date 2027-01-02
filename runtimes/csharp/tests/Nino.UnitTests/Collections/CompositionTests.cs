@@ -1,21 +1,26 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Nino.Core;
 using Nino.Core.CompilerServices;
 using Nino.Core.Internal;
 using Nino.UnitTests.Subset.Blocks;
+using MaybeFormatter = Nino.Core.NullableFormatter<int, Nino.Core.UnmanagedFormatter<int>>;
+using MixedFormatter = NinoGen.Nino_UnitTests_DispatchTests_MixedRootFormatter;
+using OpenFormatter = NinoGen.Nino_UnitTests_CompositionTests_OpenItemFormatter;
 using RootFormatter = NinoGen.Nino_UnitTests_DispatchRootFormatter;
+using SealedFormatter = NinoGen.Nino_UnitTests_CompositionTests_SealedItemFormatter;
 
 #nullable disable
 namespace Nino.UnitTests
 {
     /// <summary>
     /// Composites (a <c>KeyValuePair</c>, a value tuple of two) compose what their items do on a run, one rule for all of
-    /// them (NinoItems): a run holding strings through the item loops, a polymorphic second item through its
-    /// base's run loop, one holding a collection value by value, and a dropped composite's items recycled. The bytes are
-    /// always each item's own write.
+    /// them (NinoItems): a run holding strings through the item loops, a polymorphic item through its base's run loop,
+    /// the other one in front of it or behind it, one holding a collection value by value, and a dropped composite's
+    /// items recycled. The bytes are always each item's own write.
     /// </summary>
     [TestClass]
     [DoNotParallelize]
@@ -124,6 +129,265 @@ namespace Nino.UnitTests
                 CollectionAssert.AreEqual(
                     Expected<string, DispatchRoot, StringFormatter, RootFormatter>(strings),
                     NinoSerializer.Serialize(strings));
+            }
+        }
+
+        // Positional: the item loops take only such a sealed class as one of two items (NinoKind.SealedRunItem). In this
+        // assembly, as no other one sees the formatters that the tests bind.
+        [NinoType]
+        public sealed class SealedItem
+        {
+            public int A;
+            public string B;
+            public long C;
+        }
+
+        [NinoType]
+        public class OpenItem
+        {
+            public int A;
+            public string B;
+        }
+
+        private static SealedItem Sealed(int i) =>
+            i % 4 == 2 ? null : new SealedItem { A = i, B = Text(i), C = (long)i << 40 };
+
+        private static OpenItem Open(int i) => i % 4 == 1 ? null : new OpenItem { A = i, B = Text(i) };
+
+        private static int? Maybe(int i) => i % 3 == 0 ? null : i;
+
+        // Of a base whose types a table finds: copies and bodies of other kinds side by side.
+        private static DispatchTests.MixedRoot Mixed(int i) => (i % 6) switch
+        {
+            0 => new DispatchTests.Mixed84 { Id = i, A = -i, T = ~i },
+            1 => new DispatchTests.MixedText0 { Id = i, S = Text(i) },
+            2 => null,
+            3 => new DispatchTests.Mixed5 { Id = i, A = (byte)i },
+            4 => new DispatchTests.MixedInts { Id = i, A = new[] { i, 1, 2 } },
+            _ => new DispatchTests.MixedOpen { Id = i, S = "open" }
+        };
+
+        /// <summary>
+        /// <typeparamref name="TFormatter"/> without its runs: a collection over it writes and reads one element after
+        /// the other, each by the element's own methods.
+        /// </summary>
+        private readonly struct Alone<T, TFormatter> : INinoFormatter<T> where TFormatter : struct, INinoFormatter<T>
+        {
+            public void Serialize(T value, ref Writer writer) => default(TFormatter).Serialize(value, ref writer);
+            public void Deserialize(ref Reader reader, ref T value) =>
+                default(TFormatter).Deserialize(ref reader, ref value);
+        }
+
+        /// <summary>
+        /// A composite of two with a polymorphic item, a flat class or a nullable, the other item in front of it or behind
+        /// it: a run of any length, on both sides of those its loops start at, writes and reads what the collection does
+        /// element by element, into the same objects, and refuses the same data.
+        /// </summary>
+        [TestMethod]
+        public void CompositesInRunsDoWhatEachDoesAlone()
+        {
+            Assert.IsTrue(NinoKind<ValueTupleFormatter<DispatchRoot, int, RootFormatter, UnmanagedFormatter<int>>>.ReadRuns);
+            Assert.IsTrue(NinoKind<ValueTupleFormatter<DispatchRoot, string, RootFormatter, StringFormatter>>.ReadRuns);
+            Assert.IsTrue(NinoKind<KeyValuePairFormatter<DispatchRoot, int, RootFormatter, UnmanagedFormatter<int>>>.ReadRuns);
+            Assert.IsTrue(NinoKind<SealedFormatter>.SealedRunItem);
+            Assert.IsTrue(NinoKind<OpenFormatter>.Flat && !NinoKind<OpenFormatter>.SealedRunItem);
+
+            BothWays<DispatchRoot, int, RootFormatter, UnmanagedFormatter<int>>(RunTests.Root, i => -i, everywhere: true);
+            BothWays<DispatchRoot, long, RootFormatter, UnmanagedFormatter<long>>(RunTests.Root, i => (long)i << 33);
+            BothWays<DispatchRoot, Guid, RootFormatter, UnmanagedFormatter<Guid>>(RunTests.Root,
+                i => new Guid(i, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
+            BothWays<DispatchRoot, string, RootFormatter, StringFormatter>(RunTests.Root, Text);
+            BothWays<DispatchRoot, int?, RootFormatter, MaybeFormatter>(RunTests.Root, Maybe);
+            BothWays<DispatchRoot, SealedItem, RootFormatter, SealedFormatter>(RunTests.Root, Sealed);
+            BothWays<DispatchRoot, OpenItem, RootFormatter, OpenFormatter>(RunTests.Root, Open);
+            BothWays<DispatchRoot, DispatchRoot, RootFormatter, RootFormatter>(RunTests.Root, RunTests.Root);
+            BothWays<DispatchTests.MixedRoot, int, MixedFormatter, UnmanagedFormatter<int>>(Mixed, i => -i);
+            BothWays<DispatchTests.MixedRoot, string, MixedFormatter, StringFormatter>(Mixed, Text);
+            BothWays<SealedItem, int, SealedFormatter, UnmanagedFormatter<int>>(Sealed, i => -i);
+            BothWays<SealedItem, string, SealedFormatter, StringFormatter>(Sealed, Text, everywhere: true);
+            BothWays<OpenItem, int, OpenFormatter, UnmanagedFormatter<int>>(Open, i => -i);
+            BothWays<int?, int, MaybeFormatter, UnmanagedFormatter<int>>(Maybe, i => -i);
+
+            static void BothWays<T1, T2, TF1, TF2>(Func<int, T1> first, Func<int, T2> second, bool everywhere = false)
+                where TF1 : struct, INinoFormatter<T1>
+                where TF2 : struct, INinoFormatter<T2>
+            {
+                Each<T1, T2, TF1, TF2>(first, i => second(i + 1), everywhere);
+                Each<T2, T1, TF2, TF1>(second, i => first(i + 1), everywhere);
+            }
+
+            static void Each<T1, T2, TF1, TF2>(Func<int, T1> first, Func<int, T2> second, bool everywhere)
+                where TF1 : struct, INinoFormatter<T1>
+                where TF2 : struct, INinoFormatter<T2>
+            {
+                InRuns<(T1, T2), ValueTupleFormatter<T1, T2, TF1, TF2>>(i => (first(i), second(i)),
+                    item => new object[] { item.Item1, item.Item2 }, everywhere);
+                InRuns<KeyValuePair<T1, T2>, KeyValuePairFormatter<T1, T2, TF1, TF2>>(
+                    i => new KeyValuePair<T1, T2>(first(i), second(i)),
+                    item => new object[] { item.Key, item.Value }, everywhere);
+            }
+
+            static void InRuns<T, TFormatter>(Func<int, T> make, Func<T, object[]> items, bool everywhere)
+                where TFormatter : struct, INinoFormatter<T>
+            {
+#if NET10_0_OR_GREATER && !NINO_CORE_NETSTANDARD
+                const bool valuesHaveLoop = true;
+#else
+                const bool valuesHaveLoop = false; // NinoItems.HasRunLoop says why.
+#endif
+                Assert.AreEqual(valuesHaveLoop || RuntimeHelpers.IsReferenceOrContainsReferences<T>(),
+                    NinoKind<TFormatter>.Runs, typeof(T).ToString());
+                foreach (int count in new[] { 0, 1, 2, 3, 4, 7, 8, 9, 40 })
+                {
+                    T[] values = Enumerable.Range(0, count).Select(make).ToArray();
+                    // Every other element holds objects of the types the data has for it: the kinds repeat within 60.
+                    T[] Old() => Enumerable.Range(0, count).Select(i => make(i % 2 == 0 ? i + 60 : i + 1)).ToArray();
+                    AsAlone<T[], ArrayFormatter<T, TFormatter>, ArrayFormatter<T, Alone<T, TFormatter>>, T>(
+                        values, Old, all => all.ToArray(), all => all.SelectMany(items));
+                    if (!everywhere)
+                        continue;
+
+                    AsAlone<List<T>, ListFormatter<List<T>, T, TFormatter>,
+                        ListFormatter<List<T>, T, Alone<T, TFormatter>>, T>(
+                        values, Old, all => all.ToList(), all => all.SelectMany(items));
+                    AsAlone<HashSet<T>, HashSetFormatter<HashSet<T>, T, TFormatter>,
+                        HashSetFormatter<HashSet<T>, T, Alone<T, TFormatter>>, T>(
+                        values, Old, all => all.ToHashSet(), all => all.SelectMany(items));
+                    AsAlone<LinkedList<T>, CollectionFormatter<LinkedList<T>, T, TFormatter>,
+                        CollectionFormatter<LinkedList<T>, T, Alone<T, TFormatter>>, T>(
+                        values, Old, all => new LinkedList<T>(all), all => all.SelectMany(items));
+                    AsAlone<Dictionary<int, T>, DictionaryFormatter<int, T, UnmanagedFormatter<int>, TFormatter>,
+                        DictionaryFormatter<int, T, UnmanagedFormatter<int>, Alone<T, TFormatter>>, T>(values, Old,
+                        all => all.Select((value, i) => (value, i)).ToDictionary(pair => pair.i, pair => pair.value),
+                        all => all.Values.SelectMany(items));
+                }
+            }
+        }
+
+        /// <summary>
+        /// <typeparamref name="TRun"/> and <typeparamref name="TAlone"/>, a collection's formatter over its elements' own
+        /// and over <see cref="Alone{T,TFormatter}"/>, write <paramref name="values"/> and read them, new and over
+        /// <paramref name="old"/>, alike: the same bytes, the same objects kept; for nine elements also where the buffer
+        /// ends after any byte, and for data cut short or with a changed byte.
+        /// </summary>
+        private static void AsAlone<TCollection, TRun, TAlone, T>(T[] values, Func<T[]> old,
+            Func<IEnumerable<T>, TCollection> collect, Func<TCollection, IEnumerable<object>> items)
+            where TRun : struct, INinoFormatter<TCollection>
+            where TAlone : struct, INinoFormatter<TCollection>
+        {
+            string name = $"{typeof(TCollection)} of {values.Length}";
+            var collection = collect(values);
+            byte[] bytes = Rt.Write<TCollection, TAlone>(collection);
+            CollectionAssert.AreEqual(bytes, Rt.Write<TCollection, TRun>(collection), name);
+            CollectionAssert.AreEqual(bytes, Rt.Write<TCollection, TAlone>(Rt.Read<TCollection, TRun>(bytes)),
+                name + ", read new");
+
+            CollectionAssert.AreEqual(KeptBy<TAlone>(), KeptBy<TRun>(), name + ", objects kept");
+            if (values.Length != 9)
+                return;
+
+            for (int size = 1; size <= bytes.Length; size++)
+            {
+                using var buffer = new NinoArrayBufferWriter(size, new DispatchTests.OnRentPool());
+                var writer = new Writer(buffer);
+                default(TRun).Serialize(collection, ref writer);
+                writer.Flush();
+                Assert.IsTrue(buffer.WrittenSpan.SequenceEqual(bytes), $"{name}, a buffer of {size}");
+            }
+
+            for (int at = 0; at < bytes.Length; at++)
+            {
+                byte[] cut = bytes.AsSpan(0, at).ToArray();
+                Assert.ThrowsExactly<NinoDataException>(() => Rt.Read<TCollection, TRun>(cut), $"{name}, cut at {at}");
+                byte[] changed = (byte[])bytes.Clone();
+                changed[at] ^= (byte)(at % 3 == 0 ? 1 : at % 3 == 1 ? 0x80 : 0xFF);
+                Assert.IsTrue(Outcome<TAlone>(changed).AsSpan().SequenceEqual(Outcome<TRun>(changed)),
+                    $"{name}, byte {at} changed");
+            }
+
+            // Which objects a read over others keeps, by their places.
+            bool[] KeptBy<TFormatter>() where TFormatter : struct, INinoFormatter<TCollection>
+            {
+                var target = collect(old());
+                object[] before = items(target).ToArray();
+                target = Rt.Read<TCollection, TFormatter>(bytes, target);
+                CollectionAssert.AreEqual(bytes, Rt.Write<TCollection, TAlone>(target), name + ", read over others");
+                return items(target).Zip(before, ReferenceEquals).ToArray();
+            }
+
+            // What was read, written again behind the count of the bytes left, or null for data that was refused.
+            static byte[] Outcome<TFormatter>(byte[] data) where TFormatter : struct, INinoFormatter<TCollection>
+            {
+                var reader = new Reader(data);
+                TCollection value = default;
+                try
+                {
+                    default(TFormatter).Deserialize(ref reader, ref value);
+                }
+                catch (NinoDataException)
+                {
+                    return null;
+                }
+                return BitConverter.GetBytes(reader.Remaining).Concat(Rt.Write<TCollection, TAlone>(value)).ToArray();
+            }
+        }
+
+        /// <summary>
+        /// A dictionary emptied and filled again reads its pairs by the loop of its keys, as a new one does: the same
+        /// pairs, and none of them once the data is cut short. Written again, they are the bytes of each pair alone.
+        /// </summary>
+        [TestMethod]
+        public void AnEmptiedDictionaryIsFilledByTheLoopOfItsKeys()
+        {
+            Refill<DispatchRoot, int, RootFormatter, UnmanagedFormatter<int>>(RootKey, i => -i);
+            // A flat class that is not sealed dispatches too, but its loop writes no key (NinoKind.WordKeyRuns).
+            Refill<OpenItem, int, OpenFormatter, UnmanagedFormatter<int>>(OpenKey, i => -i);
+            Refill<OpenItem, long, OpenFormatter, UnmanagedFormatter<long>>(OpenKey, i => (long)i << 33);
+            Refill<DispatchRoot, string, RootFormatter, StringFormatter>(RootKey, Text);
+            Refill<(int, string), long, ValueTupleFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>,
+                UnmanagedFormatter<long>>(i => (i, Text(i)), i => (long)i << 33);
+            Refill<Tuple<int, string>, int, TupleFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>,
+                UnmanagedFormatter<int>>(i => Tuple.Create(i, Text(i)), i => -i);
+            Refill<(int, string), string, ValueTupleFormatter<int, string, UnmanagedFormatter<int>, StringFormatter>,
+                StringFormatter>(i => (i, Text(i)), i => Text(i + 1));
+
+            static DispatchRoot RootKey(int i) => RunTests.Root(i) ?? new DispatchMid { A = i };
+            static OpenItem OpenKey(int i) => new OpenItem { A = i, B = Text(i) };
+
+            static void Refill<TKey, TValue, TF1, TF2>(Func<int, TKey> key, Func<int, TValue> value)
+                where TF1 : struct, INinoFormatter<TKey>
+                where TF2 : struct, INinoFormatter<TValue>
+            {
+                foreach (int count in new[] { 1, 3, 4, 9 })
+                {
+                    string name = $"{typeof(TKey)}, {typeof(TValue)}, {count} pairs";
+                    Dictionary<TKey, TValue> Filled(int from, int to) =>
+                        Enumerable.Range(from, to - from).ToDictionary(key, value);
+                    byte[] bytes = Rt.Write<Dictionary<TKey, TValue>, DictionaryFormatter<TKey, TValue,
+                        Alone<TKey, TF1>, Alone<TValue, TF2>>>(Filled(0, count));
+                    for (int length = 0; length <= bytes.Length; length++)
+                    {
+                        var map = Filled(100, 120);
+                        map.Clear();
+                        if (length < bytes.Length)
+                        {
+                            byte[] cut = bytes.AsSpan(0, length).ToArray();
+                            Assert.ThrowsExactly<NinoDataException>(() => Rt.Read<Dictionary<TKey, TValue>,
+                                DictionaryFormatter<TKey, TValue, TF1, TF2>>(cut, map), $"{name}, cut at {length}");
+                            if (HashTables.Plan<TKey, TValue>.Inserts)
+                                Assert.AreEqual(0, map.Count, $"{name}, cut at {length}");
+                            map.Clear();
+                        }
+
+                        Assert.AreSame(map, Rt.Read<Dictionary<TKey, TValue>,
+                            DictionaryFormatter<TKey, TValue, TF1, TF2>>(bytes, map), name);
+                        CollectionAssert.AreEqual(bytes, Rt.Write<Dictionary<TKey, TValue>,
+                            DictionaryFormatter<TKey, TValue, TF1, TF2>>(map), $"{name}, after {length} bytes");
+                        foreach (var pair in map.ToArray())
+                            Assert.IsTrue(map.Remove(pair.Key), name);
+                        Assert.AreEqual(0, map.Count, name);
+                    }
+                }
             }
         }
 

@@ -491,28 +491,48 @@ namespace Nino.Core
         }
 
         // A run of tuples with a string among their items through the item loops, one call per run; a
-        // polymorphic second item's run loop, the first written by it.
+        // polymorphic item's run loop, the other item written by it.
         bool INinoFormatter.HasCursorRun => NinoItems.Cursor<T1, T2, TF1, TF2>(Offset1, Offset2);
 
         int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>
             NinoItems.Read<T1, T2, TF1, TF2>(run, Offset1, Offset2, ref data, end);
 
-        bool INinoFormatter.HasRunLoop =>
-            NinoItems.Cursor<T1, T2, TF1, TF2>(Offset1, Offset2) || NinoItems.RunLoop<T1, T2, TF1, TF2>(Offset1, Offset2);
+        private readonly struct Offsets : INinoPairOffsets
+        {
+            public int First => Offset1;
+            public int Second => Offset2;
+        }
+
+        bool INinoFormatter.HasRunLoop => NinoItems.HasRunLoop<T1, T2, TF1, TF2>(Offset1, Offset2);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>
-            NinoItems.WriteRun<T1, T2, TF1, TF2>(in run, Offset1, Offset2, ref writer);
+        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer)
+        {
+            if (!NinoItems.TryWriteRun<T1, T2, TF1, TF2, NinoItems.Sparse>(ref run.First, run.Count, run.Stride, run.Key,
+                    run.InUse, Offset1, Offset2, ref writer))
+                NinoItems.WriteMixed<T1, T2, TF1, TF2, Offsets>(ref run.First, run.Count, run.Stride, run.InUse, ref writer);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer) =>
-            NinoRun.WriteRow<ValueTupleFormatter<T1, T2, TF1, TF2>>(ref first, count, counted, Unsafe.SizeOf<(T1, T2)>(), ref writer);
+        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer)
+        {
+            int stride = Unsafe.SizeOf<(T1, T2)>();
+            if (counted)
+                writer.WriteLength(count);
+            if (!NinoItems.TryWriteRun<T1, T2, TF1, TF2, NinoItems.Dense>(ref first, count, stride, NinoRun.NoKey,
+                    NinoRun.AllInUse, Offset1, Offset2, ref writer))
+                NinoItems.WriteMixed<T1, T2, TF1, TF2, Offsets>(ref first, count, stride, NinoRun.AllInUse, ref writer);
+        }
 
-        bool INinoFormatter.HasReadRun => NinoItems.ReadLoop<T1, TF1, TF2>(Offset1, Offset2);
+        bool INinoFormatter.HasReadRun => NinoItems.HasReadRun<T1, T2, TF1, TF2>(Offset1, Offset2);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>
-            NinoItems.ReadRun<T1, T2, TF1, TF2>(in run, Offset1, Offset2, ref reader);
+        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)
+        {
+            if (!NinoItems.TryReadRun<T1, T2, TF1, TF2>(in run, Offset1, Offset2, ref reader))
+                NinoItems.ReadMixed<T1, T2, TF1, TF2, NinoItems.BorrowedReader>(
+                    in run, Offset1, Offset2, ref reader);
+        }
     }
 
     /// <summary>The fields of a <c>Tuple&lt;T1, T2&gt;</c>, and where they lie in it.</summary>

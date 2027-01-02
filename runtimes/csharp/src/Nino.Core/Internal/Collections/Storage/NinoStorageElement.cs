@@ -258,13 +258,10 @@ namespace Nino.Core.Internal
         public static void WriteRun(NinoRun run, ref Writer writer)
         {
             if (KeyedWrite)
-                NinoItems.WriteRunLoop<TKey, TValue, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
+                NinoItems.WriteRunLoop<TKey, TKeyFormatter, TValueFormatter>(run, KeyAt, ValueAt, ref writer);
             else
-            {
-                // A copy: by its own address the run would stay in memory for the other branch too.
-                var pairs = run;
-                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter, Offsets>(in pairs, ref writer);
-            }
+                NinoItems.WriteMixed<TKey, TValue, TKeyFormatter, TValueFormatter, Offsets>(ref run.First, run.Count,
+                    run.Stride, run.InUse, ref writer);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

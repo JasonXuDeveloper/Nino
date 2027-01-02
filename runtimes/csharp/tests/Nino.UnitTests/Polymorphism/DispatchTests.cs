@@ -979,7 +979,7 @@ namespace Nino.UnitTests
             Assert.AreEqual(47, ((BoundedSequenceFixed)restored[4]).Extra);
         }
 
-        private sealed class OnRentPool : ArrayPool<byte>
+        internal sealed class OnRentPool : ArrayPool<byte>
         {
             public Action OnNextRent;
 

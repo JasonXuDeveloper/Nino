@@ -64,6 +64,15 @@ Before writing any of it, search for the loop that already does the job; there u
 - End a run by its count, never by an address past its last element: an address inside the next object moves without the
   run when the collector compacts (#610, `audit-core`).
 - Step by the run's stride, not by the size of the element: a set's entries are wider than its values (#606).
+- Where an item may leave its loop to the formatter (a subtype; null over the object an element holds), pass the loop
+  what reads on from there (`INinoRunRest`), and compare such a run with its elements read one by one, over new and over
+  existing ones. Evidence: `(int, SealedClass)[]` and `KeyValuePair<int, SealedClass>[]` read over their elements took
+  the loop of two items without one and threw at a null from four elements on
+  (`CompositionTests.CompositesInRunsDoWhatEachDoesAlone`; never released).
+- Ask a formatter for the capability the call needs (`HasKeyedRunLoop` for a run with keys), never for a trait that
+  most formatters with it share. Evidence: the shifted pair loop took a run loop that dispatches for one that writes
+  keys; a flat class that is not sealed and has no known subtype has the first only, so eight `(OpenFlat, int)` were
+  written without the `int`s (the same test; `NinoKind.WordKeyRuns`, never released).
 - Leave one element at a time only where bulk changes the result or a user's code runs in between, and say so in a
   comment. Example: a `PriorityQueue` whose data is not a heap keeps an `Enqueue` per pair, since a heapify would order
   equal priorities differently (#604).

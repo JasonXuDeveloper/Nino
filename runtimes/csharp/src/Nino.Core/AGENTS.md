@@ -71,8 +71,8 @@ NinoObject.cs                header handling of generated class formatters: pres
                              then the body; the ...Raw forms write header and raw body into one reservation;
                              ReadRunItem: a class body read at a run's cursor
 NinoDispatch.Mapped.cs       a base's write through its exact-type table (WriteMap): the loops of four-byte bodies, of
-                             copies (handing over once other bodies are common), of scattered objects looked up a block
-                             ahead, and of every other run
+                             copies (handing over once other bodies are common), and of every other row, set and
+                             dictionary, which finds the next value's type while it writes one (WriteMapped)
 NinoDispatch.Runs.cs         a base's writes through its compare chain: the element items of NinoItemRuns' one write loop
                              (a value, a value behind a raw or an encoded key) over the generated cases; a row, keyed or
                              free entries, nodes, and bodies through the writer (DeepCases); the registry's fallback
@@ -390,17 +390,20 @@ NinoItemRuns.cs              the item loops (#355), one per direction (WriteItem
                              what becomes of one read (INinoRunStore: InPlace, FreshEntries, a table's adds). A row of
                              classes whose bodies all have one size checks its room once, in front of the loop
                              (WriteFixedRow, its item Fitting). A read leaves its loop for an element the item leaves (a
-                             subtype, another id) and takes the rest of the run element by element where they leave
-                             often (MixedRun); a run deeper than NinoDepth.Inline goes through the formatter
+                             subtype, another id, null data over a held object), which INinoRunRest reads through the
+                             formatter or a pair's two, with the rest of the run where they leave often (MixedRun); a
+                             run deeper than NinoDepth.Inline goes through the formatter
 NinoItems.cs                 what a composite of any number of items (a KeyValuePair, a value tuple of two to seven, a
                              dictionary's entry) does on a run, composed once from its items at their offsets: the
                              cursor form (Part, Pair, Cursor; each item's bottom item picked outside the loop into the
                              one chain of items, NinoItemAt over NinoOffset: a pair by Write and Read, statically, as
                              code shared over a class needs, three items or more through a plan); recycling is
                              NinoRecycler's per item
-NinoItems.Loops.cs           the run loops of a pair whose second item has one of its own (RunLoop, WriteRun), or whose
-                             key has (a polymorphic key beside 4 or 8 bytes, Shifts), and of pairs that need the reader
-                             or writer between their items (Mixed: WriteMixed, ReadMixed)
+NinoItems.Loops.cs           the run loops of two items, a pair's, a value tuple's and a dictionary entry's: where the
+                             second has one of its own (RunLoop, WriteRunLoop), where the first has (a polymorphic one
+                             beside 4 or 8 bytes, Shifts), and where they need the reader or writer between them (Mixed:
+                             WriteMixed, ReadMixed); TryWriteRun and TryReadRun choose for a pair's and a tuple's
+                             formatter, and move a run too short for a loop where it stands
 NinoItemPlan.cs              the plan of three items or more (INinoItemPlan, NinoItemPlan, declared last item first) and
                              its ends: the run as it is, one with a key in front of each element, one of objects
 NinoNodes.cs                 the one write of a collection that keeps each element in a node or a slot of its own: a

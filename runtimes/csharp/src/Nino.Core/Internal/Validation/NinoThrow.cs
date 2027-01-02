@@ -118,6 +118,13 @@ namespace Nino.Core.Internal
         public static void NotNull(int presence) =>
             throw new NinoDataException(presence is -1 or 1 ? EndOfDataMessage : PresenceMessage(presence));
 
+        /// <summary>A table that copies more bytes than the cases it is used for ask room for.</summary>
+        [MethodImpl(Cold)]
+        public static void CopyBeyondRoom() =>
+            throw new InvalidOperationException(
+                "Nino: a generated base copies more bytes of a subtype than it asks room for (WriteSpace). Build the " +
+                "assembly that declares the base again, with this version of Nino.");
+
         /// <summary>A collection or member changed while it was being written.</summary>
         [MethodImpl(Cold)]
         public static void ModifiedDuringWrite() =>
