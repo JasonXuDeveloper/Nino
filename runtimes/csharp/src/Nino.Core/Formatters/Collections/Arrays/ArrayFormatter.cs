@@ -68,17 +68,22 @@ namespace Nino.Core
                 return;
             }
 
-            if (!typeof(T).IsValueType && !NinoCursor.FormatterItem<TFormatter>())
+            if (!typeof(T).IsValueType)
             {
                 // As ListFormatter.Fill: a new array is made here, where the JIT knows T, one of the right length is
                 // kept here, and only the run is a call. Not an array of a subtype, which cannot hold every T.
                 T[] array = value;
+                bool fresh = false;
                 if (array == null || array.GetType() != typeof(T[]))
-                    value = array = new T[length];
+                {
+                    value = array = NinoUnsafe.NewArray<T>(length, uninitialized: false);
+                    fresh = true;
+                }
                 else if (array.Length != length)
                     array = NinoElements.Reopen<T, TFormatter>(ref value, length);
                 if (length != 0)
-                    NinoRuns.ReadReferences<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length, ref reader);
+                    NinoRuns.ReadReferences<T, TFormatter>(ref NinoUnsafe.GetArrayDataReference(array), length,
+                        ref reader, fresh);
                 return;
             }
 
@@ -138,14 +143,14 @@ namespace Nino.Core
             NinoUnsafe.Write(ref destination, values == null ? NinoWire.NullLength : values.Length);
             if (values == null)
                 return;
-            ref byte cursor = ref Unsafe.Add(ref destination, NinoWire.LengthSize);
-            foreach (var value in values)
-            {
-                if (value == null)
-                    NinoThrow.ModifiedDuringWrite();
-                default(TFormatter).WriteFixed(in value, ref cursor);
-                cursor = ref Unsafe.Add(ref cursor, default(TFormatter).FixedSize);
-            }
+            destination = ref Unsafe.Add(ref destination, NinoWire.LengthSize);
+            ref T first = ref NinoUnsafe.GetArrayDataReference(values);
+            // One virtual call for them all, to the formatter it stands for.
+            if (typeof(TFormatter) == typeof(CachedFormatter<T>))
+                NinoTopFormatter<T>.Formatter.WriteBlocks(ref first, values.Length, ref destination);
+            else
+                NinoBlockCollections.WriteObjects<T, TFormatter>(ref destination, ref first, values.Length,
+                    default(TFormatter).FixedSize);
         }
     }
 }

@@ -103,7 +103,8 @@ namespace Nino.Core
     {
         [ThreadStatic] private static NinoReadContext t_cached;
 
-        public NinoReferenceReadTable Refs;
+        /// <summary>Changed in place by its methods.</summary>
+        public NinoReferenceReadTable Refs = NinoReferenceReadTable.Empty;
 
         public static NinoReadContext Rent() => NinoThreadCache.Take(ref t_cached) ?? new NinoReadContext();
 
@@ -135,13 +136,7 @@ namespace Nino.Core
         {
             context.ReturnDeferrals();
             context.Structs = 0;
-
-            if (context.Refs != null)
-            {
-                NinoReferenceReadTable.Return(context.Refs);
-                context.Refs = null;
-            }
-
+            context.Refs.Clear();
             t_cached = context;
         }
     }

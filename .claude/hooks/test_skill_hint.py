@@ -40,6 +40,8 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "the conformance job crashes with SIGBUS on arm64": "debug",
     "205 tests failed on net8.0: Unable to load the service index for source https://api.nuget.org": "debug",
     "three Rust cases of cargo bench got slower on the runners": "optimize-runtimes",
+    "The nesting count and the small calls in Rust, Go and TypeScript: free where they can be": "optimize-runtimes",
+    "Reader::enter_struct counts up and down in memory, give it the writer's form": "optimize-runtimes",
     "加个新功能，支持这种集合": "feature",
     "远程分支也研究一下看看哪些可以删就删了呗": "housekeeping",
     "tmp下的实验目录看看哪些能删": "housekeeping",
@@ -47,6 +49,9 @@ PROMPTS = {  # what the owner wrote: a skill that has to be among those named
     "怎么变成v5.0的里程碑了": "track-work",
     "看看agents.md和skills之类的有什么需要调整的": "audit-layout",
     "NINO029 fires on a type that is fine": "audit-analyzer",
+    "the JIT refuses inlines in this read: too many locals": "optimize",
+    "the first NativeAOT publish of a tree ends in MSB4022": "platforms",
+    "Nino.Codegen.Integration.Tests fails here: package bufio is not in std": "verify",
 }
 SILENT = ["进度如何", "继续任务，之前进度如何", "好的"]
 CSHARP_ONLY = {  # edits that must not load the skills of the other languages

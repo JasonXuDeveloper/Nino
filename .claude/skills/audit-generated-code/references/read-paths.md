@@ -183,7 +183,11 @@ candidates; a published claim still needs runner numbers (`benchmark`).
   body and removed an 8-byte IL forwarder. Arm64 FullOpts kept the body at 2,556 B and moved the caller from 612 to
   628 B. In the x64 cross-JIT MinOpts listing the body grew from 233 to 256 B and the caller stayed at 163 B.
   Unaligned 64-character reuse improved in four paired runs and the A/A/B replay; adjacent lengths varied. Wire bytes,
-  allocations, 577-model reuse and collection matched. Both Roslyn target suites passed.
+  allocations, 577-model reuse and collection matched. Both Roslyn target suites passed. The static body behind an
+  inlined forwarder, as the writes have it, was tried for the reads too and is not worth its line a type: it saves the
+  dummy `this` (2 or 3 of the about 126 x64 instructions of the loop that calls the body, a stack slot cleared and its
+  address passed), the bodies stay as they are, and `Tree`, `DeepTree`, `Graph`, `LogBatch` and `MixedArray32` ran 0 to
+  1.2 % fewer instructions in 0.98 to 1.00 times the cycles (local M4, .NET 11, three alternating processes a side).
 - **Write a read body's statements once: where a whole payload inlines the same ones (`__ReadBodyInline`,
   `__ReadBodyFreshInline`), the body out of line is a call of that method on its local reader**
   (`BodyEmitter.EmitLocalReadBodyContents`). The two differ only where a member reads at a cursor of its own
@@ -199,6 +203,15 @@ candidates; a published claim still needs runner numbers (`benchmark`).
   its chain; through the loop for the rest of a flat run, which copied the reader for every run, 1.19.
 - **A struct's read body follows the rule of its write body**: on a local reader where it opens no class body,
   inlined where it is small (`write-paths.md`, "The write body's methods", has the listings and what did not help).
+- **Leave a class body that opens others, or that tracks references, on the caller's reader.** A local one saves the
+  loads and stores of the position at every member, and costs the copy in and out and a hand-over at every nested body.
+  Counted in the Tier1 listings, not built: `TreeNode` (an int, a string, a list) would save at most 3 % of its
+  instructions on Arm64 and none on x64, where its five callee-saved registers are taken already. A node of
+  `ReferenceTest`'s `Graph` (an int, a double, three tracked members) would save about 17 of 355, but each tracked
+  member's read would have to be split in the generated text into the reference on the local reader and the object on
+  the caller's: 5 % for tracked types alone. The position's five round trips through memory (25 to 30 cycles in a row)
+  are no argument for it: the node takes about 100 cycles on Neoverse-N2 at 3.5 instructions a cycle, so they run
+  beside the rest and the number of instructions decides.
 - **Return a null value (presence byte 0) in a whole payload's inlined `Read`, and read the rest in a static no-inline
   `__ReadTop`**; write a null value in the inlined `Write` (`NinoDirect.WriteNull`). Why: the null read and write
   created a reader or writer out of line, which v3 3.3.13 did not (rc.10 `NinoDeserializeNullableObject` 2.68 ns

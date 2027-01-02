@@ -78,6 +78,10 @@ namespace Nino.Core.Internal
     /// </summary>
     internal static class NinoKind<TFormatter> where TFormatter : struct, INinoFormatter
     {
+        // Of the formatter behind a CachedFormatter<T>, null for every other one: its answers stand in for the queries
+        // of a run's loops below, which CachedFormatter<T> does not have itself (#638).
+        private static readonly NinoFormatterFacts Facts = default(TFormatter).Facts;
+
         /// <summary><see cref="INinoFormatter.BodyTraits"/> (<see cref="NinoBodyTraits"/> flags).</summary>
         public static readonly int Traits = default(TFormatter).BodyTraits;
 
@@ -117,6 +121,38 @@ namespace Nino.Core.Internal
                 ;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// Whether the formatter writes raw values (<see cref="INinoRawFormatter"/>, whatever this runtime's layout) or
+        /// strings in either encoding, by its type alone. One <c>return</c> without <c>||</c>: from .NET 10 on the JIT
+        /// puts its constant into the caller's branch as it inlines the property, before it looks for calls that take
+        /// the address of a local; the several returns of a <c>||</c> leave a temporary, whose test folds only after
+        /// that (<see cref="Strings"/>), as this one does on .NET 8.
+        /// </summary>
+        public static bool RawOrStrings
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter)) |
+                typeof(TFormatter) == typeof(StringFormatter) | typeof(TFormatter) == typeof(Utf8StringFormatter);
+        }
+#endif
+
+        /// <summary>
+        /// Whether a run of this formatter's values goes through the one loop of item rows
+        /// (<see cref="NinoItemRuns.ReadValues{T,TFormatter}"/>): strings, and slots of values that are items. Flat
+        /// structs are items with loops of their own. One <c>return</c> without <c>||</c>, and the two types not
+        /// through <see cref="Strings"/>: from .NET 10 on the JIT then puts the constant into the caller's branch as
+        /// it inlines the property. With a <c>||</c> here or behind <see cref="Strings"/> it folds too late, and every
+        /// read of a list or an array of strings held its reader on the stack (asm.py, Arm64, .NET 10: the read of a
+        /// <c>string[]</c> into a held one 25 stack accesses and 14 calls instead of 8 and 9).
+        /// </summary>
+        public static bool ItemRows
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get => typeof(TFormatter) == typeof(StringFormatter) | typeof(TFormatter) == typeof(Utf8StringFormatter) |
+                (CursorItem & !Flat);
+        }
+
         /// <summary>
         /// <see cref="INinoFormatter.HasCursorRun"/>: pairs whose runs the item loops move
         /// (<see cref="NinoCursor.Own{T,TFormatter}"/>).
@@ -127,46 +163,50 @@ namespace Nino.Core.Internal
 
         public static readonly bool SealedRunItem = default(TFormatter).HasSealedRunItem;
 
-        /// <summary>Whether the formatter writes raw memory where the value's layout allows it
-        /// (<see cref="RawFormatter.Is{T,TFormatter}"/>), asked without the value's type, for .NET 8 (<see
+        /// <summary>Whether the formatter may write raw memory: where the value's layout allows it, or where the
+        /// formatter behind a <c>CachedFormatter</c> does (<see cref="RawFormatter.Is{T,TFormatter}"/> says it), asked
+        /// without the value's type, for .NET 8 (<see
         /// cref="NinoItems.TryWriteRun{TA,TB,TFormatterA,TFormatterB,TStorage}"/>).</summary>
-        public static readonly bool Raw = typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter));
+        public static readonly bool Raw = Facts != null || typeof(INinoRawFormatter).IsAssignableFrom(typeof(TFormatter));
 
         /// <summary><see cref="INinoFormatter.HasRunLoop"/>: the values of a run (<see cref="NinoRun"/>) in one
         /// generated loop.</summary>
-        public static readonly bool Runs = default(TFormatter).HasRunLoop;
+        public static readonly bool Runs = Facts?.Runs ?? default(TFormatter).HasRunLoop;
 
         /// <summary><see cref="INinoFormatter.HasKeyedRunLoop"/>: that loop writes a key in front of each
         /// value.</summary>
-        public static readonly bool KeyedRuns = default(TFormatter).HasKeyedRunLoop;
+        public static readonly bool KeyedRuns = Facts?.KeyedRuns ?? default(TFormatter).HasKeyedRunLoop;
 
         /// <summary><see cref="INinoKeyedRuns"/>, where it has such a loop: a key costs its run one more item, not a
         /// write of its own.</summary>
-        public static readonly bool KeyItemRuns =
-            KeyedRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter));
+        public static readonly bool KeyItemRuns = Facts?.KeyItemRuns ??
+            (KeyedRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter)));
 
         /// <summary>Whether the loop that writes a key (<see cref="KeyedRuns"/>) is a polymorphic base's, where one of
         /// four or eight bytes costs one more item and any other a call
         /// (<see cref="NinoDispatch.WriteEntries{TCases}"/>). Not every loop of values that dispatch writes one: a flat
         /// class that is not sealed, with no subtype known here, writes its run by its items, which see no key.
         /// </summary>
-        public static readonly bool WordKeyRuns = KeyedRuns && (Traits & NinoBodyTraits.Dispatches) != 0;
+        public static readonly bool WordKeyRuns = Facts?.WordKeyRuns ??
+            (KeyedRuns && (Traits & NinoBodyTraits.Dispatches) != 0);
+
         public static readonly bool NodeWrite = default(TFormatter).HasNodeWrite;
 
         /// <summary><see cref="INinoFormatter.HasReadRun"/>: the values of a run in a row read in one generated
         /// loop.</summary>
-        public static readonly bool ReadRuns = default(TFormatter).HasReadRun;
+        public static readonly bool ReadRuns = Facts?.ReadRuns ?? default(TFormatter).HasReadRun;
 
         /// <summary><see cref="INinoKeyedRuns"/>: that loop takes in front of each value any key its write loop writes
         /// there.</summary>
-        public static readonly bool KeyedReadRuns =
-            ReadRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter));
+        public static readonly bool KeyedReadRuns = Facts?.KeyedReadRuns ??
+            (ReadRuns && typeof(INinoKeyedRuns).IsAssignableFrom(typeof(TFormatter)));
 
         /// <summary>Whether that loop is a generated polymorphic formatter's, which takes keys of one <c>int</c>,
         /// decoded together with the type id.</summary>
-        public static readonly bool IntKeyedReadRuns = ReadRuns && (Traits & NinoBodyTraits.Dispatches) != 0 &&
-            typeof(TFormatter).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
-                { Tool: "Nino.Generator.KeyedReadRun", Version: "1" };
+        public static readonly bool IntKeyedReadRuns = Facts?.IntKeyedReadRuns ??
+            (ReadRuns && (Traits & NinoBodyTraits.Dispatches) != 0 &&
+             typeof(TFormatter).GetCustomAttribute<GeneratedCodeAttribute>(inherit: false) is
+                 { Tool: "Nino.Generator.KeyedReadRun", Version: "1" });
 
         /// <summary>Whether a loop of the values reads keys of some kind between them: false drops that loop before
         /// it is inlined, where <see cref="NinoItems.ReadLoop{TA,TFormatterA,TFormatterB}"/>, a call, says it too
@@ -174,7 +214,7 @@ namespace Nino.Core.Internal
         public static readonly bool KeyReads = Cursor || KeyedReadRuns || IntKeyedReadRuns;
 
         /// <summary><see cref="INinoFormatter.HasFlat"/>: a class whose runs the item loops move.</summary>
-        public static readonly bool Flat = default(TFormatter).HasFlat;
+        public static readonly bool Flat = Facts?.Flat ?? default(TFormatter).HasFlat;
 
         /// <summary><see cref="INinoFormatter.RecyclesItems"/>: a dropped value's items recycled
         /// (<see cref="NinoRecycler"/>).</summary>
@@ -300,7 +340,7 @@ namespace Nino.Core.Internal
         {
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                 return NinoElementKind.PerValue;
-            if (RawFormatter<T, TFormatter>.Is)
+            if (RawFormatter.Is<T, TFormatter>())
                 return NinoElementKind.Raw;
             if (default(TFormatter).SlotStride > 0)
                 return NinoElementKind.Slot;

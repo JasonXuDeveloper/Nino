@@ -47,15 +47,18 @@ each harness                          -->  reads cases.json, looks the codec up 
 - Keep the models C# 9 on netstandard2.1's API in `Fixtures/` (and `Workloads/*Models.cs`). Why:
   `Nino.Benchmark.Schema` builds the same files for nino-gen and Unity, with the other libraries' attributes as
   stand-ins, and ci.yml's "Check the benchmark schema" fails when nino-gen writes other code for its types than for
-  `Nino.Benchmark`'s. A model that needs a newer C# (the C# unions of `PolymorphicTest`'s `UnionArray`, C# 15) goes
-  in a file of its own behind `NET11_0_OR_GREATER && !NINO_BENCH_V3`, which only the benchmark's and the schema's
-  net11.0 builds compile; `cases.json` marks such a case (`union`) and Unity's `bench/generate.sh` leaves it out (#328).
+  `Nino.Benchmark`'s. On a Mac compare the two files with `diff -d`: without it Apple's `diff` printed 2,505 lines of
+  the same text as changed (#638). A model that needs a newer C# (the C# unions of `PolymorphicTest`'s `UnionArray`,
+  C# 15) goes in a file of its own behind `NET11_0_OR_GREATER && !NINO_BENCH_V3`, which only the benchmark's and the
+  schema's net11.0 builds compile; `cases.json` marks such a case (`union`) and Unity's `bench/generate.sh` leaves it
+  out (#328).
 
 ## Adding a case on .NET
 
 - In a class that declares its cases (`[BenchCase]`: `SimpleTest`, `PolymorphicTest`, `WorkloadTest`,
-  `GenericPolymorphicTest`, `CollectionsTest`, `NonGenericCollectionsTest`, `CommonTypesTest`, `FixedSizeTest`,
-  `BclTypesTest`, `NullableTest`, `VersionTolerantTest`, `StringsTest`, `RawArraysTest`, `AppDataTest`: every class that compares libraries case by case; the hand-written scenario classes, Pooled*,
+  `GenericPolymorphicTest`, `CollectionsTest`, `NonGenericCollectionsTest`, `OtherAssemblyTest`, `CommonTypesTest`,
+  `FixedSizeTest`, `BclTypesTest`, `NullableTest`, `VersionTolerantTest`, `StringsTest`, `RawArraysTest`,
+  `AppDataTest`: every class that compares libraries case by case; the hand-written scenario classes, Pooled*,
   Untrusted, ExternalBuffer and Scattered, keep their hand-written methods and conditional v3 call sites): add the attribute and
   the value's field, run `dotnet run --project runtimes/csharp/tools/BenchGen`, never edit a `.Cases.g.cs` by hand;
   the methods of every library and the v3 part follow from the adapters (`Nino.Benchmark/Adapters/`), and a new
@@ -76,6 +79,19 @@ each harness                          -->  reads cases.json, looks the codec up 
 - Keep a case whose type an A/B's base cannot serialize in a class of its own (`NonGenericCollectionsTest`). The data of a
   class is made in its static constructor, so one unsupported type fails there and takes every case of the class with
   it: main has no formatter for `ArrayList`, and one such case cost an A/B all of `CollectionsTest` (#608).
+- Put the models of another assembly in a project below `Nino.Benchmark/` (`OtherAssembly/`), never beside it. An A/B
+  copies head's `Nino.Benchmark` folder alone into the tree it compares with (`ab-bench.yml`, `overlay`), so a project
+  outside it is missing there and the base does not build. Reference Nino.Core as `Nino.Benchmark.csproj` does
+  (`NinoCoreTfm`), or `NinoCoreBuild` stops the process, and remove its folder from both builds' `Compile` items.
+  Declare its models to LuminPack in `Nino.Benchmark` (`[assembly: LuminPackable(typeof(T))]`) and keep its generator
+  out of the other project: in both, each gets a public `LuminPackSerializer` (2,160 CS0436 warnings), and the
+  benchmark's threw "No formatter is registered" for the other's classes (2.0.0-rc.3, #638). Give its models names
+  that no model of `Nino.Benchmark` has (`OtherWaypoint`): nino-gen adds the namespace to every type that shares its
+  short name, so a second `Waypoint` renames the first one too, and ci.yml's "Check the benchmark schema" fails.
+- Check what a model is before timing it as a block: a struct whose fields are all raw is raw, its padding included
+  (24 bytes for an int, a double and a short), whatever its layout. A tuple, a `KeyValuePair` or a `DateTimeOffset`
+  among its fields makes it a block (`Waypoint`: 15 bytes, 24 in memory). Look at the bytes one more element takes. A
+  comparison of blocks for #638 had timed raw structs until its sizes were printed.
 - Make a library's recurring variant an adapter. For a protobuf-net case that writes a wrapper (`ProtobufValue`),
   `ProtobufContractAdapter` reuses the plain adapter's settings and reads the concrete contract's `ProtobufMember`
   (`Items` by default). The plain adapter excludes these cases. Keep one-off methods in the class, such as v3's
@@ -165,7 +181,8 @@ each harness                          -->  reads cases.json, looks the codec up 
 - Go, Rust, TypeScript: the same data in each `bench` against that language's competitors, each timed between bytes
   and the value its users keep, with no conversion inside the timing: Go's and Rust's other formats the generated
   types, Protocol Buffers its own messages (as Google.Protobuf in .NET), TypeScript's MessagePack and JSON plain data
-  (sets as arrays, `bigint`s in JSON as strings). A TypeScript scenario whose codec the generated code lacks is
+  (sets as arrays, `bigint`s in JSON as strings; a set case there times Nino's checked `Set` against an array, so its
+  ratio is not a gap of the runtime). A TypeScript scenario whose codec the generated code lacks is
   skipped, so runtime-ab can run the head's `bench.ts` on an older base.
 - In `runtimes/*/bench` ([references/runtime-inputs.md](references/runtime-inputs.md), before adding or changing such a case, or when
   a TypeScript number moves without a code change): rotate the inputs of any microbenchmark that parses (K variants,
@@ -240,7 +257,7 @@ Run what the change reaches before pushing:
 
 ```bash
 dotnet run --project runtimes/csharp/tools/BenchGen -- --check          # generated cases and bench-cases.json current
-dotnet run --project runtimes/csharp/benchmarks/Nino.Benchmark -c Release -- --verify   # every case reads back right
+TZ=UTC dotnet run --project runtimes/csharp/benchmarks/Nino.Benchmark -c Release -- --verify   # every case reads back right
 NINO_BENCH_V3=true dotnet build runtimes/csharp/benchmarks/Nino.Benchmark -c Release    # the v3 build (then --verify on bin/v3)
 dotnet build runtimes/csharp/benchmarks/Nino.Benchmark -c Release -p:NinoBenchLegacy=true  # the build ab-bench.yml runs on an older release (then --verify)
 (cd runtimes/go/bench && ./generate.sh --data && go test -run TestCases .)                # Go: each case and adapter checked

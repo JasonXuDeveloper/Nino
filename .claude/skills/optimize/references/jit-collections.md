@@ -346,15 +346,37 @@ Rules in short:
   handles. In a method shared over every class they are dictionary lookups, and a reader or a `NinoRun` copied into it
   is zeroed and written back per collection, which a list of one or two items pays in full. Keep one run call per path:
   in the Arm64 Tier1 comparison of `e29ec7f4` to `5eeb4560` an inlined array preparation duplicated it at four sites,
-  so reopening an existing collection stays one cold call (`OpenReferences`, `NinoElements.Reopen`) before the same run
-  call. x64 listings: the class run of a list went from 1,112 to 524 bytes, `ICommandFormatter.__ReadRun` from 2,317 to
-  1,881 with nothing zeroed, `LockstepFrameFormatter.ReadBody` from 607 to 426. Local Arm64 minima: LockstepFrames 0.94
-  of the base, polymorphic lists of 0, 1, 2, 8 and 64 items 0.90, 0.94, 0.95, 0.96 and 0.96, SimpleClasses and
-  MediaContent on par. On x64 the loop itself then paid for the reference: a Haswell read `LeavesInPlace` in 976 ns
-  against main's 861. So the run takes the cursor alone in a local where the bodies allow it
+  so reopening an existing collection stays one cold call (`ListFormatter.Reopen`, `NinoElements.Reopen`) before the
+  same run call. x64 listings: the class run of a list went from 1,112 to 524 bytes, `ICommandFormatter.__ReadRun` from
+  2,317 to 1,881 with nothing zeroed, `LockstepFrameFormatter.ReadBody` from 607 to 426. Local Arm64 minima:
+  LockstepFrames 0.94 of the base, polymorphic lists of 0, 1, 2, 8 and 64 items 0.90, 0.94, 0.95, 0.96 and 0.96,
+  SimpleClasses and MediaContent on par. On x64 the loop itself then paid for the reference: a Haswell read
+  `LeavesInPlace` in 976 ns against main's 861. So the run takes the cursor alone in a local where the bodies allow it
   ([jit.md](jit.md), "Copy only the cursor"), which costs short lists nothing: local Arm64 reads of 1, 3, 32 and 1,000
   leaves in place (each with up to 24 ints) went from 0.99, 0.89, 0.81 and 0.79 of main's speed to 1.06, 1.04, 1.13
   and 1.05, and from 107 instructions a leaf to 71 (main 85).
+  Strings go the same way, and say with `fresh` that an array or a list made for the read has only empty slots
+  (`NinoKind.ItemRows`, which both entries ask). Before, a new `string[]` took a
+  `NinoRun` on the stack, a forwarder and a loop with its stride in a register, and only a list nobody could see yet
+  skipped the test of each slot. Local Arm64: 3 instructions a string less (`AsciiStrings` 121,820 to 118,762,
+  `Utf8MixedStrings` 347,073 to 345,012, `NestedStringLists` 139,222 to 138,023), the methods of a `string[]` read from
+  1,716 to 1,088 bytes, an inner `List<string>` from 410 to 271 instructions; cycles level, since four fifths of such a
+  read are the allocator's.
+  Make a derived list there too, by its own constructor or factory. One that holds itself is made once a level, most
+  levels are leaves without elements, and the struct that nests it is not generic, so it knows both types where a
+  method shared over classes looks them up. Evidence: `SelfTree` (5,461 lists, 4,096 of them empty) read through two
+  shared calls a list took 1.18 to 1.53 of main's time (run 53030401559). Without them and with the next bullet's
+  depth test it runs 992,139 instructions, before 1,511,755, main 1,134,937; on x64 under Rosetta 1,651,904,
+  2,854,270 and 2,011,467 (local counts). The ways to open a list stand in an inlined method of their own
+  (`ListFormatter.OpenReferences`), for the stack of unoptimized code alone ([vectors-checks.md](vectors-checks.md),
+  "Keep a path of its own").
+- Inline the levels a depth test only counts, and keep the test against the limit and the stack in one cold call
+  (`EnterStruct` and `EnterChecked` of `Reader` and `Writer`). Why: a collection that holds itself opens a level for
+  each of its lists, and below `NinoDepth.Checked` no level can be refused, as `MaxDepth` is never under 128 and the
+  stack is asked only from there on. The cold part stays `NoInlining`, since `StackLeft` measures from its frame.
+  Evidence: `SelfTree`'s write, which nothing else changed, went from 408,632 to 301,127 instructions (main 448,187),
+  on x64 under Rosetta from 663,738 to 426,440 (main 730,606); its read ran 9 and 15 % fewer. Each place that inlines
+  it grows by 40 to 85 bytes (local counts).
 - Read the new objects of a flat class in a loop of their own with the body inline (`NinoItemRuns.ReadRun` runs the one
   loop, `ReadItems`, over `Held` for slots that hold an object and over `Made` for empty ones; the loop that meets
   the other kind of slot hands over to the other). Why: one loop had the body inline only for held slots, so every new
@@ -459,6 +481,15 @@ Rules in short:
   setup intact and removes the repeated zero tests before capacity and fill. Evidence: the local Arm64 probe saved 6–8
   ns on empty reads with unchanged allocations; the formatter shrank from 424 to 416 IL bytes. Arm64 only; x64
   unmeasured.
+- Ask for no pairs in front of the call that makes and fills a new map, not inside it (`NinoDictionary.ReadNewCursor`),
+  and make the empty map in a short call of its own (`CreateEmpty`, `CreateEmptyGuarded`). Why: the filling method
+  saves every register its loops need before its first test, while the map's constructors inline are paid a second time
+  from the budget of each body that reads a map. Evidence, an empty `Dictionary<string, int>`, cycles over main's on
+  Arm64 and on x64 under Rosetta (local): asked inside 1.18 and 1.60 (1.44 to 1.67 of the time on runners, run
+  53030401559); made inline 0.96 and 0.98, but the reads of `FrozenStringIntMap32` and `ReadOnlyStringIntMap32` then
+  left `MapEntry`'s offsets and `Reader.ReadElements` calls (`asm.py --inline`); made in the short call 1.09 and 1.11
+  with the caller's reader on the stack, 0.96 and 1.00 with it in registers ([jit.md](jit.md), "Registers": the calls
+  that never run).
 - Share the actual presizing clamp in `NinoElements.Capacity` and keep the cheap eligibility tests at the hash set and
   dictionary callers. Why: a shared inline branch shortened the two callers by 10 IL bytes but added a 14-byte helper,
   for nothing measurable. Evidence: the Arm64 listings kept their sizes, only the x64 set listing shrank (6 bytes), and

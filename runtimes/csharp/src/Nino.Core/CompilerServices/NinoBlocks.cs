@@ -29,33 +29,38 @@ namespace Nino.Core.CompilerServices
 
         /// <summary>
         /// Writes an item of a composite (<see cref="ItemSize{TItem, TFormatter}"/> not -1) into its bytes at
-        /// <paramref name="destination"/>: a raw one through its layout (converted where this runtime lays it out
-        /// otherwise), a block through <see cref="INinoFormatter{T}.WriteFixed"/>.
+        /// <paramref name="destination"/>: <see cref="INinoFormatter{T}.WriteFixed"/>, whatever kind the item is, as
+        /// every formatter of a fixed size writes its own value. For generated code, which names the formatter: an
+        /// explicitly implemented member is called through a type parameter only.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteItem<TItem, TFormatter>(in TItem value, ref byte destination)
-            where TFormatter : struct, INinoFormatter<TItem>
-        {
-            if (RawFormatter.Is<TItem, TFormatter>())
-                NinoLayout<TItem>.Write(ref destination, in value);
-            else
-                default(TFormatter).WriteFixed(in value, ref destination);
-        }
+            where TFormatter : struct, INinoFormatter<TItem> =>
+            default(TFormatter).WriteFixed(in value, ref destination);
 
         /// <summary>
         /// Reads an item of a composite (<see cref="ItemSize{TItem, TFormatter}"/> not -1) from its bytes at
-        /// <paramref name="source"/>, with the checks a read of it makes otherwise: a raw one through its layout, a
-        /// block through <see cref="INinoFormatter{T}.ReadBlock"/>.
+        /// <paramref name="source"/>: <see cref="INinoFormatter{T}.ReadBlock"/>, as <see cref="WriteItem"/>.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void ReadItem<TItem, TFormatter>(ref TItem value, ref byte source)
-            where TFormatter : struct, INinoFormatter<TItem>
-        {
-            if (RawFormatter.Is<TItem, TFormatter>())
-                value = NinoLayout<TItem>.Read(ref source);
-            else
-                default(TFormatter).ReadBlock(ref value, ref source);
-        }
+            where TFormatter : struct, INinoFormatter<TItem> =>
+            default(TFormatter).ReadBlock(ref value, ref source);
+
+        /// <summary>
+        /// <see cref="INinoFormatter{T}.WriteFixed"/> of a generated raw formatter (<see cref="INinoRawFormatter"/>):
+        /// the value in its wire layout, converted where this runtime lays it out otherwise.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteRaw<T>(in T value, ref byte destination) =>
+            NinoLayout<T>.Write(ref destination, in value);
+
+        /// <summary>
+        /// <see cref="INinoFormatter{T}.ReadBlock"/> of a generated raw formatter, with the checks a read of the value
+        /// makes otherwise.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadRaw<T>(ref T value, ref byte source) => value = NinoLayout<T>.Read(ref source);
 
         /// <summary>The next wire offset in a fixed composite, or -1 when any preceding item is variable.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

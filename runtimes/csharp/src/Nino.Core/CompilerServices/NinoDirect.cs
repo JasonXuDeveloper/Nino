@@ -23,7 +23,7 @@ namespace Nino.Core.CompilerServices
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte[] Serialize<T, TFormatter>(in T value) where TFormatter : struct, INinoFormatter<T> =>
-            NinoKind<TFormatter>.SizedWrite && NinoSized.Serialize<T, TFormatter>(value) is { } sized
+            NinoSized.Applies<T, TFormatter>() && NinoSized.Serialize<T, TFormatter>(value) is { } sized
                 ? sized
                 : NinoScratch.ToArray(value, default(DirectWriter<T, TFormatter>));
 
@@ -51,12 +51,34 @@ namespace Nino.Core.CompilerServices
             return bytes;
         }
 
+        /// <summary>
+        /// Writes <paramref name="value"/>, whose size is fixed and which is not null, as a whole payload into
+        /// <paramref name="buffer"/>: one test of the room and the value from where it is, without a writer.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteFixed<T, TFormatter>(in T value, NinoArrayBufferWriter buffer)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (!BitConverter.IsLittleEndian)
+                NinoThrow.BigEndianHost();
+            // The array and the index are read again behind the test: kept over the growth, each takes a register that
+            // every write saves for its sake.
+            int size = default(TFormatter).FixedSize;
+            if ((uint)size > (uint)(buffer.Buffer.Length - buffer.Index))
+                buffer.Grow(size);
+            default(TFormatter).WriteFixed(in value,
+                ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(buffer.Buffer), buffer.Index));
+            // Last, as a writer's flush: a member that throws leaves the buffer where it was.
+            buffer.Index += size;
+        }
+
         /// <summary>Writes with <typeparamref name="TFormatter"/> (<see cref="NinoScratch"/>).</summary>
         private readonly struct DirectWriter<T, TFormatter> : INinoScratchWriter<T>
             where TFormatter : struct, INinoFormatter<T>
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            public void Write(T value, NinoArrayBufferWriter buffer) => Write<T, TFormatter>(value, buffer);
+            public void Write(T value, NinoArrayBufferWriter buffer) =>
+                Write<T, TFormatter>(in value, buffer, RuntimeHelpers.IsReferenceOrContainsReferences<T>());
         }
 
         /// <summary>Writes with <typeparamref name="TFormatter"/>, which creates the writer (<see cref="NinoScratch"/>).</summary>
@@ -72,7 +94,7 @@ namespace Nino.Core.CompilerServices
             where TFormatter : struct, INinoFormatter<T>
         {
             if (bufferWriter is NinoArrayBufferWriter nino)
-                Write<T, TFormatter>(value, nino);
+                Write<T, TFormatter>(in value, nino, RuntimeHelpers.IsReferenceOrContainsReferences<T>());
             else
                 SerializeOther(value, bufferWriter);
         }
@@ -156,11 +178,31 @@ namespace Nino.Core.CompilerServices
         /// Writes a null class with a presence byte as a whole payload into <paramref name="buffer"/>: the byte alone,
         /// where a formatter's <see cref="INinoTopFormatter{T}.Write"/> finds the value null, without a writer (one
         /// created and flushed out of line took longer than v3's inlined null, 3.5 ns against 2.6 in
-        /// v4.0.0-rc.10's NullableTest.NinoSerializeNullableObject). Out of line: inlined, its reservation (and the
-        /// buffer's growth) nearly doubled every top-level call of such a class (SimpleClass's 88 to 161 bytes).
+        /// v4.0.0-rc.10's NullableTest.NinoSerializeNullableObject).
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteNull(NinoArrayBufferWriter buffer)
+        {
+            // Inlined, a null is a few instructions where its call alone took as many. The growth writes the byte as
+            // well: an array and an index kept over it, or the reference a reservation returns, take registers that
+            // the write of every value beside this null saves for its sake.
+            var bytes = buffer.Buffer;
+            int index = buffer.Index;
+            if ((uint)index < (uint)bytes.Length)
+            {
+                bytes[index] = NinoWire.Null;
+                buffer.Index = index + 1;
+            }
+            else
+                GrowAndWriteNull(buffer);
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void WriteNull(NinoArrayBufferWriter buffer) => buffer.Reserve(1) = NinoWire.Null;
+        private static void GrowAndWriteNull(NinoArrayBufferWriter buffer)
+        {
+            buffer.Grow(1);
+            WriteNull(buffer);
+        }
 
         /// <summary>
         /// Whether the payload <paramref name="data"/> is a null value (its presence byte 0), where a formatter's
@@ -173,13 +215,38 @@ namespace Nino.Core.CompilerServices
             !data.IsEmpty && MemoryMarshal.GetReference(data) == NinoWire.Null;
 
         /// <summary>
-        /// Writes <paramref name="value"/> as a whole payload into <paramref name="buffer"/> with a writer created
-        /// here (inlined: in the caller's frame, where the JIT keeps it in registers if no call takes its address).
+        /// Writes <paramref name="value"/> as a whole payload into <paramref name="buffer"/>: a block without a writer,
+        /// any other value with one.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Write<T, TFormatter>(in T value, NinoArrayBufferWriter buffer)
+            where TFormatter : struct, INinoFormatter<T> =>
+            Write<T, TFormatter>(in value, buffer, RuntimeHelpers.IsReferenceOrContainsReferences<T>());
+
+        /// <summary>
+        /// <see cref="Write{T,TFormatter}(in T, NinoArrayBufferWriter)"/>, told by the caller whether a value holds
+        /// references. As an argument a constant folds while .NET 8's JIT imports this, as the result of a call it does
+        /// not, and the arm of the blocks took the inlining budget of a value with references. In code shared over
+        /// classes nothing about <typeparamref name="T"/> is asked for then, which .NET 8 would not inline. Nino's own
+        /// writes call this overload themselves: the public one in between is a level more of the 20 the JIT inlines
+        /// at most, and a list of lists of strings reaches them.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void Write<T, TFormatter>(in T value, NinoArrayBufferWriter buffer, bool holdsReferences)
             where TFormatter : struct, INinoFormatter<T>
         {
+            // Serialize takes a block by value, and that copy lives across the writer's growth, on the stack or in
+            // registers every write saves. The kind is a field, which folds as the argument does: the size, a call,
+            // left the other arm in, and the writer in memory on .NET 8. The type before it: ahead of time that test
+            // drops the arm for a class, and the statics it names.
+            if (!holdsReferences && typeof(T).IsValueType && NinoKind<T, TFormatter>.Kind == NinoElementKind.Block)
+            {
+                WriteFixed<T, TFormatter>(in value, buffer);
+                return;
+            }
+
+            // Inlined, it lives in the caller's frame, where the JIT keeps it in registers if no call takes its
+            // address.
             var writer = new Writer(buffer);
             default(TFormatter).Serialize(value, ref writer);
             writer.Flush();
@@ -187,8 +254,9 @@ namespace Nino.Core.CompilerServices
         }
 
         /// <summary>
-        /// <see cref="Write{T,TFormatter}"/> of a sealed class whose body opens no class body, without a depth test:
-        /// the writer is new, so no body is open around it (<see cref="INinoTopFormatter{T}.Write"/>).
+        /// <see cref="Write{T,TFormatter}(in T, NinoArrayBufferWriter)"/> of a sealed class whose body opens no class
+        /// body, without a depth test: the writer is new, so no body is open around it
+        /// (<see cref="INinoTopFormatter{T}.Write"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteTop<T, TFormatter>(T value, NinoArrayBufferWriter buffer)

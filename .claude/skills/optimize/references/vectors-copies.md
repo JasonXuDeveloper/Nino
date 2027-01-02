@@ -23,7 +23,8 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   loop up to 16 KB. Test `Overlaps` first where source and destination could overlap and use the BCL move for
   that case. Keep the measured BCL moves for BCL types that hide their storage (`StringBuilder.CopyTo` before .NET 8,
   `BitArray.CopyTo` before .NET 10).
-- Copy a raw list of up to 64 bytes inline whatever its size, and call for a longer one ("Short copies" below; M4).
+- Copy a raw array or list of up to 64 bytes inline whatever its size, and call for a longer one; compute its bytes in
+  the width of an address, never from the storage that is filled ("Short copies" below; M4).
 - Keep the existing copies for raw arrays of zero to two elements, the overlap-safe span copy where a caller-owned
   buffer overlaps the source (skip ClearPadding without padding) and the raw list writer (M4).
 - Choose long copies by vector width, size and destination. Measure across source and destination phases.
@@ -69,11 +70,11 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
 - Call the common copy kernel directly after a raw array or list reader has established its layout and source
   bounds. The shared checked payload reader repeated the layout decision on those paths. The converted and
   checked reads still own their own validation before publishing the destination.
-- Copy a raw list of up to 64 bytes inline whatever its size (`NinoUnsafe.CopyElements` with `preferShortCopy`, for
-  `UnmanagedListFormatter.Read`), and call `CopyToNew` above that. Why: most lists inside objects are that short, and
-  the call costs more than the copy. A test for exactly 32 and 64 bytes served those two sizes, which are the ones the
-  benchmark reads, and left a call for every other. Evidence (#587, M4, .NET 11, main's cycles over ours, 32 objects
-  with a list each read in place, a process per size):
+- Copy a raw array or list of up to 64 bytes inline whatever its size (`NinoUnsafe.CopyElements`), and call `CopyToNew`
+  above that. Why: most arrays and lists inside objects are that short, and the call costs more than the copy. A test
+  for exactly 32 and 64 bytes served those two sizes, which are the ones the benchmark reads, and left a call for every
+  other. Evidence for lists (#587, M4, .NET 11, main's cycles over ours, 32 objects with a list each read in place, a
+  process per size):
 
   | Ints per list | Exactly 32 or 64 bytes | Memmove to 64 bytes (main) | 16 to 64 inline, Memmove below | Inline |
   |---|---|---|---|---|
@@ -82,11 +83,32 @@ writers](#long-copies-and-writers), [Sequences](#sequences), [Masked copy](#mask
   | 10 to 48 | 0.91 to 1.13 | 1.03 to 1.13 | 1.05 to 1.17 | 1.04 to 1.17 |
   | at random, 0 to 3 up to 0 to 64 | 0.86 to 1.04 | 0.96 to 1.04 | 0.98 to 1.09 | 1.03 to 1.10 |
 
-  It is 40 x64 instructions more per list member, with no stack access and no call; x64 is listed, not timed. Inline
-  only these sizes: with `Copy`'s vector loops inlined into every read as well, the runners read `LeavesInPlace` 26 %
-  slower on x64 and 41 % on Arm64 (6af50fa, undone in e02d23c96). Go through `Copy`, never its parts (`Copy16To32`,
-  `Copy33To64`): they load all before they store any, so storage that aliases the input stays right, but only `Copy`
-  asks whether a 32-bit process may move 16 bytes unaligned (`UnalignedWide32`), and the wire does not align a list.
+  Arrays were called until they took the same copy: 32 new objects with 1 to 16 arrays of four ints each then took 7 to
+  16 % fewer cycles, `Events` and `JaggedInts` 6 %, `MixedArray32` 2 %, and arrays of 100 ints stayed level. It is
+  40 x64 instructions more per list member and about 60 per array on both architectures (200 to 290 bytes), with no
+  call; x64 is listed, not timed. Inline only these sizes: with `Copy`'s vector loops inlined into every read as well,
+  the runners read `LeavesInPlace` 26 % slower on x64 and 41 % on Arm64 (6af50fa, undone in e02d23c96). Go through
+  `Copy`, never its parts (`Copy16To32`, `Copy33To64`): they load all before they store any, so storage that aliases
+  the input stays right, but only `Copy` asks whether a 32-bit process may move 16 bytes unaligned
+  (`UnalignedWide32`), and the wire does not align an array.
+- Step past a counted copy by its bytes in the width of an address (`NinoRuns.CopyPrecheckedRaw`,
+  `Reader.Skip(nuint)`). Why: the next count is read where these bytes end, so a row of short arrays read into
+  existing ones runs as long as the chain from count to count. A size that is an `int` on the way puts two 32-bit
+  moves on that chain, which Apple cores do not take for free, and on x64 a load of the size from the stack. Evidence
+  (M4, .NET 11, cycles for 32 objects with eight arrays of ints each; llvm-mca for two arrays as compiled: M4 42, 28,
+  22; Neoverse-N2 18, 14, 14; three x64 models about 19, 14, 14, the calls left out):
+
+  | Read | Copy called | Inline, `int` | Inline, address width | Inline, size from the array's own length |
+  |---|---|---|---|---|
+  | in place, 4 ints | 1,699 | 2,078 | 1,151 | 1,151 |
+  | in place, 5 to 8 in turn | 2,158 | 2,213 | 1,707 | 1,169 |
+  | new, 4 ints | 4,947 | 4,180 | 4,173 | 4,175 |
+  | new, 5 to 8 in turn | 5,151 | 4,450 | 4,435 | 6,531 |
+
+  The last column breaks the chain and lost: the length comes back out of the header the allocation has just stored, so
+  the next position waits for the allocation. With one length for every array the loss did not show, so time such a
+  form with lengths that change. Inline copies of one array an object gained with the `int` too (268 to 204), which hid
+  the chain: time a row of them as well.
 - Separate the fixed-class body copy from the raw-list copy when investigating CPU-specific changes.
   In 9V45 job 145960925660, FixedClass went from 5.51 to 5.35 ns, from 4.74 to 5.49 ns, and from 4.73
   to 5.35 ns across the three rounds. Its generated read copies a constant 40-byte body with `cpblk`;

@@ -168,7 +168,7 @@ func (p *plan) readKeyed(r *Reader, v reflect.Value) {
 		}
 		if seenMany != nil {
 			if seenMany[i] {
-				r.Fail(CodeDuplicateKey, "keyed member repeated")
+				r.stop(errTwice)
 				break
 			}
 			seenMany[i] = true
@@ -238,7 +238,7 @@ func (p *plan) readClass(r *Reader, ptr reflect.Value) {
 	}
 	r.depth = d + 1
 	p.readBody(r, ptr.Elem())
-	r.exitBody(d)
+	r.ExitBody(d)
 }
 
 func (p *plan) writeClass(w *Writer, ptr reflect.Value) {
@@ -249,7 +249,7 @@ func (p *plan) writeClass(w *Writer, ptr reflect.Value) {
 	}
 	w.depth = d + 1
 	p.writeBody(w, ptr.Elem())
-	w.exitBody(d)
+	w.ExitBody(d)
 }
 
 func (p *plan) readRaw(r *Reader, v reflect.Value) {

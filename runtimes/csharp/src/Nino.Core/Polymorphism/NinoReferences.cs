@@ -101,11 +101,13 @@ namespace Nino.Core
         }
     }
 
-    /// <summary>Objects read so far in one deserialization call (index i - 1 holds object i).</summary>
-    internal sealed class NinoReferenceReadTable
+    /// <summary>
+    /// Objects read so far in one deserialization call, each at the index the data gives it, counted from 1. Part of
+    /// the call's <see cref="NinoReadContext"/>, not an object of its own: every tracked object and back reference
+    /// read would load it and test it for null first. It holds nothing until the first tracked object.
+    /// </summary>
+    internal struct NinoReferenceReadTable
     {
-        [ThreadStatic] private static NinoReferenceReadTable t_cached;
-
         // An object in a struct: storing into an object[] is a covariant array store, a call that checks the
         // element type before the write barrier.
         private struct Slot
@@ -113,82 +115,96 @@ namespace Nino.Core
             public object Value;
         }
 
-        private Slot[] _objects = new Slot[8];
+        // Every slot without an object is null: the first, and those past the objects read (growth zeroes the tail and
+        // Clear empties the slots used).
+        private Slot[] _objects;
         private int _count;
 
         // Index of the object whose instance has not been recorded yet (0 = none).
-        public int Pending;
+        private int _pending;
 
-        public static NinoReferenceReadTable Rent() =>
-            NinoThreadCache.Take(ref t_cached) ?? new NinoReferenceReadTable();
+        public static NinoReferenceReadTable Empty => new() { _objects = Array.Empty<Slot>() };
 
-        public static void Return(NinoReferenceReadTable table)
+        /// <summary>The objects whose header was read.</summary>
+        public readonly int Count => _count;
+
+        /// <summary>Forgets the objects of the call that ends; the next one on the thread gets the table.</summary>
+        public void Clear()
         {
-            if (table._objects.Length > NinoThreadCache.MaxRetainedTableCapacity)
+            if (_count == 0)
                 return;
-            Array.Clear(table._objects, 0, table._count);
-            table._count = 0;
-            table.Pending = 0;
-            t_cached = table;
+            if (_objects.Length > NinoThreadCache.MaxRetainedTableCapacity)
+                _objects = Array.Empty<Slot>();
+            else
+                Array.Clear(_objects, 1, _count);
+            _count = 0;
+            _pending = 0;
         }
 
         /// <summary>
-        /// Opens the slot of a new object, recorded later (<see cref="Pending"/>): returns its 1-based index. Inline,
-        /// as it runs for every new tracked object read; growing the table out of line.
+        /// Opens the slot of a new object, recorded later (<see cref="SetPending"/>): returns its index. Inline, as it
+        /// runs for every new tracked object read; growing the table out of line.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int Begin()
         {
-            if (_count == _objects.Length)
-                Grow();
-            // The new slot is already null: growth zeroes the tail and Return clears every used slot.
-            int index = ++_count;
-            Pending = index;
+            int index = _count + 1;
+            if (index >= _objects.Length)
+                index = Grow();
+            _count = index;
+            _pending = index;
             return index;
         }
 
+        /// <summary>Makes room and returns the index again: the caller keeps no value over this rare call.</summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private void Grow() => Array.Resize(ref _objects, _count * 2);
-
-        /// <summary>
-        /// Records <paramref name="value"/> as the object whose instance <paramref name="refs"/> (null: no table) is
-        /// waiting for, if any: back references to it may come before its body.
-        /// </summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void SetPending(NinoReferenceReadTable refs, object value)
+        private int Grow()
         {
-            if (refs != null && refs.Pending != 0)
-                refs.Set(refs.Pending, value);
+            // No minimum over the doubled length: past 2^30 it wraps to a negative one, which Resize refuses, and a
+            // minimum would make that a shorter table under SetPending's unchecked store.
+            Array.Resize(ref _objects, _objects.Length == 0 ? 8 : _objects.Length * 2);
+            return _count + 1;
         }
 
+        /// <summary>
+        /// Records <paramref name="value"/> as the object whose instance the table is waiting for, if any: back
+        /// references to it may come before its body.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void SetPending(object value)
+        {
+            int index = _pending;
+            if (index == 0)
+                return;
+            _pending = 0;
+            // Without a bounds check: the index comes from Begin.
+            Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_objects), index).Value = value;
+        }
+
+        /// <summary>
+        /// Records the object at <paramref name="index"/> once it is read, in place of the instance recorded before its
+        /// body: nearly always the same one, which skips the write barrier.
+        /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Set(int index, object value)
         {
-            // Usually called twice per object (once its instance exists, then when it is read): the second call
-            // finds it stored and skips the write barrier.
-            ref var slot = ref At(index - 1);
+            ref var slot = ref _objects[index].Value;
             if (!ReferenceEquals(slot, value))
                 slot = value;
-            if (Pending == index)
-                Pending = 0;
-        }
-
-        public object Get(int index)
-        {
-            if ((uint)(index - 1) >= (uint)_count)
-                NinoThrow.InvalidReference(index);
-            var value = At(index - 1);
-            if (value == null)
-                NinoThrow.IncompleteReference(index);
-            return value;
+            if (_pending == index)
+                _pending = 0;
         }
 
         /// <summary>
-        /// The object at <paramref name="at"/>, without a bounds check: every index here comes from Begin or was
-        /// checked against _count, which stays within the array.
+        /// The object at <paramref name="index"/>, or null where there is none: no object has that index, or its
+        /// instance has not been recorded (<see cref="NinoThrow.BadReference"/> tells them apart). The array's length
+        /// is the one bound to check, as the slots without an object are null.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private ref object At(int at) =>
-            ref Unsafe.Add(ref NinoUnsafe.GetArrayDataReference(_objects), at).Value;
+        public readonly object Find(int index)
+        {
+            var objects = _objects;
+            return (uint)index < (uint)objects.Length ? objects[index].Value : null;
+        }
     }
 }

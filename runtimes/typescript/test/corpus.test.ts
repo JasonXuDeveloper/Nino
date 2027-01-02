@@ -22,6 +22,7 @@ const notGenerated = new Set([
   "Conformance.Floats", "Conformance.Scalars", "Conformance.Dates", "Conformance.BigValues",
   "Conformance.EmptyStruct", "Conformance.Empties",
   "Conformance.Targets.BigSlot", "Conformance.Targets.VersionSlot",
+  "Conformance.Targets.HalfSet", "Conformance.Targets.MaybeHalfSet", "Conformance.Targets.HalfMap",
   "Conformance.BclRawOffset",
 ]);
 

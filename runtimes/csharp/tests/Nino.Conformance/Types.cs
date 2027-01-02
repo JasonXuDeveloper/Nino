@@ -1194,4 +1194,12 @@ namespace Conformance.Targets
     [NinoType] public sealed class VersionSlot { public Version Value; }
     [NinoType] public sealed class MaybeIntSet { public HashSet<int?> Values; }
     [NinoType] public sealed class MaybeIntGrid { public int?[,] Values; }
+
+    // Keys that are equal with different bits: -0 and 0, every NaN, a DateTime of any kind.
+    [NinoType] public sealed class HalfSet { public HashSet<Half> Values; }
+    [NinoType] public sealed class MaybeHalfSet { public HashSet<Half?> Values; }
+    [NinoType] public sealed class HalfMap { public Dictionary<Half, int> Values; }
+    [NinoType] public sealed class DateTimeSet { public HashSet<DateTime> Values; }
+    [NinoType] public sealed class MaybeDateTimeSet { public HashSet<DateTime?> Values; }
+    [NinoType] public sealed class DateTimeMap { public Dictionary<DateTime, int> Values; }
 }

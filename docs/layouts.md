@@ -182,6 +182,13 @@ What the tables show:
 | `Vector256<long>` | 96: 0, 32, 64 | **64: 0, 16, 48** | = | **48: 0, 8, 40** | n/a | n/a |
 | `Vector512<long>` | 192: 0, 64, 128 | **96: 0, 16, 80** | = | **80: 0, 8, 72** | n/a | n/a |
 
+### Dictionary storage on 32-bit Mono
+
+**Unverified on Mono Arm32.** The BCL struct tables do not measure dictionary storage. To check whether
+Nino can access entries directly, run the net472 build of `Nino.RuntimeTests` under 32-bit Mono on Arm32
+with qemu and inspect the `CollectionViews.Dictionary` row from `FastPaths`. Check the dictionary round trips
+in the same run. The CoreCLR Arm32 column alone cannot establish the Mono result.
+
 ### IL2CPP and Unity's Mono
 
 Unity's tests log the layouts of a few types (`Assets/Test/Runtime/BclLayoutTests.cs`; CI run 41270331318: Unity

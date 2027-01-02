@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	nino "github.com/JasonXuDeveloper/Nino/runtimes/go/v4"
+	"github.com/JasonXuDeveloper/Nino/runtimes/go/v4/internal/corpustest"
 )
 
 func TestUnionPointerCasesInMapsAndGrids(t *testing.T) {
@@ -570,4 +571,12 @@ func TestLongFieldsAsDotNetWritesThem(t *testing.T) {
 			t.Fatalf("byte %d set to %d read: %v", at, b, err)
 		}
 	}
+}
+
+// A collection whose items hold it in a tuple: each reference counts its level, where a collection of itself counts
+// once around its loop.
+func TestSelfNestingInTuplesLimit(t *testing.T) {
+	corpustest.SelfNesting(t, corpustest.Nested{Before: []byte{1}, Close: []byte{7, 0, 0, 0}},
+		ReadOrchardHolder, WriteOrchardHolder,
+		func(v *OrchardHolder) { v.Orchard = []NinoTuple2[Orchard, int32]{{Item1: v.Orchard}} })
 }

@@ -402,7 +402,7 @@ namespace Nino.Core.Internal
             // and for NativeAOT too, where the field is none. .NET 8 calls the runtime for IsPrimitive, several times
             // for a row of pairs, and its field is a constant once the first row was moved.
             if (typeof(TKey).IsPrimitive && typeof(TKey) != typeof(IntPtr) && typeof(TKey) != typeof(UIntPtr) &&
-                typeof(INinoRawFormatter).IsAssignableFrom(typeof(TKeyFormatter)))
+                RawFormatter.IsMarked<TKey, TKeyFormatter>())
                 return NinoRun.KeyAt(0, Unsafe.SizeOf<TKey>());
 #endif
             return Keys<TKey, TKeyFormatter>.Key;

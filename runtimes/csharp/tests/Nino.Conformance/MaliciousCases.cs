@@ -655,6 +655,43 @@ namespace Conformance
             Add<SortedMap>("duplicate", "sorted-map", "SortedDictionary<int, int> with the key 3 twice.", NotNull,
                 I32(2), I32(3), I32(1), I32(3), I32(2));
 
+            // Keys that are equal with different bits: Half.Equals has -0 equal to 0 and every NaN equal to every other,
+            // DateTime.Equals compares the ticks without the kind (the top two bits). Ticks 1 and 2 differ, though a
+            // clock of milliseconds cannot tell them apart.
+            byte[] halfOne = I16(0x3C00), halfZero = I16(0), halfMinusZero = I16(0x8000);
+            byte[] halfNaN = I16(0x7E01), halfOtherNaN = I16(0xFE02);
+            byte[] tick = I64(1), nextTick = I64(2), utcTick = I64(1L | 1L << 62), localTick = I64(1L | 1L << 63);
+            byte[] present2 = { 1, 0 }, present8 = { 1, 0, 0, 0, 0, 0, 0, 0 };
+            Control<HalfSet>("distinct", NotNull, I32(3), halfZero, halfOne, halfNaN);
+            Control<MaybeHalfSet>("distinct", NotNull, I32(3), new byte[4], present2, halfMinusZero, present2, halfNaN);
+            Control<HalfMap>("distinct", NotNull, I32(2), halfMinusZero, I32(1), halfNaN, I32(2));
+            Control<DateTimeSet>("distinct", NotNull, I32(2), tick, nextTick);
+            Control<MaybeDateTimeSet>("distinct", NotNull, I32(2), new byte[16], present8, new byte[8]);
+            Control<DateTimeMap>("distinct", NotNull, I32(2), tick, I32(1), I64(2L | 1L << 62), I32(2));
+            Add<HalfSet>("duplicate", "half-set-zeros", "HashSet<Half> with 0 and -0.", NotNull, I32(2), halfZero,
+                halfMinusZero);
+            Add<HalfSet>("duplicate", "half-set-nans", "HashSet<Half> with two NaNs of different bits.", NotNull, I32(2),
+                halfNaN, halfOtherNaN);
+            Add<MaybeHalfSet>("duplicate", "nullable-half-set-zeros", "HashSet<Half?> with -0 and 0.", NotNull, I32(2),
+                present2, halfMinusZero, present2, halfZero);
+            Add<MaybeHalfSet>("duplicate", "nullable-half-set-nans", "HashSet<Half?> with two NaNs of different bits.",
+                NotNull, I32(3), present2, halfNaN, new byte[4], present2, halfOtherNaN);
+            Add<HalfMap>("duplicate", "half-map-zeros", "Dictionary<Half, int> with the keys 0 and -0.", NotNull, I32(2),
+                halfZero, I32(1), halfMinusZero, I32(2));
+            Add<HalfMap>("duplicate", "half-map-nans", "Dictionary<Half, int> with two NaN keys of different bits.",
+                NotNull, I32(2), halfNaN, I32(1), halfOtherNaN, I32(2));
+            Add<DateTimeSet>("duplicate", "datetime-set-kinds",
+                "HashSet<DateTime> with the same ticks twice, once Unspecified and once Utc.", NotNull, I32(2), tick,
+                utcTick);
+            Add<MaybeDateTimeSet>("duplicate", "nullable-datetime-set-kinds",
+                "HashSet<DateTime?> with the same ticks twice, once Utc and once Local.", NotNull, I32(3), present8,
+                utcTick, new byte[16], present8, localTick);
+            Add<DateTimeMap>("duplicate", "datetime-map", "Dictionary<DateTime, int> with the same key twice.", NotNull,
+                I32(2), tick, I32(1), tick, I32(2));
+            Add<DateTimeMap>("duplicate", "datetime-map-kinds",
+                "Dictionary<DateTime, int> with keys of the same ticks, one Unspecified and one Local.", NotNull, I32(2),
+                tick, I32(1), localTick, I32(2));
+
             // ---------------------------------------------------------- other
 
             Control<Point>("point", NotNull, I32(1), I32(2));
@@ -763,6 +800,7 @@ namespace Conformance
         }
 
         private static byte[] I64(long value) => BitConverter.GetBytes(value);
+        private static byte[] I16(ushort value) => BitConverter.GetBytes(value);
 
         public static JsonObject Describe(MaliciousCase c, Outcome outcome, Outcome untrusted)
         {

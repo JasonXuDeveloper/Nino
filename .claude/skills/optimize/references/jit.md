@@ -34,7 +34,7 @@ where that is so, and its x64 sizes are listings, not throughput.
   | `inline exceeds budget` | the root's time budget, about `(60 + 3 × root IL bytes) × 10`, spent by each inlinee's estimate from its IL size (dead branches included) | move work out of line, or start a new root (a `NoInlining` entry with a local cursor); take IL out of inlinees |
   | `too many locals` | the root's local count, inlinee temporaries included (`MAX_LV_NUM_COUNT_FOR_INLINING`, 512 in the JIT sources, unverified) | fewer temporaries per inlinee (struct arguments, `ref` locals), or split the root; a larger root or smaller IL does not help; a branch the importer cannot fold (a test inside a `bool` helper such as `NinoCursor.Own`) imports both arms' inlines and spends their locals: test `typeof` in the method itself |
   | `too deep` | inline depth | flatten forwarders (`default(F).X` → `X`), use an intrinsic instead of a property around one |
-  | `too many il bytes` | a callee without `AggressiveInlining` over the size limit | mostly throw helpers and BCL: fine |
+  | `too many il bytes` | a callee without `AggressiveInlining` over the size limit | BCL: fine. A throw helper must stay below the limit, its text built in a method of its own: above it the JIT does not read the body, no longer knows that the call never returns (what `NinoThrow.Cold` is for), and every caller keeps its values across the call. Measured on .NET 8, 10 and 11: a helper of 124 IL bytes is known not to return (`brk` after the call in an Arm64 listing), one of 137 is not, and its caller, one checked array read, saved three registers before the read |
   | `unprofitable inline` | the heuristic said no, and says it to more callees the more locals the root has (below) | a small Nino helper lacks `AggressiveInlining`, or sits in a branch not folded at import (costs a candidate, not budget); a BCL or user method in a hot loop: give the loop a root of its own |
 
   `DOTNET_JitInlineBudget` is a debug-JIT knob: the release JIT ignores it (20, 400 and the default gave identical
@@ -110,16 +110,26 @@ where that is so, and its x64 sizes are listings, not throughput.
   marked too. An `int[2, 2]` written there on .NET 8: 235 instructions and 27 cycles with the array formatter's one-line
   `TryWriteExternal` and `MultiDim.TryWriteExternal` unmarked (the reads and writes of both lengths and the `Advance`
   stayed calls), 192 and 21 with the two marked.
+  Where what stands below is large for some types, mark only the overrides of the others: a mark forces the large body
+  into the caller too, and the budget ends further on, in a hot part. The write of a value into a
+  `NinoArrayBufferWriter` (#638, .NET 8, regular calls, M4): with `Write` marked for every registered type a polymorphic
+  class ran 236 instructions instead of 204, its string's write no longer inlined. With the mark on the types of a fixed
+  size alone (`FixedStructFormatter`), whose value goes in without a `Writer`, that class is as before, and the caller
+  of a sealed class of 23 bytes went from 194 instructions and 48 stack accesses to 75 and 6, of a block of 15 from 148
+  and 36 to 73 and 13.
 - Implement an interface's method that has an `in` parameter explicitly, with the attribute on that implementation,
   where a hot path calls it through a type parameter; a public method with `AggressiveInlining` is not enough. Why: the
   `in` of an interface's method carries a `modreq` that a public method's does not, so the C# compiler writes a bridge
   from one to the other, a few bytes of IL without the attribute, and everything below it is paid from the budget (the
-  rule above). The source does not show it: list the type's non-public methods by reflection. Evidence (#267, M4, .NET
-  8): every generated `WriteFixed(in T value, ref byte destination)` sits behind such a bridge. The write of that
-  24-byte struct took 184 instructions and 24.6 cycles through it (180 and 21.8 before the change) and 126 and 19.0 with
-  an explicit, marked one-liner beside the public method, the same bytes; on .NET 11 both took 118 instructions. The
-  generator does not write one yet: it would change the code of every block's write, so it needs a comparison and an A/B
-  of its own.
+  rule above). The source does not show it: `InterfaceBridgeTests` finds them by reflection, in our assemblies and in
+  generated formatters. Keep a public method beside the explicit one only where something calls it by name (a generated
+  struct's, for the bodies that hold it), and let the explicit one call it by name. Evidence (M4, .NET 8, instructions
+  and cycles; .NET 11 inlined either way): the write of that 24-byte struct 184 and 24.6 through the bridge, 126 and
+  19.0 without (#267); an array of five structs that hold another one 435 and 72, then 155 and 20, and to a foreign
+  writer 707 and 108, then 395 and 45 (#638; 13 and 45 of those instructions by the raw test in
+  [jit-arrays.md](jit-arrays.md)). Dropped: a body that writes itself and its members through `NinoBlocks.WriteItem`. It
+  asked the raw test (gone since) of types nothing had asked before, and in a branch that never ran the test does not
+  fold: beside the path taken, `NinoDirect.Serialize` of a block struct grew from 64 to 388 instructions (.NET 10).
 - **Keep a run loop under the JIT's 512 locals** by giving the heaviest neighboring members of a long body a method of
   their own that takes and returns the position by value, and the object's reference by value too
   (`FlatRules.Calls`, `NinoPartCall<TOwner, TPart>`). Why: past the limit every further helper stays a call, the
@@ -127,10 +137,19 @@ where that is so, and its x64 sizes are listings, not throughput.
   Evidence (local M4, cycles, 100 objects): held objects of 8 and of 12 strings 10,210 -> 5,923 and 16,141 -> 8,527
   (main 9,125 and 13,421), 12 strings written 8,958 -> 7,611 (main 8,739), a keyed class with three strings among its
   8 members 26,441 -> 8,674 (main 9,388). Budget by weight, not by the number of members: a held string is worth 60-65
-  locals, a new one 41, a written one 52, a UTF-8 string 15, a nullable about 13, a raw value or block about 5, a
-  frame 13, a string property 20 more, the loop itself about 30. So held strings set the budget: 7 of them fit one
-  method (5 as properties), 10 new ones, 9 written ones, 34 UTF-8 strings. Never split a body that fits: the call
-  costs 2-6 cycles an element. The counts are the Arm64 JIT's (.NET 11); the x64 JIT's were not counted.
+  locals, a new one 41, a written one 52, a UTF-8 string 23, a nullable about 13, a raw value or block about 5, a
+  frame 13, a string property 20 more, the loop itself about 30. So held strings set the budget: 6 of them fit one
+  method (5 as properties), 10 new ones, 9 written ones, 18 UTF-8 strings. Never split a body that fits: the call
+  costs 2-6 cycles an element. The counts are the Arm64 JIT's (.NET 11). .NET 10's and the x64 JIT's refuse the first
+  inlines at the same seventh held string and the same nineteenth UTF-8 one (.NET 11's leaves two accessors of the sixth
+  string as calls, neither with the position); the other kinds were not counted there.
+  Count a member again after changing what its read inlines: build classes of 8 to 36 members of the kind against both
+  trees with the budget off (`MaxLocals` at 100,000), list each root's inlines refused with `too many locals`, and take
+  the first class whose loop over held objects has one. Evidence: `Reader.IsShortUtf8` inlined (a string's read 20
+  instructions shorter) took the UTF-8 strings that fit from 24 to 18 on .NET 10, 11 and x64 and from 14 to 10 on .NET
+  8, as properties from 17 to 14 and from 10 to 7. At the old weight of 15 a class of 19 to 28 of them (11 to 16 on
+  .NET 8) would have kept one method and left its last accessors and the position's `Settle` as calls.
+  The 20 more of a property are high for UTF-8: 9 of them go into one method (5 before .NET 10), 14 and 7 would fit.
   Count on every JIT a target runs on (`MethodJitInliningFailed`): the ones before .NET 10's make more locals of the
   same code, so there the budget is 255 units, not 430. .NET 8's took 252 and not 265, and what it refused first were
   the position's own small members, while .NET 10.0 and 11.0 refused nothing in the same assembly. Evidence (.NET 8,
@@ -218,6 +237,14 @@ where that is so, and its x64 sizes are listings, not throughput.
   16,975 -> 14,390 cycles (main 15,062), held ones 5,480 -> 4,581 (main 7,085) with the two written out in `NinoFlat`'s
   `Typed` and the generated `Nested`. Probe a change to an item's read with three nested classes, text in the innermost
   one: one nested class shows nothing.
+  Take the levels out above, where the path starts, not in the helpers that stay calls: they are the same for every
+  caller, and a write to another library's buffer writer starts four levels deeper than one into Nino's. Evidence
+  (#638, M4, .NET 10): from `SerializeOther` down to the strings of a `KeyValuePair<int, string>[]` the accessors of
+  the run, all marked, were `too deep`; with two forwarders less (`base.WriteExternal`, a one-line helper beside
+  `SerializeOther`) an array of one pair went from 604 to 390 instructions and one of five from 777 to 562 (507 and 679
+  before #638), 82 kinds of foreign writes from 319 to 308 on average. And one overload more in the interceptors' chain
+  made `NestedStringLists` 53,402 instructions instead of 50,199: `Writer.Ensure`, `Writer.Skip` and the span
+  constructors became calls per string.
 - Evaluate a sum of constants over a chain's parts once per loop and pass it down (`FixedBytes`, the `space` of
   `INinoWriteItem.UnsafeWrite`), never again in each group. Why: the JIT folds the sum, but every evaluation leaves
   about three locals a part behind. Evidence: 100 objects of 8 strings wrote in 7,248 cycles with a sum in every group
@@ -280,6 +307,19 @@ where that is so, and its x64 sizes are listings, not throughput.
   rose from 18 to 81, and its new-object caller from 43 to 107 in the FullOpts pooled comparison. The complete
   string-miss variants and validation are in [vectors-strings.md](vectors-strings.md) (the failed short Latin-1
   comparison carried through the caller's local, `6723d580`).
+- Measure a change that takes IL or a level out of a chain as widely as one that adds some: a budget that lasts longer
+  may end in the middle of the next helper, which then stands inlined with all it calls left as calls, where it was one
+  call before. Sweep single values and short collections, writes to Nino's and to other buffer writers and reads, with
+  PGO and without, from callers of several sizes and from generic ones, and each method of the benchmark suite. Take the
+  mean over the callers, not the smallest one: it has the smallest budget, and the end falls elsewhere in each. Evidence
+  (#638, M4, instructions, both by [jit-arrays.md](jit-arrays.md)'s direct test, which `NinoBlocks.WriteItem`/`ReadItem`
+  held then): on .NET 8 a pair with a string read in 336 instead of 288 from the smallest caller
+  (`NinoStrings.NewLatin1` inlined now, what it calls no longer) and in 244 instead of 245 on average over nine callers,
+  written in 122 instead of 154; on .NET 10 an array of five pairs went from 506 to 389 into Nino's buffer and from 679
+  to 777 to a foreign writer until that path lost two levels (above). Tried and dropped: a root of its own
+  (`NoInlining`) in front of every foreign write cured the pairs and cost nearly every other type 45 to 150
+  instructions; testing the pair's item types first cured that read and made the write 227 instead of 151 and a generic
+  caller's read 468 instead of 413.
 
 - Give an out-of-line kernel one out-of-line entry with its loops inlined into it, and keep that entry at Tier1:
   a size dispatch (`NinoUnsafe.CopyOver64`) that called the vector loop (`CopyVectors`) out of line made two calls per
@@ -367,7 +407,15 @@ where that is so, and its x64 sizes are listings, not throughput.
   must fold" below). One such call left is as bad as four: on Windows x64 `SimpleClass.__ReadBodyFresh` had 110 stack
   accesses with `DictionaryFormatter.ReadCursor`, `MergeDestination.ReadRefill`, `NinoDictionary.ReadFormattedEntries`
   and `ReadNewStringValues` taking the local (the last two dead there), no fewer with three of them out of the way, and
-  40 with all four (main 20, #587).
+  40 with all four (main 20, #587). Maps with string keys kept the last two and `ReadKeyedEntries`, each behind the
+  property `NinoDictionary.CursorPairs`. With their keys and values asked by type in `NinoDictionary.Read` and
+  `MergeDestination.Create` (`NinoKind<TFormatter>.RawOrStrings`, whose one `return` folds from .NET 10 on: "Tests that
+  must fold" below), the caller that refills a `Dictionary<string, int>` went from 25 stack accesses to 2, the one that
+  reads a `Dictionary<string, string>` from 28 to 7, and an empty map from 169 to 139 instructions, on x64 under Rosetta
+  from 314 to 278 (local, .NET 11, Arm64 and x64 Tier1; .NET 10 on Arm64 20 to 2 and 24 to 6; .NET 8 keeps the reader of
+  all three in memory either way). The same tests asked once in front of both, in `DictionaryFormatter.ReadPairs`
+  (`A && (B || C) || D && E || cursor`), did not fold in time: the empty map's caller had 30 stack accesses in 508 bytes
+  instead of 8 in 344 (Arm64 FullOpts).
   Count such a body along the blocks that run, not over the whole method: each copy sits in a cold block. On Linux x64
   that body is 71 instructions longer than when it read through the caller's reader, yet a new value runs 5 more, with
   64 memory operands and 26 stores instead of 75 and 33 (main 65 and 26).
@@ -545,11 +593,37 @@ where that is so, and its x64 sizes are listings, not throughput.
   `Unsafe.ReadUnaligned` from a reference it keeps, 22 and 2 where it asked its reader for the place.
   `NinoUnsafe.Read<T>` has two returns, so it is not for this use.
 - **Let nothing but one object live across a cold call of a method that every write inlines**, and have the call leave
-  the rest in that object. Why: a local that lives across any call takes a register the method then saves and restores on
-  every path, on x64 with a second push to align the stack. Evidence (#587): the writer's growth (`Writer.Ensure` now)
-  kept its position over the call that grows the buffer; left in `NinoArrayBufferWriter.Index` instead, the top-level
-  write of a `Version` lost two pushes and two pops, and went from 1.25, 1.33 and 1.09 of the base's time to 1.11, 1.11
-  and 1.04 (Xeon 8573C, EPYC 9V45, 9V74; runs 52490327832 and 52501728093).
+  the rest in that object. Why: a local that lives across any call takes a register the method then saves and restores
+  on every path, on x64 with a second push to align the stack. Evidence (#587): the writer's growth (`Writer.Ensure`
+  now) kept its position over the call that grows the buffer; left in `NinoArrayBufferWriter.Index` instead, the
+  top-level write of a `Version` lost two pushes and two pops, and went from 1.25, 1.33 and 1.09 of the base's time to
+  1.11, 1.11 and 1.04 (Xeon 8573C, EPYC 9V45, 9V74; runs 52490327832 and 52501728093). A struct passed by value is such
+  a local too: `NinoDirect.WriteFixed` writes a block from where it is, since `Serialize`'s copy was promoted into five
+  registers which every write then saved for the growth's sake: a block of 15 bytes took 1.06-1.40 times as long on .NET
+  8, and one with a nested block now takes half of the time there and 0.44 on .NET 11 (#638; local M4). The test in
+  front is the kind's `static readonly` field: on `default(TFormatter).FixedSize`, a call, both arms were imported.
+  Behind such a call read the object's fields again where they are used, not back into the locals the test read: the JIT
+  chooses one register for a local from its first store to its last read, a saved one if a call lies between, even where
+  the path through the call stores it anew. The array and the index as locals took two saved registers more than both
+  fields read twice: 62 instructions and 6 stack accesses against 59 and 4, on x64 55 against 49 (.NET 11).
+  A value the call returns takes such a register as well, where the path beside the call makes it too. So let the cold
+  call finish the job and return nothing (`NinoDirect.GrowAndWriteNull`). Evidence, the null of a class inlined into
+  its top-level write, cycles over main's on Arm64 and on x64 under Rosetta (local): with the growth returning the place
+  (`Reserve`) 0.95 and 1.29, and the write of an object that is not null saved two registers more; with the growth
+  writing the byte 0.77 and 0.89, no register more. The whole null write in a call, where 911776ed8 had put it for its
+  callers' size alone, 0.91 to 1.08 and 1.30 to 1.49, and 1.13 to 1.48 of main's time on three runner CPUs (run
+  53030401559): time such a move before it lands.
+- **Ask one predicate at every entry point whether a value's size is known before it is written**
+  (`NinoSized.Applies`), and write such a value straight into its result array. Why: the thread's buffer costs a small
+  value its rent, a copy and a `try`/`finally`. Evidence: an intercepted `DateTimeOffset` went through the buffer
+  because `NinoDirect.Serialize` asked only `HasSizedWrite`, where the call that is not intercepted also asked for a
+  block; with one predicate its top-level write is 71 bytes of x64 instead of 686, and 0.53 of the time (Rosetta), 0.62
+  on a local M4; a closed generic struct 57 bytes instead of 696. Its runner times are still open.
+- **Count the taken branches of a small write when its instructions do not explain a time.** With "No PGO data" the JIT
+  may leave the blocks in source order. Seen in that buffer path: two forms of the same work, 27 cycles each by
+  llvm-mca for Zen 3 and Zen 4, which counts no taken branch, had 1 and 7 taken branches on the way, and the second
+  took 1.2 ns longer on EPYC 7763 and 9V74 and the same on Neoverse-N2 and Xeon 6975P (run 53087273356). The branches
+  are what was left after the rest was ruled out, not a measured cause.
 - Leave the buffer's length in the array, not in a field beside it as well (dropped, #587): one load less at a writer's
   creation and flush measured 0.88 to 1.05 of the smallest writes without a pattern by CPU (run 52501728093), for a
   second field every change of the buffer has to keep right. Telling the position from the cursor took the same load
@@ -590,7 +664,18 @@ where that is so, and its x64 sizes are listings, not throughput.
   24-byte struct with three `vmovsd` pairs instead of `vmovdqu` + `mov` and a 16-byte one with six `mov`s instead of
   two `vmovups`; written `Is64Bit || IsX86 || Unsafe.SizeOf<T>() <= 4 || UnalignedWide32` at each site, the x64
   listing was identical to main. A `|` of a constant and a field does not fold either: R2R x86 kept the field load
-  and its class-init helper call.
+  and its class-init helper call. A `|` of constants alone in one `return` does from .NET 10 on, as the inliner puts its
+  value straight into the caller's branch: with `NinoKind<TFormatter>.RawOrStrings` (three type tests) the callers that
+  read maps with string keys have the sizes and stack accesses they had with the tests written out (308 bytes and 3, 304
+  and 8, 344 and 8, Arm64 FullOpts), and unoptimized code keeps the tests' slots out of the caller's frame
+  ([vectors-checks.md](vectors-checks.md), "Keep a path of its own"). Only the budget pays for it: the arm not taken is
+  inlined before the branch folds, where a test written out folds while it is imported (16 inlines past the budget in
+  the read of a frozen map of string keys instead of 7, Arm64 Tier1; 12 of them in code that never runs).
+  .NET 8 folds such a property only after it has marked the locals whose address a call takes, so write the tests out
+  where a body's own reader hangs on them: asked through the property for raw keys too, a body holding a
+  `Dictionary<int, string>` had 201 stack accesses there instead of 82, and a top-level read of one 95 instead of 37;
+  written out in `NinoDictionary.Read` they are back at 83 and 37 (Arm64 Tier1; more tracked locals,
+  `DOTNET_JitMaxLocalsToTrack`, changed nothing). List such a change on .NET 8 too: on .NET 11 both forms look alike.
   In an argument of an inlined method, join two constants with `|`, never `&&` or `||`: those compile to branches,
   so the argument is a temporary and the callee's test folds only after loop inversion. The link of raw sets
   (`HashLinks` now) passed `!(typeof(T).IsPrimitive | typeof(T).IsEnum)` at first; with that and an inlined
@@ -626,17 +711,24 @@ where that is so, and its x64 sizes are listings, not throughput.
   every type. And write a helper with one caller out in that caller when the code is generic over a class: ILC compiles
   each generic method called there once more per type, even one it inlines or one behind a test that folds. The deep
   run's loop as a helper added 50 and 56 KB to the benchmarks' AOT code in two forms, written out 17 KB (1.0 %, #587).
-- Choose a formatter's path on .NET 8+ by `default(TFormatter) is IMarker` (a struct's box tested against an
-  interface, folded while the call is imported), not by a `static readonly` field read through an inlined method
-  (`RawFormatter.Is<T, TFormatter>()`), when the path not taken touches a struct's fields: the dead path is imported,
-  and its field reads and writes decide struct promotion before the branch folds. Watch `Nullable<T>` most: a `T?`
-  local promoted to its fields is joined again through the stack to be returned or copied, a store-forwarding stall
-  (a load spanning a byte store and a dword store). Evidence: `NullableFormatter.Deserialize`'s non-raw path
-  (`GetValueOrDefault`, `value = item`) kept `NullableTest.NinoDeserializeNullableStruct` (12-byte `SimpleStruct`,
-  Pack 4) at 9.2 ns on a Xeon (Emerald Rapids) with the read itself in two registers; with the test folded at import,
-  the case is two loads, a shift and `rax`/`rdx` (1.0 ns; MemoryPack 1.3). Any other field access of the `T?`
-  promotes it too: a null read passes the value held to an out-of-line recycle helper (`NinoRecycler.DiscardNullable`
-  today, which reads `HasValue`) only
+  The same holds for a small arm inlined in many places: a test of the formatter's type in front of the field, per item
+  of a composite, took 0.30 MB of 7.36 off a program of 19 types and left the JIT's listings as they were (no test at
+  all is better still: [dispatch.md](dispatch.md), "A capability is a member"); and `typeof(T).IsValueType` in front of
+  `NinoKind<T, TFormatter>` in `NinoDirect.Write` 33 KB, since ILC reads that test where it does not read
+  `IsReferenceOrContainsReferences<T>()`. A lookup over `T` that stays (`typeof(T)` is one) gives each instance shared
+  over classes a dictionary entry, for which ILC keeps a body that every caller inlined (24 of `NinoDirect.Write`, 82
+  KB; #638).
+- Choose a formatter's path on .NET 8+ by a test of its type (`typeof(IMarker).IsAssignableFrom(typeof(TFormatter))`,
+  for raw formatters `RawFormatter.IsMarked`; folded while the call is imported), not by a `static readonly` field read
+  through an inlined method (`RawFormatter.Is<T, TFormatter>()`), when the path not taken touches a struct's fields: the
+  dead path is imported, and its field reads and writes decide struct promotion before the branch folds. Watch
+  `Nullable<T>` most: a `T?` local promoted to its fields is joined again through the stack to be returned or copied, a
+  store-forwarding stall (a load spanning a byte store and a dword store). Evidence: `NullableFormatter.Deserialize`'s
+  non-raw path (`GetValueOrDefault`, `value = item`) kept `NullableTest.NinoDeserializeNullableStruct` (12-byte
+  `SimpleStruct`, Pack 4) at 9.2 ns on a Xeon (Emerald Rapids) with the read itself in two registers; with the test
+  folded at import, the case is two loads, a shift and `rax`/`rdx` (1.0 ns; MemoryPack 1.3). Any other field access of
+  the `T?` promotes it too: a null read passes the value held to an out-of-line recycle helper
+  (`NinoRecycler.DiscardNullable` today, which reads `HasValue`) only
   when `NinoRecycler<T?>.Handler` is set, copying it only there (copied before the test, every null `Guid?` field
   was loaded and stored to the stack), and the end-of-data path throws instead of calling the `Nullable` constructor.
   Keep `Reader.ReadNullableRaw` small: inlined into every nullable member, its first form (a `MayRecycle` test of
@@ -704,6 +796,14 @@ where that is so, and its x64 sizes are listings, not throughput.
 - Put the constants every JIT knows in front of `RuntimeFeature.IsDynamicCodeSupported`: it is a constant to NativeAOT
   only, and with it first x64 kept 18 to 34 instructions of a branch the next operand ruled out (`WritePacked`,
   `AdvSimd.Arm64.IsSupported && Plan.PrefixVectors && RuntimeFeature.IsDynamicCodeSupported`).
+- **Ask whether NativeAOT compiled the code through `NinoCompiler.AheadOfTime`, and keep there what a type does not
+  need in calls.** ILC folds a `static readonly` field only of a class it can run while it compiles: none of
+  `NinoLayout<T>`'s (reflection), so the clearing of padding, the conversion and the checks stood inlined in every raw
+  read and write, and in every dead arm with one. Behind `NoInlining` twins `Nino.AotTests` lost 12 % of Nino's
+  instructions (3.94 to 3.46 million, 21,000 calls) and 9.5 % of its binary; a struct with padding pays one call (#650).
+  It is a field of a class with nothing else, which ILC computes, initialized by `NinoLayout`'s static constructor:
+  the property `RuntimeFeature.IsDynamicCodeCompiled` read in the write folded for ILC too, but .NET 8 left the
+  getter's calls and a class check in the write of a padded struct (21 instructions and 4 calls more).
 - Count what a loop keeps across its calls: x64 (SysV) has five registers for it, Arm64 ten. The owner, the element, the
   count, the position and the room fill them; a sixth value sends the position through the stack for every element, and
   each element then waits for the last one's store. So a loop's method takes the free bytes and the owner and returns
@@ -738,14 +838,14 @@ where that is so, and its x64 sizes are listings, not throughput.
   1.13 on .NET 11; with the reference test first, on par. Testing `NinoCursor`'s strings by `typeof` instead of
   `NinoKind<TFormatter>.IsString` took the regular write of a `Tuple<int, List<int>>` from 1.13 to on par, and an array
   of 32 of them on .NET 8 from 403 to 265 cycles. The list's test for string elements behind such a property spent 300
-  inlines on the dead loop in a list of a class with two strings (`ListFormatter.ReadElements`). Where no type tells
-  the arms apart, write the call once and choose its arguments (`NinoPropertyAt.UnsafeRead`): a call in each arm counts
-  every method in it twice against the locals. In a path that nests, every level pays for its dead arms again: the
-  block arm of `NinoRuns.Write` behind `NinoKind.Stride<T, TFormatter>() > 0` alone, which folds only once it is
-  inlined, spent 60 to 75 inlinees a level, and the write of a `List<List<string>>` in a class ended in calls. With
-  `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan` and one level less in front of the
-  loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4); the levels that were left, a hook for each list,
-  went later (jit-collections.md, "Send a row through its elements' own loop").
+  inlines on the dead loop in a list of a class with two strings (`NinoKind.ItemRows` asks it now, below). Where no
+  type tells the arms apart, write the call once and choose its arguments (`NinoPropertyAt.UnsafeRead`): a call in each
+  arm counts every method in it twice against the locals. In a path that nests, every level pays for its dead arms
+  again: the block arm of `NinoRuns.Write` behind `NinoKind.Stride<T, TFormatter>() > 0` alone, which folds only once
+  it is inlined, spent 60 to 75 inlinees a level, and the write of a `List<List<string>>` in a class ended in calls.
+  With `typeof(T).IsValueType` in front of it here and in `NinoCollections.WriteSpan` and one level less in front of
+  the loop, `NestedStringLists` went from 8,496 to 5,263 cycles (local M4); the levels that were left, a hook for each
+  list, went later (jit-collections.md, "Send a row through its elements' own loop").
   An address the dead branch takes counts too: once a branch imported that way calls an instance method of a struct
   out of line, or passes a local by `ref`, that struct or local lives in the stack for every type. Evidence
   (`NinoReads.Next`, claude/lead-hashes, M4, .NET 11): with `NinoKind.Of<T, TFormatter>() == Slot` in front of the
@@ -755,6 +855,17 @@ where that is so, and its x64 sizes are listings, not throughput.
   `ImmutableQueue` in 14,505 instead of 16,004, and x64's chain read of `long` went from 112 instructions and 32 stack
   accesses to 87 and 15. A copy of the reader in a local of the loop changed nothing, and handing it to the call by
   value and back slowed the types that take the branch (1,000 `Guid?` 1.06 to 1.16 of the base).
+  .NET 8 does not fold the reference test on import: `RuntimeHelpers.IsReferenceOrContainsReferences<T>()` is a call
+  there, constant once it is inlined (.NET 10 and 11 fold it). `!IsReferenceOrContainsReferences<T>() && Kind == Raw`
+  still drops the raw arm for every other kind, and keeps all the `else` arms for raw values. Where an `else` follows,
+  let the reference test leave in an `if` of its own and test the `static readonly` field alone behind it. Evidence
+  (`NinoElements.WriteBlock`, #638, M4, .NET 8 with its default PGO): an `int[1,3]` to a foreign buffer writer ran 218
+  instructions with the `&&`, `WriteAll` and `WriteOneByOne` inlined into an arm it never takes, and 177 with the two
+  tests apart (25 and 20 cycles). Without PGO both ran 251: check a doubtful case in both modes.
+  A property of the formatter that asks the same test is not the test: behind `Fixed`, a pair's and a value tuple's
+  block arm was inlined for types that never take it. Written out in the `if`, a `KeyValuePair<int, string>` to a new
+  array took 304 instructions instead of 368, an `(int, string)` 303 instead of 378 (#638, .NET 10, the smallest
+  caller); the class tuples kept the property: written out, the test cost them 9 to 22 instructions.
   The caller's `ref Writer` is such an address: `NinoFlat.WriteSealedRow` chose between two writes of a row by
   `FixedBytes == WriteSpace`, two inlined getters of one struct, and the arm that never ran kept the whole writer in
   memory: `BclArray32`'s caller had 887 bytes, 64 stack accesses and 8 calls on x64. With the marker in the `if`
@@ -786,6 +897,18 @@ where that is so, and its x64 sizes are listings, not throughput.
   `Fixed`, kept every tuple with a string in memory too. With the local (#348, local Arm64 cycles over main 94bbf9f15,
   .NET 10): `(int, string)` 0.82, `(int?, string)` 0.86, five items 0.87, with a `Guid` 0.93; the x64 listing of the
   first went from 11 to 7 stack accesses.
+- Name a type test that several methods ask in one property with a single `return` and its parts joined by `|`, and
+  write the types out in it. From .NET 10 on the JIT puts such a constant into the caller's branch as it inlines the
+  property; a `||`, or a property with one inside (`NinoKind.Strings`), leaves a temporary that folds too late. Evidence
+  (`NinoKind.ItemRows`, asked by `NinoRuns.Read` and `ReadReferences`, Arm64 Tier1): with `|` every read of arrays and
+  lists on .NET 10 and 11 kept its stack accesses and calls; with `Strings | ...`, with `Strings || ...`, and with the
+  test and its loop in one helper that returns whether it read, a `string[]` read into a held one went from 8 to 25
+  stack accesses and from 9 to 14 calls. .NET 8 folds none of them in time: there the `|` form has those 27 and 14 as
+  well, and local times of 2 and 16 strings moved no more than those of identical .NET 10 listings did.
+- Never share a path between two methods by ending the smaller in the larger where reads nest: unoptimized code (Debug,
+  and Tier0 in users' processes) keeps the larger one's whole frame at every level. Evidence: with
+  `NinoRuns.ReadReferences` ending in `Read`, a `List<SelfArrays[]>` that holds itself reached 352 levels on a 512 KB
+  stack instead of `MaxDepth`'s 512 (`SelfNestingCollectionTests`).
 
 ## Locals, listing size and arithmetic
 

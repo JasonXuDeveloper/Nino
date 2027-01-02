@@ -10,6 +10,8 @@ using System.Runtime.Intrinsics.X86;
 using System.Security.Cryptography;
 using Nino.Core;
 using Nino.Core.Internal;
+using Nino.UnitTests.Subset.Blocks;
+using Nino.UnitTests.Subset.Flat;
 
 // Round trips of every kind of type Nino handles, run trimmed and with NativeAOT by CI. The hash of everything written
 // is printed so the runs can be compared byte for byte (raw structs included: padding must be cleared the same way).
@@ -33,8 +35,9 @@ public class Plain
     public KeyValuePair<int, string> Pair;
 }
 
+// A record struct, for the hash code of Holder.StructKey's keys.
 [NinoType]
-public struct Point
+public record struct Point
 {
     public float X;
     public float Y;
@@ -245,6 +248,23 @@ public class Frozen
     public ImmutableSortedDictionary<int, string> SortedMap;
 }
 
+// Collections of another assembly's types: their formatters are that assembly's, reached at run time without
+// reflection.
+[NinoType]
+public sealed class Foreign
+{
+    public BlockWaypoint[] Blocks;
+    public List<BlockWaypoint> BlockList;
+    public LinkedList<BlockWaypoint> BlockNodes;
+    public Dictionary<int, BlockWaypoint> BlockMap;
+    public FixedTupleSealed[] Fixed;
+    public List<FixedTupleSealed> FixedList;
+    public Dictionary<int, FixedTupleSealed> FixedMap;
+    public FlatShortTexts[] Flat;
+    public List<FlatShortTexts> FlatList;
+    public Dictionary<int, FlatShortTexts> FlatMap;
+}
+
 // Collections that hold themselves: each level is the generated nesting formatter, a direct call that counts the depth.
 public sealed class SelfTree : List<SelfTree> { }
 
@@ -282,6 +302,18 @@ public static class Program
         if (!ok)
             _failures++;
     }
+
+    /// <summary>What the formatter of another assembly's type has, known here without reflection.</summary>
+    private static void CheckForeign<T, TFormatter>(NinoElementKind kind, int size)
+        where TFormatter : struct, INinoFormatter<T> =>
+        Check(NinoKind.Of<T, TFormatter>() == kind && default(TFormatter).FixedSize == size,
+            string.Concat("kind and size of another assembly's ", typeof(T).Name));
+
+    /// <summary>A collection of these values as bytes: the count, then each value written alone, after its key.
+    /// </summary>
+    private static IEnumerable<byte> Bytes<T>(T[] values, bool keys = false) =>
+        BitConverter.GetBytes(values.Length).Concat(values.SelectMany((value, i) =>
+            (keys ? BitConverter.GetBytes(i) : Array.Empty<byte>()).Concat(NinoSerializer.Serialize(value))));
 
     private static void CheckListDictionary(int count, string what)
     {
@@ -491,6 +523,29 @@ public static class Program
 
         CheckListDictionary(2, "ListDictionary public-API refill");
         CheckListDictionary(NinoSettings.DefaultMaxHashCollisions + 2, "ListDictionary checked node refill");
+
+        CheckForeign<BlockWaypoint, CachedFormatter<BlockWaypoint>>(NinoElementKind.Block, 15);
+        CheckForeign<FixedTupleSealed, CachedFormatter<FixedTupleSealed>>(NinoElementKind.PerValue, 17);
+        CheckForeign<FlatShortTexts, CachedFormatter<FlatShortTexts>>(NinoElementKind.PerValue, -1);
+        var blocks = Enumerable.Range(0, 40).Select(static i => new BlockWaypoint
+        {
+            X = i, Y = -i, Stamp = (i * 1000, (short)-i), Visited = i % 3 == 0
+        }).ToArray();
+        var fixeds = Enumerable.Range(0, 40).Select(static i => new FixedTupleSealed { Id = i, T = (i, -i) }).ToArray();
+        var flats = Enumerable.Range(0, 40).Select(static i => i % 7 == 6 ? null : new FlatShortTexts
+        {
+            Id = i, First = string.Concat("text ", i.ToString()), Second = i % 3 == 0 ? null : "\u00FC"
+        }).ToArray();
+        var foreignBytes = new byte[] { 1 }.Concat(Bytes(blocks)).Concat(Bytes(blocks)).Concat(Bytes(blocks))
+            .Concat(Bytes(blocks, keys: true))
+            .Concat(Bytes(fixeds)).Concat(Bytes(fixeds)).Concat(Bytes(fixeds, keys: true))
+            .Concat(Bytes(flats)).Concat(Bytes(flats)).Concat(Bytes(flats, keys: true)).ToArray();
+        var foreign = NinoDeserializer.Deserialize<Foreign>(foreignBytes);
+        Check(foreign.Blocks.SequenceEqual(blocks) && foreign.BlockList.SequenceEqual(blocks)
+              && foreign.BlockNodes.SequenceEqual(blocks) && foreign.BlockMap[39].Equals(blocks[39])
+              && foreign.FixedMap[39].T == (39, -39) && foreign.FlatMap[38].Second == "\u00FC"
+              && foreign.FlatList[6] == null && Ser(foreign).SequenceEqual(foreignBytes),
+            "collections of another assembly's types");
 
         // Block types are moved by a 16-byte shuffle where Ssse3.IsSupported, a check made at run time here: NativeAOT
         // compiles x64 code for SSE2 and emits pshufb only behind that check, else a software form (1,000 (int, long)

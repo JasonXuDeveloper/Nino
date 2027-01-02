@@ -85,7 +85,7 @@ func union_type(c)
       if $k.uses_class_slab
         $name = name($k.shape.type)
         $o = $o + "\t\tvar value *" + $name + "\n\t\tif slabs == nil {\n\t\t\tvalue = " + $read + "\n\t\t} else if r.Present() {\n"
-        $o = $o + "\t\t\tvalue = slabs." + $name + ".next(r, 8)\n" + class_into($name, "value", "\t\t\t") + "\t\t}\n"
+        $o = $o + "\t\t\tvalue = slabs." + $name + ".next(r, 8)\n" + class_into(type_of($k.shape.type), "value", "\t\t\t") + "\t\t}\n"
         $read = "value != nil"
       else
         $read = "value := " + $read + "; value != nil"
@@ -350,6 +350,10 @@ func helper_body(h)
     case $s.kind
     when "enum"
       ret $o + "\treturn " + name($s.enum) + "(r." + $s.inner.primitive + "())\n}\n"
+    when "named"
+      # Counted in each reference, never around a loop: the value's function would be inlined into the loop of the
+      # function it calls, whose elements Go then moves to the heap.
+      ret $o + "\tif n := r.EnterSelfCollection(); n < 0 {\n\t\treturn nil\n\t} else if n == 0 {\n\t\treturn " + $t + "{}\n\t}\n\tv := " + read($s.named.value) + "\n\tr.ExitStruct()\n\treturn v\n}\n"
     when "rawnullable", "rawtuple"
       ret $o + "\tvar v " + $t + "\n\tif b := r.Take(" + $s.size + "); len(b) == " + $s.size + " {\n\t\tv = " + decode_fn($s) + "(r, b)\n\t}\n\treturn v\n}\n"
     when "rawarray"
@@ -420,6 +424,8 @@ func helper_body(h)
   case $s.kind
   when "enum"
     ret $o + "\tw." + $s.inner.primitive + "(" + gotype($s.inner) + "(v))\n}\n"
+  when "named"
+    ret $o + "\tif !w.EnterStruct() {\n\t\treturn\n\t}\n\t" + write($s.named.value, "v") + "\n\tw.ExitStruct()\n}\n"
   when "rawnullable", "rawtuple"
     ret $o + "\tif b := w.ExtendZero(" + $s.size + "); len(b) == " + $s.size + " {\n\t\t" + encode_fn($s) + "(b, v)\n\t}\n}\n"
   when "rawarray"
@@ -444,7 +450,7 @@ func helper_body(h)
     if $s.mode == "fixed"
       ret $o + write_length() + write_fixed_block("v", $s.key.size + $s.value.size, $s.key, "e.Key", $s.value, "e.Value") + "}\n"
     end
-    ret $o + write_loop(write($s.key, "e.Key") + "\n\t\t" + write($s.value, "e.Value"))
+    ret $o + write_loop(write($s.key, "e.Key") + "\n\t\t" + write($s.value, "e.Value"), $s.value)
   end
   if $s.element.block
     ret $o + "\tnino.WritePrimitives(w, v)\n}\n"
@@ -463,7 +469,7 @@ func helper_body(h)
   else if $s.element.kind == "keystring" && !$s.element.field
     ret $o + "\tnino.WriteStrings(w, v)\n}\n"
   end
-  ret $o + write_loop(write($s.element, "e"))
+  ret $o + write_loop(write($s.element, "e"), $s.element)
 end
 
 # A fixed run's cursor. The count was checked against the input by Length or ReadShape.
@@ -548,9 +554,14 @@ func make_slice(t)
   ret "\tvar e " + t + "\n\tv := make([]" + t + ", 0, r.SliceCap(n, int(unsafe.Sizeof(e))))\n"
 end
 
-# The rest of a sequence's write helper: null for nil, else its length and each element `e`, written by `each`.
-func write_loop(each)
-  ret write_length() + "\tfor _, e := range v {\n\t\t" + each + "\n\t}\n}\n"
+# The rest of a sequence's write helper: null for nil, else its length and each element `e`, written by `each`. Where
+# the items (`item`) are a collection of itself, the loop counts one level around them all.
+func write_loop(each, item)
+  $loop = "\tfor _, e := range v {\n\t\t" + each + "\n\t}\n"
+  if item.level_counted
+    $loop = "\tif len(v) == 0 || !w.EnterStruct() {\n\t\treturn\n\t}\n" + $loop + "\tw.ExitStruct()\n"
+  end
+  ret write_length() + $loop + "}\n"
 end
 
 func write_length()
@@ -602,9 +613,9 @@ func dispatch(read, write, slot, allowed, allowed_closed, iface, tracked, own, i
       else
         $o = $o + "\t\treturn read" + $t.name + "Class(r)\n"
         if iface
-          $into = $into + "\t\tif p, ok := (*v).(*" + $t.name + "); ok && p != nil {\n" + class_into($t.name, "p", "\t\t\t") + "\t\t} else {\n\t\t\t*v = read" + $t.name + "Class(r)\n\t\t}\n"
+          $into = $into + "\t\tif p, ok := (*v).(*" + $t.name + "); ok && p != nil {\n" + class_into($t, "p", "\t\t\t") + "\t\t} else {\n\t\t\t*v = read" + $t.name + "Class(r)\n\t\t}\n"
         else
-          $into = $into + "\t\tif *v != nil {\n" + class_into($t.name, "*v", "\t\t\t") + "\t\t} else {\n\t\t\t*v = read" + $t.name + "Class(r)\n\t\t}\n"
+          $into = $into + "\t\tif *v != nil {\n" + class_into($t, "*v", "\t\t\t") + "\t\t} else {\n\t\t\t*v = read" + $t.name + "Class(r)\n\t\t}\n"
         end
       end
     end
@@ -651,21 +662,32 @@ func dispatch(read, write, slot, allowed, allowed_closed, iface, tracked, own, i
   ret $o + "\tdefault:\n\t\tw.Fail(nino.CodeUnknownType, \"not a type the slot allows\")\n\t}\n}\n"
 end
 
-# Statements reading the body of the class `name` into a new instance and returning it: in place with a direct call
-# to its body, or, from 128 open bodies on, through its Class (deferred or nested as .NET does).
-func class_read(name)
-  ret "\tv := new(" + name + ")\n\tif d, ok := r.EnterBody(); ok {\n\t\tread" + name + "Body(r, v)\n\t\tr.ExitBody(d)\n\t} else {\n\t\tnino.ReadClassInto(r, v, &" + lower(name) + "Class)\n\t}\n\treturn v\n"
+# Statements (indented by `i`) that read (`op`) the body of the class `c` from the reader `s` into `x`, a *T, or write
+# it: in place with a direct call to its body, or, from 128 open bodies on, through `deep` and its Class (deferred or
+# nested as .NET does). Only a body that may hold one that checks the depth is counted.
+func class_body(c, op, s, x, deep, i)
+  $body = i + "\t" + op + c.name + "Body(" + s + ", " + x + ")\n"
+  if c.nests
+    $o = i + "if d, ok := " + s + ".EnterBody(); ok {\n" + $body + i + "\t" + s + ".ExitBody(d)\n"
+  else
+    $o = i + "if " + s + ".BelowInlineDepth() {\n" + $body
+  end
+  ret $o + i + "} else {\n" + i + "\tnino." + deep + "(" + s + ", " + x + ", &" + lower(c.name) + "Class)\n" + i + "}\n"
 end
 
-# Statements (indented by `i`) reading the body of a class `name` into `x`, an existing *T (DeserializeInto), as
-# class_read reads a new one.
-func class_into(name, x, i)
-  ret i + "if d, ok := r.EnterBody(); ok {\n" + i + "\tread" + name + "Body(r, " + x + ")\n" + i + "\tr.ExitBody(d)\n" + i + "} else {\n" + i + "\tnino.ReadClassInto(r, " + x + ", &" + lower(name) + "Class)\n" + i + "}\n"
+# Statements reading the body of the class `c` into a new instance and returning it.
+func class_read(c)
+  ret "\tv := new(" + c.name + ")\n" + class_into(c, "v", "\t") + "\treturn v\n"
 end
 
-# Statements writing the body of `v` (not nil), a *T of the class `name`, as class_read reads it.
-func class_write(name)
-  ret "\tif d, ok := w.EnterBody(); ok {\n\t\twrite" + name + "Body(w, v)\n\t\tw.ExitBody(d)\n\t} else {\n\t\tnino.WriteClass(w, v, &" + lower(name) + "Class)\n\t}\n"
+# Statements (indented by `i`) reading the body of the class `c` into `x`, an existing *T (DeserializeInto).
+func class_into(c, x, i)
+  ret class_body(c, "read", "r", x, "ReadClassInto", i)
+end
+
+# Statements writing the body of `v` (not nil), a *T of the class `c`.
+func class_write(c)
+  ret class_body(c, "write", "w", "v", "WriteClass", "\t")
 end
 
 # Statements writing `v`, a *T of the class `name` that does not track references, behind its type id `id`.
@@ -906,7 +928,8 @@ for s in raw_structs
     "\nfunc write" + s.name + "(w *nino.Writer, _ " + s.name + ") {\n\tw.U8(0)\n}\n"
   else
     "\n// " + s.name + " is `" + $model.full_name + "`, copied as raw memory (" + $model.size + " bytes).\n" + struct_decl(s.name, s.fields, false)
-    # Decoded from and encoded into exactly its bytes; the writer's are zero first, so padding is written as zeros.
+    # Decoded from and encoded into exactly its bytes; where its fields may not fill them, the writer's are zero first,
+    # so padding is written as zeros.
     "\nfunc decode" + s.name + "(r *nino.Reader, b []byte) " + s.name + " {\n\t_ = b[" + ($model.size - 1) + "]\n\tvar v " + s.name + "\n"
     for $f in s.fields
       lines(decode_into($f.shape, $f.offset, "v." + $f.name), "\t")
@@ -921,14 +944,12 @@ for s in raw_structs
       "\n// " + s.block.as_is + ": whether " + s.name + "'s memory is its bytes (on a little-endian host), for arrays copied as one block.\nconst " + s.block.as_is + " = " + s.block.expression + "\n"
     end
     "\nfunc read" + s.name + "(r *nino.Reader) " + s.name + " {\n\tvar v " + s.name + "\n\tif b := r.Take(" + $model.size + "); len(b) == " + $model.size + " {\n\t\tv = decode" + s.name + "(r, b)\n\t}\n\treturn v\n}\n"
-    "\nfunc write" + s.name + "(w *nino.Writer, v " + s.name + ") {\n\tif b := w.ExtendZero(" + $model.size + "); len(b) == " + $model.size + " {\n\t\tencode" + s.name + "(b, v)\n\t}\n}\n"
+    "\nfunc write" + s.name + "(w *nino.Writer, v " + s.name + ") {\n\tif b := w." + (s.needs_zero ? "ExtendZero" : "Extend") + "(" + $model.size + "); len(b) == " + $model.size + " {\n\t\tencode" + s.name + "(b, v)\n\t}\n}\n"
   end
 end
 
 for n in named
   "\n// " + n.name + " is `" + n.full_name + "`, a collection of itself: no class body counts its nesting, so each\n// level is counted (up to 512, as in .NET).\ntype " + n.name + " " + gotype(n.value) + "\n"
-  "\nfunc read" + n.name + "(r *nino.Reader) " + n.name + " {\n\tif !r.EnterStruct() {\n\t\treturn nil\n\t}\n\tv := " + read(n.value) + "\n\tr.ExitStruct()\n\treturn v\n}\n"
-  "\nfunc write" + n.name + "(w *nino.Writer, v " + n.name + ") {\n\tif !w.EnterStruct() {\n\t\treturn\n\t}\n\t" + write(n.value, "v") + "\n\tw.ExitStruct()\n}\n"
 end
 
 # The class descriptors and the codecs of closed generic types, set in init: a recursive type's functions refer to
@@ -1081,9 +1102,9 @@ for c in types
   else if c.kind == "class"
     # Its presence byte, then its body in place with a direct call, or (128 bodies deep) through its Class, which
     # defers it as .NET does.
-    "func Read" + c.name + "(r *nino.Reader) *" + c.name + " {\n\tif !r.Present() {\n\t\treturn nil\n\t}\n" + class_read(c.name) + "}\n\n"
-    "func Write" + c.name + "(w *nino.Writer, v *" + c.name + ") {\n\tif v == nil {\n\t\tw.U8(0)\n\t\treturn\n\t}\n\tw.U8(1)\n" + class_write(c.name) + "}\n\n"
-    "// Read" + c.name + "Into reads a value into *v, the object it points to read in place (DeserializeInto).\nfunc Read" + c.name + "Into(r *nino.Reader, v **" + c.name + ") {\n\tif !r.Present() {\n\t\t*v = nil\n\t\treturn\n\t}\n\tif *v == nil {\n\t\t*v = new(" + c.name + ")\n\t}\n" + class_into(c.name, "*v", "\t") + "}\n\n"
+    "func Read" + c.name + "(r *nino.Reader) *" + c.name + " {\n\tif !r.Present() {\n\t\treturn nil\n\t}\n" + class_read(c) + "}\n\n"
+    "func Write" + c.name + "(w *nino.Writer, v *" + c.name + ") {\n\tif v == nil {\n\t\tw.U8(0)\n\t\treturn\n\t}\n\tw.U8(1)\n" + class_write(c) + "}\n\n"
+    "// Read" + c.name + "Into reads a value into *v, the object it points to read in place (DeserializeInto).\nfunc Read" + c.name + "Into(r *nino.Reader, v **" + c.name + ") {\n\tif !r.Present() {\n\t\t*v = nil\n\t\treturn\n\t}\n\tif *v == nil {\n\t\t*v = new(" + c.name + ")\n\t}\n" + class_into(c, "*v", "\t") + "}\n\n"
   else
     if c.interface_slot
       "// " + c.slot_name + " is a value of a slot declared as `" + c.model.full_name + "`: it or a type deriving from it.\ntype " + c.slot_name + " interface {\n\tnino.Typed\n\tis" + c.slot_name + "()\n}\n\n"
@@ -1094,9 +1115,9 @@ for c in types
     # The body after a type id, for the dispatches of the slots that allow it (a sealed class's Read and Write keep
     # it inline: one call fewer on the common path).
     "// read" + c.name + "Class reads the body of a " + c.name + " (after its type id) into a new instance.\n"
-    "func read" + c.name + "Class(r *nino.Reader) *" + c.name + " {\n" + class_read(c.name) + "}\n\n"
+    "func read" + c.name + "Class(r *nino.Reader) *" + c.name + " {\n" + class_read(c) + "}\n\n"
     "// write" + c.name + "Class writes the body of v (not nil, after its type id).\n"
-    "func write" + c.name + "Class(w *nino.Writer, v *" + c.name + ") {\n" + class_write(c.name) + "}\n\n"
+    "func write" + c.name + "Class(w *nino.Writer, v *" + c.name + ") {\n" + class_write(c) + "}\n\n"
   end
   "func read" + c.name + "Body(r *nino.Reader, v *" + c.name + ") {\n" + read_members(c) + "}\n\n"
   "func write" + c.name + "Body(w *nino.Writer, v *" + c.name + ") {\n" + write_members(c) + "}\n"

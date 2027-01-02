@@ -95,7 +95,10 @@ equal).
   26 to 34, and 24 against 25 at offsets 8, 64 and 200, with a sixth fewer instructions (x64 code under Rosetta).
 - Where one build is slower at the same instructions in every placement of its data, rebuild the harness, or compile
   other methods of the class first, before reading its code: the addresses of the code decide which random branches
-  the predictor tells apart. `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
+  the predictor tells apart. In Go, build both sides four times, with none to three `//go:noinline` functions that
+  something calls in a file whose name sorts first: each moves the code behind it by 16 bytes. Main's own write of a
+  text of 200 chars took 55.6 to 63.9 ns over the four, the change blamed for 7 % of it 59.6 to 63.7 (Apple M4). In
+  .NET, `EventStream` (500 random events of 8 types) wrote in 56,000 cycles, whatever the data's
   place, with one build of the harness and in 28,800 with the next, for the same builds of Nino and in 13 loading
   orders (Apple M4).
 - Time a short loop from more than one calling loop and at other lengths of its data before you look in its code for a
@@ -121,6 +124,19 @@ equal).
   `libSystem.dylib` gives the process's instructions and cycles without privileges (`ulong` 31 and 32 of the buffer).
   Sleep 2 ms before each query, which brings the counters up to date, and take the least of 8 to 10 stretches. Both
   repeated within 1 % at a load average of 10, where `asm/loop.sh` had main's own rounds up to 2.2 times apart (#587).
+  The count is the whole process's: start once tiering is over (`JitInfo.GetCompiledMethodCount()` the same for 250 ms)
+  and leave out a stretch with a collection in it (`DOTNET_GCgen0size=0x8000000`, `DOTNET_gcConcurrent=0`, and compare
+  `GC.CollectionCount(0)`). After a fixed warmup of 0.7 s the suite's methods read up to 64 times too high, in either
+  build; counted that way, 700 of them agreed within 1 % between two builds with the same code for them (#638).
+  Mark the harness's loop `AggressiveOptimization`, as BenchmarkDotNet's is, or the measured method `NoInlining`: PGO
+  sees one target behind the delegate and inlines it into the loop, and what is measured then is another root with
+  another inlining budget. The write of an `int[4,8]` read as a regression that way, 144 to 195 instructions, and is
+  169 to 105 in a loop so marked (#638, .NET 11).
+- Count Go's reads with its collector off (`debug.SetGCPercent(-1)`) and each case in a process of its own. With the
+  collector on, the same machine code read in 20 % fewer to 47 % more instructions; in one process a pooled reader keeps
+  what an earlier case left on it, and every small read ran 4 to 11 % more instructions after `SelfTree`. Where a set or
+  a map's keys are checked, compare the least of six processes or more: the table's seed is drawn per process, and one
+  build read `IntDictionary` in 27,835 to 72,050 instructions.
 - Run all four suites for a polymorphic write change. Use `asm/loop.sh` with `PolymorphicTest` (wide,
   ordered, shuffled and mixed), `ScatteredTest` (HotShapes, InOrderShapes, ScatteredShapes,
   ScatteredShapeMap and ScatteredLinkedShapes at their full sizes), `GenericPolymorphicTest`

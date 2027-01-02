@@ -104,7 +104,7 @@ namespace Nino.Core.Internal
                 ObjectFields.At<int>(queue, _mask) = items.Length - 1;
             }
 
-            NinoRuns.ReadFresh<T, TFormatter>(items.AsSpan(0, length), ref reader);
+            NinoRuns.Read<T, TFormatter>(items.AsSpan(0, length), ref reader, fresh: true);
             ObjectFields.At<int>(queue, _tail) = length;
             ObjectFields.At<int>(queue, _added) = length;
             return bag;

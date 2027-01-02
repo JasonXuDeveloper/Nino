@@ -423,9 +423,7 @@ public class AllocationTests
 
     /// <summary>
     /// Into a buffer writer that is not Nino's own: values that go straight into its span
-    /// (<see cref="ForeignWriterTests"/>), and a string, which goes through the thread's scratch buffer. Written by one
-    /// generic method: a call site of its own per type would register <c>FixedTupleSealed[]</c> over
-    /// <c>CachedFormatter</c> for the whole process, and that array would no longer go straight into the span.
+    /// (<see cref="ForeignWriterTests"/>), and a string, which goes through the thread's scratch buffer.
     /// </summary>
     [TestMethod]
     public void WritesToAForeignWriterAllocateNothing()

@@ -40,7 +40,9 @@
         <ProjectReference Include="..\..\src\Nino.Immutable\Nino.Immutable.csproj"/>
         <ProjectReference Include="..\..\src\Nino.Generator.Roslyn4.12\Nino.Generator.Roslyn4.12.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
-        <Compile Remove="V3/**"/>
+        <!-- OtherAssemblyTest's models. -->
+        <ProjectReference Include="OtherAssembly\Nino.Benchmark.OtherAssembly.csproj"/>
+        <Compile Remove="V3/**;OtherAssembly/**"/>
         <!-- BenchGen's templates (runtimes/csharp/tools/BenchGen), expanded into each class's .Cases.g.cs. -->
         <Compile Remove="Adapters/**"/>
         <!-- The Nino.Core build the benchmarks must load (Harness/NinoCoreBuild.cs): BenchmarkDotNet's runner project
@@ -63,7 +65,7 @@
          BenchmarkDotNet finds one Nino.Benchmark.csproj. -->
     <ItemGroup Condition="'$(NinoBenchV3)' == 'true'">
         <PackageReference Include="Nino" VersionOverride="3.3.13"/>
-        <Compile Remove="Adapters/**;Formats/**;V3/**;bin/**;obj/**"/>
+        <Compile Remove="Adapters/**;Formats/**;OtherAssembly/**;V3/**;bin/**;obj/**"/>
         <Compile Remove="Harness/CpuProbe.cs;Harness/LuminPackBuffers.cs;Harness/NinoCoreBuild.cs"/>
         <Compile Remove="Fixtures/TolerantClass.cs;Workloads/Common.cs;Workloads/VersionedModels.cs"/>
         <ProjectReference Include="V3/Versioned/Nino.Benchmark.V3Versioned.csproj"/>

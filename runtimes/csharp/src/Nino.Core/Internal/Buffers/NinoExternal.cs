@@ -116,9 +116,9 @@ namespace Nino.Core.Internal
         public static bool TryWriteElements<T, TFormatter>(scoped ref T first, int count, int header,
             IBufferWriter<byte> buffer, out Span<byte> destination) where TFormatter : struct, INinoFormatter<T>
         {
-            // This test and the one of the raw kind below are written out, so that the JIT folds them while it imports
-            // this method: behind NinoKind.Stride and in WriteBlock (inlined calls) the arms of the other kinds took
-            // the caller's inlining budget, and the count and the Advance after a short raw array stayed calls.
+            // Written out, so that the JIT folds it while it imports this method: behind NinoKind.Stride, an inlined
+            // call, what follows took the caller's inlining budget, and the count and the Advance after a short raw
+            // array stayed calls.
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() || NinoKind<T, TFormatter>.Stride <= 0)
             {
                 destination = default;
@@ -135,10 +135,7 @@ namespace Nino.Core.Internal
             if (NinoBlockCollections.Overlaps(ref Unsafe.As<T, byte>(ref first), ref block, count, Unsafe.SizeOf<T>(),
                     stride))
                 return false;
-            if (NinoKind<T, TFormatter>.Kind == NinoElementKind.Raw)
-                NinoLayout<T>.CopyToWire(ref block, ref Unsafe.As<T, byte>(ref first), count);
-            else
-                NinoElements.WriteBlock<T, TFormatter>(ref block, ref first, count);
+            NinoElements.WriteBlock<T, TFormatter>(ref block, ref first, count);
             return true;
         }
 

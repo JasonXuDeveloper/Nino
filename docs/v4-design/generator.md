@@ -58,9 +58,11 @@ CompilationProvider.Select(ProjectFacts)  ────────────�
   rules are written once; model builds skip those checks. `ConstructionPlanner` picks constructors,
   `FormatterResolver` names formatters (from the `[assembly: NinoFormatter]` registrations, `FormatterRules`),
   `ModelBuilder` assembles the `TypeModel`, and the emitters (`Generation/Emit`) only read models: none of them reports diagnostics except through a `DiagnosticSink`.
-* Each type is emitted into its own file. Editing a member of `Foo` re-emits only `Foo.g.cs`.
-* The registry stage consumes only formatter names, so it only re-runs when types are added, removed or
-  renamed.
+* Each type is emitted into its own file. Editing a member of `Foo` can also change dependent models and the
+  inputs to `NinoGen.Usages.g.cs`, `NinoGen.Nesting.g.cs`, `NinoGen.Interceptors.g.cs`,
+  `NinoGen.Dispatch.g.cs` and `NinoGen.UnionWrites.g.cs`.
+* The registry stage consumes registration entries, project options and function pointer fields. A change to
+  any of them can re-emit `NinoGen.Registry.g.cs`.
 * A separate syntax provider finds `NinoSerializer`/`NinoDeserializer` calls that name a type (the type
   argument of `Serialize`, `Deserialize` and `GetFixedSize<T>`, the `typeof` argument of `SerializeBoxed`,
   `DeserializeBoxed` and `IsSupported`) and registers the closed formatters and generic `[NinoType]`s it
@@ -132,7 +134,9 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
 * **Fixed-size types.** A generated struct, or sealed class, whose members are all unmanaged portable values or
   such structs (not raw itself, not version tolerant, keyed, tracked or a collection, no custom formatters) is
   written in the same number of bytes for every value. Its formatter also implements `INinoFormatter<T>`'s
-  `FixedSize` and `WriteFixed(in value, ref byte destination)` (which stores each member at a constant offset), and
+  `FixedSize` and `WriteFixed(in value, ref byte destination)` (which stores each member at a constant offset;
+  explicitly implemented, since the C# compiler puts a method the JIT is not told to inline in front of a public one
+  with an `in` parameter), and
   `NinoSerializer.Serialize(T)` returning `byte[]` is intercepted to `NinoDirect.SerializeFixed<T, TFormatter>`:
   it allocates the array at its final size and writes into it, with no writer, scratch buffer, growth checks or
   final copy. A null sealed class is its presence byte, `new byte[1]`. The regular call does the same through the
@@ -168,15 +172,15 @@ Measured on .NET 8 (small types, ns per call, regular → intercepted): deserial
   one pattern: each item's size is `NinoBlocks.ItemSize<TItem, TFormatter>()` (its layout's for a raw item, its
   block's for a block, -1 otherwise), read once into `static readonly` fields; `FixedSize` is their sum, or -1 when one
   is -1 (and for a value with references, without reading the fields: such code is shared over a class);
-  `WriteFixed` and `ReadBlock` write and read each item at the summed offsets (`NinoBlocks.WriteItem`/`ReadItem`: a raw
-  item through `NinoLayout`, which converts where this runtime lays it out otherwise, a block through its constrained
-  `WriteFixed`/`ReadBlock`); `Serialize` reserves the whole value once when its size is fixed, else writes item by
-  item; `BlockMap` is built from `NinoBlockMap.Item` with this runtime's memory offsets. So `(int, DateTimeOffset)`,
-  `KeyValuePair<int, BlockStruct>` and generic structs of fixed members are blocks, written as the items one after
-  another as before. A `Tuple<...>` writes its presence byte, then its items the same way. The generator assumes no
-  layout for a generic struct: a member typed by a type parameter (`TypeFacts.IsComposedItem`) takes the run-time form,
-  members raw at compile time stay those `RawLayout.IsPortable` allows, and its generated `Serialize` takes
-  `WriteFixed` only where `FixedSize` is not -1. Whether a composite's block is its memory is
+  `WriteFixed` and `ReadBlock` write and read each item at the summed offsets through the same two members of its
+  formatter (`NinoBlocks.WriteItem`/`ReadItem`), which a raw one has as well (through `NinoLayout`, which converts where
+  this runtime lays the value out otherwise); `Serialize` reserves the whole value once when its size is fixed, else
+  writes item by item; `BlockMap` is built from `NinoBlockMap.Item` with this runtime's memory offsets. So `(int,
+  DateTimeOffset)`, `KeyValuePair<int, BlockStruct>` and generic structs of fixed members are blocks, written as the
+  items one after another as before. A `Tuple<...>` writes its presence byte, then its items the same way. The generator
+  assumes no layout for a generic struct: a member typed by a type parameter (`TypeFacts.IsComposedItem`) takes the
+  run-time form, members raw at compile time stay those `RawLayout.IsPortable` allows, and its generated `Serialize`
+  takes `WriteFixed` only where `FixedSize` is not -1. Whether a composite's block is its memory is
   `NinoBlockPlan<T, TFormatter>.IsMemory`, per runtime: `(int, int)` is one copy on CoreCLR, `(int, long)` (12 bytes on
   the wire, 16 in memory) is permuted, and where Unity orders a tuple otherwise its map is not the identity.
 * Reads of blocks keep every check a value's own read makes. The `bool` offsets of a block (`NinoBlockMap`, from its

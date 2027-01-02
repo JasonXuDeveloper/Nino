@@ -43,7 +43,11 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>Writes <paramref name="value"/> with <paramref name="writer"/> into the scratch buffer, then copies it to <paramref name="target"/>.</summary>
+        /// <summary>
+        /// Writes <paramref name="value"/> with <paramref name="writer"/> into the scratch buffer, then copies it to
+        /// <paramref name="target"/>. AggressiveInlining for the reason <see cref="ToArray{T, TWriter}"/> has.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void CopyTo<T, TWriter>(T value, TWriter writer, IBufferWriter<byte> target)
             where TWriter : struct, INinoScratchWriter<T>
         {

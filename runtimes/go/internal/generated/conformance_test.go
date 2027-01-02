@@ -150,7 +150,7 @@ func TestStructTags(t *testing.T) {
 		if g, w := corpustest.Render(got), corpustest.Render(v); !reflect.DeepEqual(g, w) {
 			t.Fatalf("tags read %.2000v\nwant %.2000v", g, w)
 		}
-		if out, err := nino.Marshal(got); err != nil || !bytes.Equal(out, want) {
+		if out, err := nino.MarshalAppend(corpustest.Dirty(), got); err != nil || !bytes.Equal(out, want) {
 			t.Fatalf("tags wrote %.400x (%v)\nwant %.400x", out, err, want)
 		}
 	}

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- OtherAssemblyTest's models: the types of another assembly than the one that serializes them, as in an
+         application that keeps its models in a library. Nino.Benchmark's generated code cannot name the formatters
+         generated here. The project is inside Nino.Benchmark's folder because an A/B run copies that folder alone into
+         the tree it compares with (ab-bench.yml), and builds it against that tree's Nino.Core and generator. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>disable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <Optimize>true</Optimize>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- No LuminPack: its generator writes a public LuminPackSerializer into every assembly it runs in.
+             OtherAssemblyTest declares these models to the one of Nino.Benchmark. -->
+        <PackageReference Include="MemoryPack"/>
+        <!-- The Nino.Core build Nino.Benchmark takes (Harness/NinoCoreBuild.cs). -->
+        <ProjectReference Include="..\..\..\src\Nino.Core\Nino.Core.csproj" Condition="'$(NinoCoreTfm)' == ''"/>
+        <ProjectReference Include="..\..\..\src\Nino.Core\Nino.Core.csproj" Condition="'$(NinoCoreTfm)' != ''"
+                          SetTargetFramework="TargetFramework=$(NinoCoreTfm)"/>
+        <ProjectReference Include="..\..\..\src\Nino.Generator.Roslyn4.12\Nino.Generator.Roslyn4.12.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+    </ItemGroup>
+    <Import Project="..\..\..\src\Nino.Generator\build\Nino.Generator.props"/>
+</Project>

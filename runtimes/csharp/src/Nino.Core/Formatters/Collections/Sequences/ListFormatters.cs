@@ -80,33 +80,7 @@ namespace Nino.Core
                 return;
             }
 
-            // Keep dense leaf reads straight into the list. Flat bodies keep their run driver. NinoKind.Strings' two tests
-            // are written out: the JIT folds a typeof while it imports the method, a property only once it has inlined it,
-            // and by then this loop, dead for every other element, had used up the locals one method may inline (a list
-            // of a class with two strings: 300 inlines for nothing, and calls where the read itself needed inlines).
-            if (!recursive && (typeof(TFormatter) == typeof(StringFormatter) ||
-                typeof(TFormatter) == typeof(Utf8StringFormatter) ||
-                NinoKind<TFormatter>.CursorItem && !NinoKind<TFormatter>.Flat))
-            {
-                ReadCursor(ref value, length, ref reader, plain);
-                return;
-            }
-
             Fill(ref value, length, ref reader, plain, recursive);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadCursor(ref TList value, int length, ref Reader reader, bool plain)
-        {
-            bool fresh = plain && value == null;
-            var list = Prepare(ref value, length, overwritten: false, plain);
-            var span = ListAccess.Open(list, length, overwritten: false, out var buffer);
-            int available = reader.Remaining;
-            int left = NinoItemRuns.ReadValues<T, TFormatter>(
-                ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(span)), span.Length, ref reader.Peek(), available,
-                fresh);
-            ListAccess.Close(list, length, buffer);
-            reader.UnsafeAdvance(available - left);
         }
 
         /// <summary>Fills <paramref name="value"/> (created if null) with <paramref name="length"/> elements.</summary>
@@ -124,28 +98,18 @@ namespace Nino.Core
 #if NET8_0_OR_GREATER
             if (!typeof(T).IsValueType)
             {
-                // A new list is made here, where the JIT knows T and both allocations take constant type handles;
-                // shared over every class they are dictionary lookups. Only the run is a call.
-                ref T first = ref Unsafe.NullRef<T>();
-                if (value == null && !recursive && (plain || typeof(TList) == typeof(List<T>)) && CollectionViews.List)
-                {
-                    var created = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
-                    value = created;
-                    first = ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(created));
-                }
-                // The slots of a list that drops none, here for the same reason.
-                else if (value != null && value.Count <= length)
-                    first = ref ListAccess.SetCountOverwritten(value, length);
-                else
-                    first = ref OpenReferences(ref value, length, plain, recursive);
+                ref T first = ref OpenReferences(ref value, length, plain, recursive, out bool fresh);
                 if (length != 0)
-                    NinoRuns.ReadReferences<T, TFormatter>(ref first, length, ref reader);
+                    NinoRuns.ReadReferences<T, TFormatter>(ref first, length, ref reader, fresh);
                 return;
             }
 #endif
             // Values each read in full: neither a new list's backing array nor an existing one's new slots need be
             // cleared first.
             bool overwritten = NinoElements.ReadOverwrites<T, TFormatter>();
+            // Only of values that hold references: the list can be seen while it is read, and a value Nino checks must
+            // not be stored before its check.
+            bool empty = RuntimeHelpers.IsReferenceOrContainsReferences<T>() && plain && value == null;
             var list = Prepare(ref value, length, overwritten, plain, recursive);
 #if NET8_0_OR_GREATER
             if (length == 0)
@@ -156,19 +120,40 @@ namespace Nino.Core
             }
 #endif
             var span = ListAccess.Open(list, length, overwritten, out var buffer);
-            NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true);
+            NinoRuns.Read<T, TFormatter>(span, ref reader, prechecked: true, fresh: empty);
             ListAccess.Close(list, length, buffer);
         }
 
 #if NET8_0_OR_GREATER
-        // Existing lists keep their live slots for reuse and clear the dropped tail through SetCount.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static ref T OpenReferences(scoped ref TList value, int length, bool plain, bool recursive)
+        // Opens a list of classes for length elements: its first slot, and whether all of them are empty. A new list is made here, where the JIT knows T
+        // and both allocations take constant type handles; shared over every class they are dictionary lookups. A
+        // method of its own for unoptimized code alone, which would reserve its locals in Fill's frame (above).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ref T OpenReferences(scoped ref TList value, int length, bool plain, bool recursive,
+            out bool fresh)
         {
-            if (value == null && (recursive || !plain && typeof(TList) != typeof(List<T>)))
-                return ref ListAccess.OpenCreatedReferences<TList, T>(ref value, length);
-            return ref ListAccess.SetCountOverwritten(Prepare(ref value, length, overwritten: false, plain), length);
+            fresh = false;
+            var list = value;
+            if (list == null && !recursive && (plain || typeof(TList) == typeof(List<T>)) && CollectionViews.List)
+            {
+                value = list = ListAccess.CreateOverwritten<TList, T>(length, uninitialized: false, plain: true);
+                fresh = true;
+                return ref NinoUnsafe.GetArrayDataReference(CollectionFields.Items<T>(list));
+            }
+
+            // A derived list too, from its own constructor or factory: one that holds itself is made once a level,
+            // mostly for a level without elements, which then makes no call but the allocation.
+            if (list == null && (recursive || !plain && typeof(TList) != typeof(List<T>)))
+                value = list = NinoActivator<TList>.Create();
+            else if (list == null || list.Count > length)
+                list = Reopen(ref value, length, plain);
+            return ref ListAccess.SetCountOverwritten(list, length);
         }
+
+        // The rare ways to a list of classes: one that drops elements, and a new one whose fields are unknown.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static TList Reopen(ref TList value, int length, bool plain) =>
+            Prepare(ref value, length, overwritten: false, plain);
 #endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -271,9 +256,7 @@ namespace Nino.Core
             ref T first = ref ListAccess.OverwriteAll<TList, T>(ref value, length, plain);
 
             // The guards above established both the wire bounds and that these values can be copied as is.
-            int bytes = length * Unsafe.SizeOf<T>();
-            NinoRuns.CopyPrecheckedRaw(ref Unsafe.As<T, byte>(ref first), ref reader, bytes,
-                mayOverlap: Unsafe.SizeOf<T>() == 1, preferShortCopy: true);
+            NinoRuns.CopyPrecheckedRaw(ref first, ref reader, length, mayOverlap: Unsafe.SizeOf<T>() == 1);
         }
     }
 

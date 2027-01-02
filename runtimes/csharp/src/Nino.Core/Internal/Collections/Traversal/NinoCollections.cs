@@ -219,7 +219,7 @@ namespace Nino.Core.Internal
             bool read = false;
             try
             {
-                NinoRuns.ReadFresh<T, TFormatter>(span, ref reader);
+                NinoRuns.Read<T, TFormatter>(span, ref reader, fresh: true);
                 read = true;
             }
             finally
@@ -328,8 +328,8 @@ namespace Nino.Core.Internal
                 if (count == 0)
                     return Array.Empty<T>();
                 var items = NinoUnsafe.NewArray<T>(count, uninitialized: true);
-                ref byte destination = ref Unsafe.As<T, byte>(ref NinoUnsafe.GetArrayDataReference(items));
-                NinoRuns.CopyPrecheckedRaw(ref destination, ref reader, count * Unsafe.SizeOf<T>(), mayOverlap: false);
+                NinoRuns.CopyPrecheckedRaw(ref NinoUnsafe.GetArrayDataReference(items), ref reader, count,
+                    mayOverlap: false);
                 return items;
             }
 

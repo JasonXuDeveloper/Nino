@@ -137,8 +137,10 @@ NinoWriteCursor.cs           NinoWriteCursor: the one position of a write throug
                              the writer once and given back around a formatter's write; Write, an item written for a
                              caller that has a writer
 NinoBlockMap.cs              NinoBlockMap: where a block's bytes lie in a value's memory, built item by item (Item)
-NinoBlocks.cs                NinoBlocks: the items of composites (ItemSize, WriteItem, ReadItem: raw, or a block through
-                             constrained calls), and the offsets NinoBlockMap is built from
+NinoBlocks.cs                NinoBlocks: the items of composites (ItemSize: raw or a block; WriteItem, ReadItem: the
+                             formatter's own WriteFixed and ReadBlock, for generated code, which names the formatter),
+                             what a generated raw formatter writes and reads (WriteRaw, ReadRaw), and the offsets
+                             NinoBlockMap is built from
 NinoEffectiveSettings.cs     the frozen settings, for Nino's own packages (Nino.Immutable)
 NinoGathered.cs              the seam for Nino's own packages (Nino.Immutable) to the shared writes and reads of
                              collections that are not one run: INinoGatherSource<T> (walked a chunk at a time),
@@ -191,7 +193,10 @@ NinoFormatter.cs             INinoFormatter<T> (Serialize, Deserialize; capabili
                              of pairs holding strings from the data and the bytes left; RecyclesItems);
                              NinoFormatterBase<T> and its struct wrappers (StructFormatter, FixedStructFormatter,
                              TopStructFormatter, NestingFormatter), RawFormatter, NinoSized, INinoRawArrayFormatter,
-                             CachedFormatter<T> (which forwards the wrapped formatter's run hooks, a call per run)
+                             CachedFormatter<T> (which reports the wrapped formatter's facts: the kernels move its raw
+                             values and blocks, and it hands over the runs that formatter has a loop for, a call each)
+NinoFormatterFacts.cs        NinoFormatterFacts: what a registered formatter says of its values (size, block map, run
+                             loops), read once by the collections composed over CachedFormatter<T>
 NinoFormatterCache.cs        NinoFormatterCache<T>: the formatter of T (registered by generated code, else resolved);
                              NinoRaw<T>, NinoTopFormatter<T>, NinoRawArray<T> as static readonly fields;
                              NinoMissingFormatter<T> (the never-null stand-in of a type without one)
@@ -261,8 +266,8 @@ Reader.cs                    ref struct Reader (partial, a file per concern): it
 Reader.References.cs         back references (ReadReference, SetReference) and the depth of struct bodies (EnterStruct)
 Reader.Regions.cs            slices and length-prefixed regions, deferred bodies and the sections after them
 Reader.Values.cs             position, blocks, unmanaged values, lengths checked before allocating, presence, raw bytes
-Reader.Strings.cs            strings (Latin-1 or UTF-16 through NinoStrings, UTF-8), shared or reused; ReadUtf8At, the
-                             cursor form of a UTF-8 read
+Reader.Strings.cs            strings (Latin-1 or UTF-16 through NinoStrings, UTF-8), shared or reused; a UTF-8 read at a
+                             cursor: IsShortUtf8 in the caller, ReadUtf8At out of line
 Writer.cs                    ref struct Writer (partial, as Reader): writes into a NinoArrayBufferWriter (Flush when
                              done); its fields, the cursor, Flush and reserving buffer space (growing it)
 Writer.References.cs         back references (WriteReference) and the depth of struct bodies (EnterStruct)
@@ -477,7 +482,8 @@ NinoLanes.cs                 how LanePlan moves a group: shuffles within 16-byte
 
 ```
 NinoLayout.cs                canonical (64-bit CoreCLR) layout of raw structs, BCL structs inside them included (tuples,
-                             DateTimeOffset, nint): the runtime's probes, Info, padding masks; NinoLayout<T>
+                             DateTimeOffset, nint): the runtime's probes, Info, padding masks; NinoLayout<T>;
+                             NinoCompiler: whether NativeAOT compiled this (rare parts are calls there)
 NinoLayout.Checks.cs         the fields of a raw type Untrusted mode checks (ValueChecks)
 NinoLayout.Convert.cs        conversion field by field where the runtime differs (x86, Mono, IL2CPP)
 NinoLayout.Measure.cs        offsets read from an instance (MeasureMemory)
@@ -516,6 +522,8 @@ NinoChecks.cs                checks of values Nino never writes (bools other tha
 NinoLimits.cs                the settings read paths check, frozen as static readonly fields
 NinoSeededHash.cs            SipHash-1-3 comparers for the tables Nino creates in Untrusted mode
 NinoThrow.cs                 throw helpers, out of line (NinoDataException for the data, InvalidOperationException else)
+HashFloodAdvice.cs           what the exception for too many keys in one bucket says of a key that inherits
+                             ValueType.GetHashCode (also compiled into Nino.Immutable)
 NinoUntrusted.cs             the top-level reads in NinoSettings.Untrusted mode (trailing bytes, value checks)
 NinoElementLayouts.cs        NinoElementLayouts<T>: on IL2CPP, arrays Nino creates of a struct whose run-time element is
                              smaller than its compiled sizeof (Pack in generic structs, #378, measured) get spare
@@ -575,7 +583,7 @@ NinoStrings.Latin1.cs        Latin-1 chars narrowed, widened, appended and compa
   `dotnet run --project runtimes/csharp/tools/CodeGen`; `TupleFormattersGenerationTests` fails while the file is stale.
 - `NinoHash.cs`, `NinoLayoutCore.cs`, `NinoWire.cs`, `NinoFormat.cs`, `FormatterTraits.cs` and `NinoFormatterBinding.cs` are compiled into
   the generator too (netstandard2.0, `NINO_GENERATOR` picks its namespace; `Generator.Build.props`), `ObjectTypes.cs`
-  into Nino.Immutable: keep them free of what those builds lack.
+  and `HashFloodAdvice.cs` into Nino.Immutable: keep them free of what those builds lack.
 - A formatter for a BCL type is a struct declared in `BuiltInFormatters.cs` with `[assembly: NinoFormatter]`, so the
   generator and the runtime resolver bind it the same way; never special-case it in one of them.
 - Internals are visible to `Nino.UnitTests` and `Nino.UnityTypes` only (the csproj); other packages go through

@@ -21,6 +21,8 @@
     <ItemGroup>
         <ProjectReference Include="..\..\src\Nino.Core\Nino.Core.csproj"/>
         <ProjectReference Include="..\..\src\Nino.Immutable\Nino.Immutable.csproj"/>
+        <!-- Another assembly with [NinoType]s: collections of its types reach its formatters at run time. -->
+        <ProjectReference Include="..\Nino.UnitTests.Subset\Nino.UnitTests.Subset.csproj"/>
     </ItemGroup>
 
     <Import Project="..\..\tools\UseNinoGenerator.props"/>

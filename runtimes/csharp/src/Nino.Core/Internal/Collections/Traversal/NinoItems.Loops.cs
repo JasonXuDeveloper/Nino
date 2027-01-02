@@ -329,7 +329,7 @@ namespace Nino.Core.Internal
                         writer.UnsafeGrowAt(available, 0, size);
                         destination = ref writer.FreeSpace(out available);
                     }
-                    NinoBlocks.WriteItem<TB, TFormatterB>(
+                    default(TFormatterB).WriteFixed(
                         in Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)), ref destination);
                     writer.UnsafeSetCursor(ref Unsafe.Add(ref destination, size), available - size);
                 }

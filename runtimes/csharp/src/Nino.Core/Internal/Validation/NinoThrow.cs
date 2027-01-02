@@ -144,10 +144,19 @@ namespace Nino.Core.Internal
         public static void NullKey(Type type) =>
             throw new NinoDataException($"Nino: the data holds a null key for {type.FullName}, which takes none.");
 
+        /// <summary>
+        /// A type id that names no subtype of <paramref name="declaredType"/>: the message names the type where the
+        /// program knows it (a subtype of a base of the declared type, say), which an id alone does not tell.
+        /// </summary>
         [MethodImpl(Cold)]
-        public static void UnknownTypeId(Type declaredType, int id) =>
+        public static void UnknownTypeId(Type declaredType, int id)
+        {
+            var named = NinoSubtypes<object>.FindRegistered(id);
+            if (named != null)
+                NotASubtype(declaredType, named.Type);
             throw new NinoDataException(
                 $"Nino: type id {id} is not a registered subtype of {declaredType.FullName}.");
+        }
 
         [MethodImpl(Cold)]
         public static void UnregisteredType(Type declaredType, Type runtimeType) =>
@@ -238,27 +247,33 @@ namespace Nino.Core.Internal
         public static void HashFlood(Type type) =>
             throw new NinoDataException(
                 $"Nino: more than {NinoLimits.MaxHashCollisions} keys of the data share a hash bucket of {type.FullName} " +
-                "(NinoSettings.MaxHashCollisions): keys built to collide, or keys whose hash code is poor.");
+                "(NinoSettings.MaxHashCollisions): keys built to collide, or keys whose hash code is poor." +
+                HashFloodAdvice.For(type));
 
+        /// <summary>
+        /// A back reference with no <paramref name="expected"/> behind it: none of the objects
+        /// <paramref name="context"/> has read is number <paramref name="index"/>, or that one is not created yet, or
+        /// it is of another type.
+        /// </summary>
         [MethodImpl(Cold)]
-        public static void InvalidReference(int index) =>
-            throw new NinoDataException($"Nino: invalid object reference {index}.");
+        public static void BadReference(NinoReadContext context, int index, Type expected) =>
+            throw new NinoDataException(BadReferenceMessage(context, index, expected));
 
-        [MethodImpl(Cold)]
-        public static void IncompleteReference(int index) =>
-            throw new NinoDataException(
-                $"Nino: object reference {index} points at an object that is still being created. Cycles must " +
-                "go through types marked [NinoType(trackReferences: true)].");
+        // Apart from the throw: the JIT looks for a return only in a method of at most 100 bytes of IL.
+        private static string BadReferenceMessage(NinoReadContext context, int index, Type expected)
+        {
+            if (context == null || index <= 0 || index > context.Refs.Count)
+                return $"Nino: invalid object reference {index}.";
+            return context.Refs.Find(index) is { } found
+                ? $"Nino: object reference to a {found.GetType().FullName} where a {expected.FullName} is expected."
+                : $"Nino: object reference {index} points at an object that is still being created. Cycles must " +
+                  "go through types marked [NinoType(trackReferences: true)].";
+        }
 
         [MethodImpl(Cold)]
         public static void NotASubtype(Type declaredType, Type actualType) =>
             throw new NinoDataException(
                 $"Nino: the data holds a {actualType.FullName} where a {declaredType.FullName} is expected.");
-
-        [MethodImpl(Cold)]
-        public static void ReferenceTypeMismatch(Type expected, Type actual) =>
-            throw new NinoDataException(
-                $"Nino: object reference to a {actual?.FullName} where a {expected.FullName} is expected.");
 
         [MethodImpl(Cold)]
         public static void Cycle(Type type) =>

@@ -216,6 +216,23 @@ namespace Nino.Core
 #endif
         }
 
+        /// <summary>
+        /// Moves past <paramref name="count"/> bytes (checked by the caller), a size computed in the width of an
+        /// address from a count in the data. The next count is read where these bytes end, so a row of short arrays is
+        /// read no faster than these steps follow each other, and a size that is an <c>int</c> on the way adds two
+        /// moves to each.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void Skip(nuint count)
+        {
+#if NET8_0_OR_GREATER
+            _cur = ref Unsafe.Add(ref _cur, count);
+            _avail -= (int)count;
+#else
+            _pos += (int)count;
+#endif
+        }
+
         /// <summary>The position: bytes from the start of the top-level data.</summary>
         private int Pos
         {

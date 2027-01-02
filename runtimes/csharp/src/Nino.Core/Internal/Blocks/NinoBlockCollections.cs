@@ -63,12 +63,7 @@ namespace Nino.Core.Internal
 #if NET8_0_OR_GREATER
             if (NinoBlockPlan<T, TFormatter>.WholeSignedLane && (uint)(count - 1) < 4)
             {
-                do
-                {
-                    default(TFormatter).WriteFixed(in first, ref destination);
-                    first = ref Unsafe.Add(ref first, 1);
-                    destination = ref Unsafe.Add(ref destination, size);
-                } while (--count != 0);
+                WriteOneByOne<T, TFormatter>(ref destination, ref first, count, size);
                 return;
             }
 
@@ -245,26 +240,70 @@ namespace Nino.Core.Internal
                     NinoBlockPlan<T, TFormatter>.KernelTables.ToWire, count))
                 return;
 #endif
-            // Cursors bumped by the sizes and a count down: an index scaled twice per value took 1.75 times as long
-            // as the cursors (1,000 dictionary entries without hardware intrinsics).
             if (i < count)
             {
                 ref T from = ref Unsafe.Add(ref first, i);
                 ref byte to = ref Unsafe.Add(ref destination, (nint)i * size);
-                int n = count - i;
                 if (mappedTail)
-                {
-                    NinoBlockPlan<T, TFormatter>.WriteMapped(ref to, ref Unsafe.As<T, byte>(ref from), n);
-                    return;
-                }
-
-                do
-                {
-                    default(TFormatter).WriteFixed(in from, ref to);
-                    from = ref Unsafe.Add(ref from, 1);
-                    to = ref Unsafe.Add(ref to, size);
-                } while (--n != 0);
+                    NinoBlockPlan<T, TFormatter>.WriteMapped(ref to, ref Unsafe.As<T, byte>(ref from), count - i);
+                else
+                    WriteOneByOne<T, TFormatter>(ref to, ref from, count - i, size);
             }
+        }
+
+        /// <summary>
+        /// Writes <paramref name="count"/> blocks no kernel takes, one by one through their formatter: the end of a
+        /// run. <see cref="CachedFormatter{T}"/> hands them all to the formatter it stands for, in one virtual call
+        /// where that is one (#638).
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteOneByOne<T, TFormatter>(ref byte destination, ref T first, int count, int size)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (count <= 0)
+                return;
+            // A test of types: nothing is left of it for any other formatter.
+            if (typeof(TFormatter) == typeof(CachedFormatter<T>))
+            {
+                NinoTopFormatter<T>.Formatter.WriteBlocks(ref first, count, ref destination);
+                return;
+            }
+
+            // Cursors bumped by the sizes and a count down: an index scaled twice per value took 1.75 times as long
+            // as the cursors (1,000 dictionary entries without hardware intrinsics).
+            do
+            {
+                default(TFormatter).WriteFixed(in first, ref destination);
+                first = ref Unsafe.Add(ref first, 1);
+                destination = ref Unsafe.Add(ref destination, size);
+            } while (--count != 0);
+        }
+
+        /// <summary>
+        /// <see cref="WriteOneByOne{T, TFormatter}"/> for objects of a fixed size, none of them null. It asks nothing
+        /// about their type, <see cref="NinoUnsafe.IsNull{T}"/> neither: .NET 8 does not inline a method that does into
+        /// code shared over classes, where every object then took a call and a lookup (1.8 times the instructions of 32
+        /// of them). So the caller, which is compiled for the type, asks for <see cref="CachedFormatter{T}"/>.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void WriteObjects<T, TFormatter>(ref byte destination, ref T first, int count, int size)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (count <= 0)
+                return;
+            // The cursor moves right behind its load and the count goes down to zero: Arm64 does the one in the load
+            // and the other in the branch. Moved at the loop's end, with a test for more than zero, they took two
+            // instructions more per object.
+            do
+            {
+                // Read once: another thread may take it out meanwhile.
+                var value = first;
+                first = ref Unsafe.Add(ref first, 1);
+                if (value == null)
+                    NinoThrow.ModifiedDuringWrite();
+                default(TFormatter).WriteFixed(in value, ref destination);
+                destination = ref Unsafe.Add(ref destination, size);
+            } while (--count != 0);
         }
 
         /// <summary>
@@ -732,23 +771,43 @@ namespace Nino.Core.Internal
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void ReadTail<T, TFormatter>(ref byte source, ref T first, int i, int count, int size)
-            where TFormatter : struct, INinoFormatter<T>
-        {
-            for (; i < count; i++)
-                ReadOne<T, TFormatter>(ref Unsafe.Add(ref source, (nint)i * size), ref Unsafe.Add(ref first, i));
-        }
+            where TFormatter : struct, INinoFormatter<T> =>
+            ReadOneByOne<T, TFormatter>(ref Unsafe.Add(ref source, (nint)i * size), ref Unsafe.Add(ref first, i),
+                count - i, size, 1, NinoBlockPlan<T, TFormatter>.ClearsFirst);
 
         /// <summary>
-        /// One value read through its formatter, which writes its fields: a padded value is cleared first, so that
-        /// every byte of the destination is written, as the vector paths write it (padding as zero). New arrays read
-        /// as blocks are allocated uninitialized (<see cref="NinoElements.CopiedWhole{T, TFormatter}"/>), and no stale
-        /// byte of the heap may show through their padding.
+        /// <see cref="WriteOneByOne{T, TFormatter}"/> the other way, into values <paramref name="step"/> apart (0: all
+        /// into one, which only checks them), each cleared before it is read with <paramref name="clear"/>
+        /// (<see cref="NinoBlockPlan{T, TFormatter}.ClearsFirst"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void ReadOne<T, TFormatter>(ref byte source, ref T value)
+        internal static void ReadOneByOne<T, TFormatter>(ref byte source, ref T first, int count, int size, int step,
+            bool clear)
             where TFormatter : struct, INinoFormatter<T>
         {
-            if (NinoBlockPlan<T, TFormatter>.Size < Unsafe.SizeOf<T>() || NinoBlockPlan<T, TFormatter>.Check == NinoReadCheck.Fused)
+            if (count <= 0)
+                return;
+            if (typeof(TFormatter) == typeof(CachedFormatter<T>))
+            {
+                NinoTopFormatter<T>.Formatter.ReadBlocks(ref first, count, ref source, step, clear);
+                return;
+            }
+
+            do
+            {
+                ReadOne<T, TFormatter>(ref source, ref first, clear);
+                first = ref Unsafe.Add(ref first, step);
+                source = ref Unsafe.Add(ref source, size);
+            } while (--count != 0);
+        }
+
+        /// <summary>One value read through its formatter, which writes its fields, cleared first with
+        /// <paramref name="clear"/> (<see cref="NinoBlockPlan{T, TFormatter}.ClearsFirst"/>).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadOne<T, TFormatter>(ref byte source, ref T value, bool clear)
+            where TFormatter : struct, INinoFormatter<T>
+        {
+            if (clear)
                 Unsafe.InitBlockUnaligned(ref Unsafe.As<T, byte>(ref value), 0, (uint)Unsafe.SizeOf<T>());
             default(TFormatter).ReadBlock(ref value, ref source);
         }
@@ -830,8 +889,7 @@ namespace Nino.Core.Internal
                 return;
 #endif
             T value = default;
-            for (int i = 0; i < count; i++)
-                default(TFormatter).ReadBlock(ref value, ref Unsafe.Add(ref source, (nint)i * stride));
+            ReadOneByOne<T, TFormatter>(ref source, ref value, count, stride, 0, false);
         }
 
 #if NET8_0_OR_GREATER

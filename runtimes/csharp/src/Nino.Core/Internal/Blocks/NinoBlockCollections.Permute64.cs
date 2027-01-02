@@ -46,12 +46,7 @@ namespace Nino.Core.Internal
                 count -= 8;
             }
 
-            for (; count > 0; count--)
-            {
-                default(TFormatter).WriteFixed(in Unsafe.As<byte, T>(ref source), ref destination);
-                source = ref Unsafe.Add(ref source, 8);
-                destination = ref Unsafe.Add(ref destination, 5);
-            }
+            WriteOneByOne<T, TFormatter>(ref destination, ref Unsafe.As<byte, T>(ref source), count, 5);
         }
 
         /// <summary>A short run on Arm64: 64-byte rounds of table lookups from its first value on, without aligning the
@@ -106,12 +101,7 @@ namespace Nino.Core.Internal
                 return;
             }
 
-            do
-            {
-                Move<T, TFormatter, TDirection>(ref source, ref destination);
-                source = ref Unsafe.Add(ref source, from);
-                destination = ref Unsafe.Add(ref destination, to);
-            } while (--count != 0);
+            MoveEach<T, TFormatter, TDirection>(ref source, ref destination, 0, count, size);
         }
 
         /// <summary>The last 16 bytes that <paramref name="count"/> values write, by one lookup.</summary>

@@ -78,7 +78,7 @@ namespace Nino.CodeGen
             /// <summary>The fixed and cursor projections of the same item and formatter.</summary>
             public string Plan(int i) => $"NinoItemPlan<{Type(i)}, TF{i}>";
 
-            public string BlockCall(string method, int i) => $"NinoBlocks.{method}<{Type(i)}, TF{i}>";
+            public string ItemCall(string method, int i) => $"default(TF{i}).{method}";
 
             /// <summary>Where item <paramref name="i"/> starts inside a block at <paramref name="block"/>.</summary>
             public string At(string block, int i) => i == 1 ? block : $"Unsafe.Add(ref {block}, At{i})";
@@ -141,13 +141,14 @@ namespace Nino.CodeGen
         private static void AppendItemWrites(StringBuilder sb, Shape s, string indent, string value, string block)
         {
             foreach (int i in s.Items)
-                sb.Append($"{indent}{s.BlockCall("WriteItem", i)}({value}.{s.Name(i)}, ref {s.At(block, i)});\n");
+                sb.Append($"{indent}{s.ItemCall("WriteFixed", i)}({value}.{s.Name(i)}, ref {s.At(block, i)});\n");
         }
 
         private static void AppendValueTuple(StringBuilder sb, Shape s)
         {
             string type = $"ValueTuple<{s.Types}>";
             string doc = $"ValueTuple&lt;{s.Types}&gt;";
+            string noReferences = $"!RuntimeHelpers.IsReferenceOrContainsReferences<{type}>()";
             sb.Append("    /// <summary>\n");
             sb.Append(s.Rest
                 ? $"    /// <c>{doc}</c>: the items in order, then the rest's (itself a value tuple), so every item in order as the\n    /// shorter tuples write theirs. A block where every item is raw or a block (the rest one when its items are).\n"
@@ -157,14 +158,17 @@ namespace Nino.CodeGen
             sb.Append($"    public struct ValueTupleFormatter<{s.TypeParameters}> : INinoFormatter<{type}>\n");
             AppendConstraints(sb, s, valueTuple: true);
             sb.Append("    {\n");
-            AppendSizes(sb, s, $"!RuntimeHelpers.IsReferenceOrContainsReferences<{type}>()");
+            AppendSizes(sb, s, noReferences);
             AppendBodyTraits(sb, s);
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"        public void Serialize({type} value, ref Writer writer)\n");
             sb.Append("        {\n");
-            sb.Append("            // A block (a constant check): one capacity check for the tuple. A copy: the parameter's address taken\n");
-            sb.Append("            // here, even where the JIT folds the branch away, would keep every caller's tuple in memory.\n");
-            sb.Append("            if (Fixed)\n");
+            // Not through Fixed: a property's result folds only after the arm was imported, and its calls then came out
+            // of the budget the string of a (int, string) needed (KeyValuePairFormatter does the same).
+            sb.Append("            // A block (Fixed, asked here so that it folds while the JIT imports this): one capacity check for the\n");
+            sb.Append("            // tuple. A copy: the parameter's address taken here, even where the JIT folds the branch away, would\n");
+            sb.Append("            // keep every caller's tuple in memory.\n");
+            sb.Append($"            if ({noReferences} && Size > 0)\n");
             sb.Append("            {\n");
             sb.Append($"                {type} block = value;\n");
             sb.Append("                WriteItems(in block, ref writer.Reserve(Size));\n");
@@ -178,7 +182,7 @@ namespace Nino.CodeGen
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
             sb.Append($"        public void Deserialize(ref Reader reader, ref {type} value)\n");
             sb.Append("        {\n");
-            sb.Append("            if (Fixed)\n");
+            sb.Append($"            if ({noReferences} && Size > 0)\n");
             sb.Append("            {\n");
             sb.Append("                ReadItems(ref value, ref reader.ReadBlock(Size));\n");
             sb.Append("                return;\n");
@@ -224,7 +228,7 @@ namespace Nino.CodeGen
             sb.Append($"        private static void ReadItems(ref {type} value, ref byte source)\n");
             sb.Append("        {\n");
             foreach (int i in s.Items)
-                sb.Append($"            {s.BlockCall("ReadItem", i)}(ref value.{s.Name(i)}, ref {s.At("source", i)});\n");
+                sb.Append($"            {s.ItemCall("ReadBlock", i)}(ref value.{s.Name(i)}, ref {s.At("source", i)});\n");
             sb.Append("        }\n");
             AppendRecycling(sb, s, type);
             sb.Append("\n");
@@ -568,7 +572,7 @@ namespace Nino.CodeGen
             AppendPresenceRead(sb, type, formatter);
             sb.Append("                ref byte source = ref reader.ReadBlock(Size);\n");
             foreach (int i in s.Items)
-                sb.Append($"                {s.BlockCall("ReadItem", i)}(ref item{i}, ref {s.At("source", i)});\n");
+                sb.Append($"                {s.ItemCall("ReadBlock", i)}(ref item{i}, ref {s.At("source", i)});\n");
             sb.Append("            }\n");
             if (!s.Rest)
             {

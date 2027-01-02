@@ -1,0 +1,15 @@
+{
+  "case": "duplicate-nullable-half-set-nans",
+  "type": "Conformance.Targets.MaybeHalfSet",
+  "category": "duplicate",
+  "expected": "error",
+  "exercises": "HashSet<Half?> with two NaNs of different bits.",
+  "size": 17,
+  "layouts": {
+    "Conformance.Targets.MaybeHalfSet": "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xB5D3B331; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Nullable<System.Half>>:seq(raw(4){hasValue:bool@0:raw(1),value:System.Half@2:raw(2)})"
+  },
+  "dotnet": {
+    "outcome": "error",
+    "exception": "NinoDataException"
+  }
+}

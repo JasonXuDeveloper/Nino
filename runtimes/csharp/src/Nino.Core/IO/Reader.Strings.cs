@@ -43,7 +43,9 @@ namespace Nino.Core
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static (string Value, int Size) ReadCursorUtf8(ref byte source, int available, string current)
         {
-            SizedString read = ReadUtf8At(ref source, available, current);
+            SizedString read = current == null
+                ? ReadUtf8At(ref source, available)
+                : ReadUtf8Over(ref source, available, current);
             return (read.Value, read.Size);
         }
 
@@ -85,28 +87,18 @@ namespace Nino.Core
             NinoStrings.Read(ref source, available, null, share: false);
 
         /// <summary>Reads a UTF-8 string written by <see cref="Writer.WriteUtf8(string)"/>.</summary>
-        // Inlined for a string of 1 to 126 chars and up to 127 bytes (both counts one byte), with the transcoding
-        // out of line taking values: an instance call would take the reader's address, which keeps all its fields in
-        // memory in the caller. Anything else (null, empty, longer counts) is read out of line too.
+        // A short string's counts inline, with the transcoding out of line taking values: an instance call would take
+        // the reader's address, which keeps all its fields in memory in the caller. Anything else (null, empty, longer
+        // counts) is read out of line too.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public string ReadUtf8()
         {
-            int remaining = Avail;
             ref byte start = ref Cur;
-            if (remaining >= 2)
+            int remaining = Avail;
+            if (IsShortUtf8(ref start, remaining, out int size, out int length))
             {
-                // The header is the char count plus one; 2 to 127: one byte, at least one char.
-                uint header = start;
-                uint size = Unsafe.Add(ref start, 1);
-                if (header - 2 < 0x7E && size < 0x80)
-                {
-                    if (size > (uint)(remaining - 2))
-                        NinoThrow.EndOfData();
-                    // Moved past the string before decoding it, so nothing is kept across the call (a throw ends
-                    // the read).
-                    Skip(2 + (int)size);
-                    return DecodeUtf8(ref Unsafe.Add(ref start, 2), (int)size, (int)header - 1);
-                }
+                Skip(ShortUtf8Counts + size);
+                return DecodeUtf8(ref Unsafe.Add(ref start, ShortUtf8Counts), size, length);
             }
 
             SizedString read = ReadUtf8At(ref start, remaining);
@@ -114,14 +106,33 @@ namespace Nino.Core
             return read.Value;
         }
 
+        /// <summary>The bytes of the two counts of a UTF-8 string <see cref="IsShortUtf8"/> takes.</summary>
+        internal const int ShortUtf8Counts = 2;
+
         /// <summary>
-        /// The UTF-8 string at <paramref name="source"/> (<paramref name="available"/> bytes) and the bytes it takes,
-        /// as <see cref="ReadUtf8(string)"/> reads it: <paramref name="current"/> when it holds the same text (the
-        /// cursor form of <c>Utf8StringFormatter</c>).
+        /// Whether the UTF-8 string at <paramref name="source"/> (<paramref name="available"/> bytes) has 1 to 126
+        /// chars in up to 127 bytes, so that both counts take one byte each: <paramref name="length"/> chars in the
+        /// <paramref name="size"/> bytes after them, which are all there. A reader or a cursor moves past the string
+        /// before it decodes it (<see cref="DecodeUtf8"/>; a throw ends the read), so that the size is not kept across
+        /// the call.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal static SizedString ReadUtf8At(ref byte source, int available, string current) =>
-            current == null ? ReadUtf8At(ref source, available) : ReadUtf8Over(ref source, available, current);
+        internal static bool IsShortUtf8(ref byte source, int available, out int size, out int length)
+        {
+            size = length = 0;
+            if (available < ShortUtf8Counts)
+                return false;
+            // The header is the char count plus one; 2 to 127: one byte, at least one char.
+            uint header = source;
+            uint bytes = Unsafe.Add(ref source, 1);
+            if (header - 2 >= 0x7E || bytes >= 0x80)
+                return false;
+            if (bytes > (uint)(available - ShortUtf8Counts))
+                NinoThrow.EndOfData();
+            size = (int)bytes;
+            length = (int)header - 1;
+            return true;
+        }
 
         /// <summary>
         /// A UTF-8 string at <paramref name="source"/> (<paramref name="available"/> bytes) of any size, null or
@@ -130,23 +141,13 @@ namespace Nino.Core
         /// takes.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static SizedString ReadUtf8At(ref byte source, int available)
+        internal static SizedString ReadUtf8At(ref byte source, int available)
         {
             if (available <= 0)
                 NinoThrow.EndOfData();
-            if (available >= 2)
-            {
-                uint shortHeader = source;
-                uint shortSize = Unsafe.Add(ref source, 1);
-                if (shortHeader - 2 < 0x7E && shortSize < 0x80)
-                {
-                    if (shortSize > (uint)(available - 2))
-                        NinoThrow.EndOfData();
-                    return new SizedString(
-                        DecodeUtf8(ref Unsafe.Add(ref source, 2), (int)shortSize, (int)shortHeader - 1),
-                        (int)shortSize + 2);
-                }
-            }
+            if (IsShortUtf8(ref source, available, out int size, out int length))
+                return new SizedString(DecodeUtf8(ref Unsafe.Add(ref source, ShortUtf8Counts), size, length),
+                    ShortUtf8Counts + size);
 
             uint header, bytes;
             int at;
@@ -224,7 +225,7 @@ namespace Nino.Core
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static SizedString ReadUtf8Over(ref byte source, int available, string current)
+        internal static SizedString ReadUtf8Over(ref byte source, int available, string current)
         {
             int length = current.Length;
             // ASCII text, as many bytes as chars, compared without decoding: up to 126 chars both counts one byte,
@@ -255,7 +256,7 @@ namespace Nino.Core
         // A byte a char is ASCII text, and the caller knows both counts: chosen there, each text is one call away (behind
         // one more, short ASCII read 4 % slower and short text of mixed chars 3 to 6 %).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static string DecodeUtf8(ref byte src, int size, int length) =>
+        internal static string DecodeUtf8(ref byte src, int size, int length) =>
 #if NET8_0_OR_GREATER
             size == length ? NinoStrings.NewAscii(ref src, length) :
 #endif

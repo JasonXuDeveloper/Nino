@@ -56,10 +56,9 @@ namespace Nino.Core.Internal
             if (typeof(TMode) == typeof(NinoSignedLanePlan.CheckOnly))
             {
                 T scratch = default;
-                for (int i = 0; i < start; i++)
-                    default(TFormatter).ReadBlock(ref scratch, ref Unsafe.Add(ref source, i * size));
-                for (int i = end; i < count; i++)
-                    default(TFormatter).ReadBlock(ref scratch, ref Unsafe.Add(ref source, i * size));
+                ReadOneByOne<T, TFormatter>(ref source, ref scratch, start, size, 0, false);
+                ReadOneByOne<T, TFormatter>(ref Unsafe.Add(ref source, (nint)end * size), ref scratch, count - end,
+                    size, 0, false);
             }
             else
             {
@@ -218,9 +217,7 @@ namespace Nino.Core.Internal
             if (((even | odd) & NinoBlockPlan<T, TFormatter>.PairedBoolMask) != Vector256<byte>.Zero)
                 CheckBools<T, TFormatter>(ref source, count);
 
-            for (int i = 0; i < left; i++)
-                ReadOne<T, TFormatter>(ref Unsafe.Add(ref input, i * size),
-                    ref Unsafe.Add(ref Unsafe.As<byte, T>(ref output), i));
+            ReadTail<T, TFormatter>(ref input, ref Unsafe.As<byte, T>(ref output), 0, left, size);
         }
 
         // The same six-value lane plan, starting at zero. Skip alignment and run two groups per
@@ -451,31 +448,18 @@ namespace Nino.Core.Internal
             where TFormatter : struct, INinoFormatter<T>
             where TDirection : struct, INinoDirection
         {
-            int from = typeof(TDirection) == typeof(NinoWrites) ? Unsafe.SizeOf<T>() : size;
-            int to = typeof(TDirection) == typeof(NinoWrites) ? size : Unsafe.SizeOf<T>();
-            source = ref Unsafe.Add(ref source, (nint)i * from);
-            destination = ref Unsafe.Add(ref destination, (nint)i * to);
-            if (typeof(TDirection) == typeof(NinoWrites) && mapped)
+            if (typeof(TDirection) == typeof(NinoReads))
+            {
+                ReadTail<T, TFormatter>(ref source, ref Unsafe.As<byte, T>(ref destination), i, end, size);
+                return;
+            }
+
+            source = ref Unsafe.Add(ref source, (nint)i * Unsafe.SizeOf<T>());
+            destination = ref Unsafe.Add(ref destination, (nint)i * size);
+            if (mapped)
                 NinoBlockPlan<T, TFormatter>.WriteMapped(ref destination, ref source, end - i);
             else
-                for (int at = i; at < end; at++)
-                {
-                    Move<T, TFormatter, TDirection>(ref source, ref destination);
-                    source = ref Unsafe.Add(ref source, from);
-                    destination = ref Unsafe.Add(ref destination, to);
-                }
-        }
-
-        /// <summary>One value moved alone, in the direction of <typeparamref name="TDirection"/>.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static void Move<T, TFormatter, TDirection>(ref byte source, ref byte destination)
-            where TFormatter : struct, INinoFormatter<T>
-            where TDirection : struct, INinoDirection
-        {
-            if (typeof(TDirection) == typeof(NinoWrites))
-                default(TFormatter).WriteFixed(in Unsafe.As<byte, T>(ref source), ref destination);
-            else
-                ReadOne<T, TFormatter>(ref source, ref Unsafe.As<byte, T>(ref destination));
+                WriteOneByOne<T, TFormatter>(ref destination, ref Unsafe.As<byte, T>(ref source), end - i, size);
         }
 
         /// <summary>

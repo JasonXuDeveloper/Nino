@@ -107,7 +107,7 @@ namespace Nino.Core.Internal
         {
             var pair = From<TItemA, TItemB>(b - a);
             if (keyed)
-                default(NinoKeyedPlanEnd).Write(run.Items(a, run.Key - (a << 8)), pair, ref writer);
+                NinoKeyedPlanEnd.Write(run.Items(a, run.Key - (a << 8)), pair, ref writer);
             else
             {
                 NinoRun items = run.Items(a);
@@ -187,7 +187,7 @@ namespace Nino.Core.Internal
         {
             var pairItems = From<TItemA, TItemB>(b - a);
             if (keyed)
-                return default(NinoKeyedPlanEnd).Read(run.Items(a, run.Key - (a << 8)), pairItems, ref data, end);
+                return NinoKeyedPlanEnd.Read(run.Items(a, run.Key - (a << 8)), pairItems, ref data, end);
             var items = run.Items(a);
             return NinoItemRuns.ReadInPlace(items, ref pairItems, ref data, end, store);
         }

@@ -490,6 +490,195 @@ func TestTagLayoutOfTypeHoldingItself(t *testing.T) {
 	})
 }
 
+// The types of SelfNestingCollectionTests.cs, each with the layout .NET publishes for it: collections of themselves, and
+// structs that reach themselves through one, a nullable or each other.
+type (
+	tagSelfTree   []tagSelfTree
+	tagSelfMap    map[string]tagSelfMap
+	tagSelfIntMap map[int32]tagSelfIntMap
+	tagSelfArrays [][]tagSelfArrays
+
+	tagSelfNestingHolder struct {
+		T tagSelfTree `nino:"0"`
+		D tagSelfMap  `nino:"1"`
+	}
+	tagSelfNestingKinds struct {
+		Set        tagSelfTree   `nino:"0"`
+		Queue      tagSelfTree   `nino:"1"`
+		Stack      tagSelfTree   `nino:"2"`
+		Linked     tagSelfTree   `nino:"3"`
+		Sorted     tagSelfIntMap `nino:"4"`
+		Concurrent tagSelfIntMap `nino:"5"`
+		Arrays     tagSelfArrays `nino:"6"`
+	}
+	tagSelfArrayStruct struct {
+		Items []tagSelfArrayStruct `nino:"0"`
+	}
+	tagSelfMapStruct struct {
+		Items map[int32]tagSelfMapStruct `nino:"0"`
+	}
+	tagSelfNullableStruct struct {
+		Items []*tagSelfNullableStruct `nino:"0"`
+	}
+	tagSelfObservableStruct struct {
+		Items []tagSelfObservableStruct `nino:"0"`
+	}
+	tagSelfPairA struct {
+		Items []tagSelfPairB `nino:"0"`
+	}
+	tagSelfPairB struct {
+		Items []tagSelfPairA `nino:"0"`
+	}
+	tagSelfStructHolder struct {
+		Struct tagSelfArrayStruct  `nino:"0"`
+		Maybe  *tagSelfArrayStruct `nino:"1"`
+	}
+)
+
+const (
+	tagSelfClass  = "format=VersionTolerant; header=Presence; trackReferences=false; raw=false; deferrable=true; "
+	tagSelfStruct = "format=VersionTolerant; header=None; trackReferences=false; raw=false; deferrable=false; "
+)
+
+func (tagSelfNestingHolder) NinoLayout() string {
+	return tagSelfClass + "id=0x516058A0; members=T:Nino.UnitTests.SelfTree:seq(type(Nino.UnitTests.SelfTree));" +
+		"D:Nino.UnitTests.SelfMap:map(string,type(Nino.UnitTests.SelfMap))"
+}
+
+func (tagSelfNestingKinds) NinoLayout() string {
+	return tagSelfClass + "id=0xD69968BB; members=Set:Nino.UnitTests.SelfSet:seq(type(Nino.UnitTests.SelfSet));" +
+		"Queue:Nino.UnitTests.SelfQueue:seq(type(Nino.UnitTests.SelfQueue));" +
+		"Stack:Nino.UnitTests.SelfStack:seq(type(Nino.UnitTests.SelfStack));" +
+		"Linked:Nino.UnitTests.SelfLinked:seq(type(Nino.UnitTests.SelfLinked));" +
+		"Sorted:Nino.UnitTests.SelfSorted:map(raw(4),type(Nino.UnitTests.SelfSorted));" +
+		"Concurrent:Nino.UnitTests.SelfConcurrent:map(raw(4),type(Nino.UnitTests.SelfConcurrent));" +
+		"Arrays:Nino.UnitTests.SelfArrays:seq(seq(type(Nino.UnitTests.SelfArrays)))"
+}
+
+func (tagSelfArrayStruct) NinoLayout() string {
+	return tagSelfStruct + "id=0x3CD3CDD2; members=Items:Nino.UnitTests.SelfArrayStruct[]:seq(type(Nino.UnitTests.SelfArrayStruct))"
+}
+
+func (tagSelfMapStruct) NinoLayout() string {
+	return tagSelfStruct + "id=0xBA99F6BF; members=Items:System.Collections.Generic.Dictionary<int, Nino.UnitTests.SelfMapStruct>:" +
+		"map(raw(4),type(Nino.UnitTests.SelfMapStruct))"
+}
+
+func (tagSelfNullableStruct) NinoLayout() string {
+	return tagSelfStruct + "id=0xA26A3BBA; members=Items:System.Collections.Generic.List<System.Nullable<Nino.UnitTests.SelfNullableStruct>>:" +
+		"seq(nullable(type(Nino.UnitTests.SelfNullableStruct)))"
+}
+
+func (tagSelfObservableStruct) NinoLayout() string {
+	return tagSelfStruct + "id=0x0EEC7D1E; members=Items:System.Collections.ObjectModel.ObservableCollection<Nino.UnitTests.SelfObservableStruct>:" +
+		"seq(type(Nino.UnitTests.SelfObservableStruct))"
+}
+
+func (tagSelfPairA) NinoLayout() string {
+	return tagSelfStruct + "id=0xE3B038EF; members=Items:System.Collections.Generic.List<Nino.UnitTests.SelfPairB>:seq(type(Nino.UnitTests.SelfPairB))"
+}
+
+func (tagSelfPairB) NinoLayout() string {
+	return tagSelfStruct + "id=0x71A8EFF4; members=Items:System.Collections.Generic.List<Nino.UnitTests.SelfPairA>:seq(type(Nino.UnitTests.SelfPairA))"
+}
+
+func (tagSelfStructHolder) NinoLayout() string {
+	return tagSelfClass + "id=0x8C8EFBBB; members=Struct:Nino.UnitTests.SelfArrayStruct:type(Nino.UnitTests.SelfArrayStruct);" +
+		"Maybe:System.Nullable<Nino.UnitTests.SelfArrayStruct>:nullable(type(Nino.UnitTests.SelfArrayStruct))"
+}
+
+// Each type is the first its cache builds, so that each is once the type in progress when its layout names it. The
+// bytes are .NET's.
+func TestTagLayoutsOfSelfNestingTypes(t *testing.T) {
+	array := func(items ...tagSelfArrayStruct) tagSelfArrayStruct { return tagSelfArrayStruct{items} }
+	maybe := array(array())
+	for _, c := range []struct {
+		value any
+		want  string
+	}{
+		{&tagSelfNestingHolder{T: tagSelfTree{{{}}}, D: tagSelfMap{"a": {}}},
+			"011600000001000000010000000000000001000000036100000000"},
+		{&tagSelfNestingKinds{Set: tagSelfTree{{}}, Queue: tagSelfTree{}, Stack: tagSelfTree{}, Linked: tagSelfTree{},
+			Sorted: tagSelfIntMap{1: {}}, Concurrent: tagSelfIntMap{2: {}}, Arrays: tagSelfArrays{{{}, nil}}},
+			"013C0000000100000000000000000000000000000000000000010000000100000000000000010000000200000000000000" +
+				"010000000200000000000000FFFFFFFF"},
+		{array(array(array())), "14000000010000000C0000000100000004000000FFFFFFFF"},
+		{tagSelfMapStruct{map[int32]tagSelfMapStruct{7: {map[int32]tagSelfMapStruct{7: {}}}}},
+			"1C000000010000000700000010000000010000000700000004000000FFFFFFFF"},
+		{tagSelfNullableStruct{[]*tagSelfNullableStruct{{[]*tagSelfNullableStruct{{}, nil}}, nil}},
+			"1800000002000000010E000000020000000104000000FFFFFFFF0000"},
+		{tagSelfObservableStruct{[]tagSelfObservableStruct{{}}}, "0C0000000100000004000000FFFFFFFF"},
+		{tagSelfPairA{[]tagSelfPairB{{[]tagSelfPairA{{}}}}}, "14000000010000000C0000000100000004000000FFFFFFFF"},
+		{tagSelfPairB{[]tagSelfPairA{{[]tagSelfPairB{{}}}}}, "14000000010000000C0000000100000004000000FFFFFFFF"},
+		{&tagSelfStructHolder{maybe, &maybe},
+			"01210000000C0000000100000004000000FFFFFFFF010C0000000100000004000000FFFFFFFF"},
+	} {
+		typ := reflect.TypeOf(c.value)
+		t.Run(typ.String(), func(t *testing.T) {
+			bothModes(t, func(t *testing.T) {
+				caches = [2]planCache{}
+				got, err := Marshal(c.value)
+				if want := mustHex(t, c.want); err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("%v\n got %x\nwant %x", err, got, want)
+				}
+				caches = [2]planCache{}
+				back := reflect.New(typ)
+				if err := UnmarshalExact(got, back.Interface()); err != nil || !reflect.DeepEqual(back.Elem().Interface(), c.value) {
+					t.Fatalf("read back: %v %+v", err, back.Elem())
+				}
+			})
+		})
+	}
+}
+
+// Each level wraps the value once more; the last one that is read and written, and the first refused. The structs'
+// limits are .NET's. A collection of itself in a class ends one level before .NET's 511: the struct tags count its
+// outermost value beside the class's body, .NET does not.
+func TestTagSelfNestingLimit(t *testing.T) {
+	tree, dictTree := tagSelfTree{}, tagSelfMap{}
+	array, dict, nullable, pair := tagSelfArrayStruct{}, tagSelfMapStruct{}, tagSelfNullableStruct{}, tagSelfPairA{}
+	for _, c := range []struct {
+		name  string
+		wrap  func()
+		value func() any
+		limit int
+	}{
+		{"array", func() { array = tagSelfArrayStruct{[]tagSelfArrayStruct{array}} }, func() any { return array }, 511},
+		{"map", func() { dict = tagSelfMapStruct{map[int32]tagSelfMapStruct{7: dict}} }, func() any { return dict }, 511},
+		{"nullable", func() {
+			inner := nullable
+			nullable = tagSelfNullableStruct{[]*tagSelfNullableStruct{&inner}}
+		}, func() any { return nullable }, 511},
+		{"pair", func() { pair = tagSelfPairA{[]tagSelfPairB{{[]tagSelfPairA{pair}}}} }, func() any { return pair }, 255},
+		{"tree", func() { tree = tagSelfTree{tree} }, func() any { return &tagSelfNestingHolder{T: tree} }, 510},
+		{"map tree", func() { dictTree = tagSelfMap{"k": dictTree} }, func() any {
+			return &tagSelfNestingHolder{D: dictTree}
+		}, 510},
+	} {
+		for i := 0; i < c.limit; i++ {
+			c.wrap()
+		}
+		legal := c.value()
+		c.wrap()
+		tooDeep := c.value()
+		t.Run(c.name, func(t *testing.T) {
+			bothModes(t, func(t *testing.T) {
+				data, err := Marshal(legal)
+				if err != nil {
+					t.Fatalf("%d levels: %v", c.limit, err)
+				}
+				back := reflect.New(reflect.TypeOf(legal))
+				if err := UnmarshalExact(data, back.Interface()); err != nil || !reflect.DeepEqual(back.Elem().Interface(), legal) {
+					t.Fatalf("reading %d levels: %v", c.limit, err)
+				}
+				if _, err := Marshal(tooDeep); !errors.Is(err, ErrTooDeep) {
+					t.Fatalf("writing %d levels: %v", c.limit+1, err)
+				}
+			})
+		})
+	}
+}
+
 func TestTagDepth(t *testing.T) {
 	bothModes(t, func(t *testing.T) {
 		// 600 nested struct bodies: past MaxDepth.
@@ -937,6 +1126,7 @@ type (
 	}
 )
 
+func (badSelfLayout) NinoLayout() string  { return "header=None; members=Items:X[]:seq(raw(4))" }
 func (badLayoutCount) NinoLayout() string { return "members=A:int:raw(4);B:int:raw(4)" }
 func (badLayoutEnc) NinoLayout() string   { return "members=A:int:raw(4);B:string:string" }
 func (badLayoutKey) NinoLayout() string   { return "format=Keyed; members=A:int:raw(4):key=0x00000041" }
@@ -1222,6 +1412,9 @@ type (
 	badArrayOffset struct {
 		A [2]DateTimeOffset `nino:"0"`
 	}
+	badSelfLayout struct {
+		Items []badSelfLayout `nino:"0"`
+	}
 	badArraySelf struct {
 		A [][2]badArraySelf `nino:"0"`
 	}
@@ -1313,6 +1506,7 @@ func TestTagErrors(t *testing.T) {
 		{badArrayEmpty{}, "A", "at least one value"},
 		{badArrayPointer{}, "A", "nino.NullableSlot"},
 		{badArrayOffset{}, "A", "use a slice"},
+		{badSelfLayout{}, "Items", "does not write raw(4)"},
 		{badArraySelf{}, "", "use a slice"},
 		{badArrayCount{}, "A", "3 values, the Go type has 4"},
 		{badArrayWhole{}, "A", "does not write raw(12)"},

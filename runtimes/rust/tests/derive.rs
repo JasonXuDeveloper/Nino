@@ -650,6 +650,42 @@ pub struct MaybeIntSet {
 }
 
 #[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x35C70BDB; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Half>:seq(raw(2))")]
+pub struct HalfSet {
+    pub values: Option<IndexSet<Half>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xB5D3B331; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Nullable<System.Half>>:seq(raw(4){hasValue:bool@0:raw(1),value:System.Half@2:raw(2)})")]
+pub struct MaybeHalfSet {
+    pub values: Option<IndexSet<NullableSlot<Half>>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x5EA91935; deferrable=true; members=Values:System.Collections.Generic.Dictionary<System.Half, int>:map(raw(2),raw(4))")]
+pub struct HalfMap {
+    pub values: Option<IndexMap<Half, i32>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x4A124661; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.DateTime>:seq(raw(8))")]
+pub struct DateTimeSet {
+    pub values: Option<IndexSet<DateTime>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x7EA6791B; deferrable=true; members=Values:System.Collections.Generic.HashSet<System.Nullable<System.DateTime>>:seq(raw(16){hasValue:bool@0:raw(1),value:System.DateTime@8:raw(8)})")]
+pub struct MaybeDateTimeSet {
+    pub values: Option<IndexSet<NullableSlot<DateTime>>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
+#[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0x9DFD54AF; deferrable=true; members=Values:System.Collections.Generic.Dictionary<System.DateTime, int>:map(raw(8),raw(4))")]
+pub struct DateTimeMap {
+    pub values: Option<IndexMap<DateTime, i32>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, nino::NinoRead, nino::NinoWrite)]
 #[nino(layout = "format=Positional; header=Presence; trackReferences=false; raw=false; id=0xCA7112FB; deferrable=true; members=Values:System.Nullable<int>[,]:grid(2,raw(8){hasValue:bool@0:raw(1),value:int@4:raw(4)})")]
 pub struct MaybeIntGrid {
     pub values: Option<Grid<NullableSlot<i32>, 2>>,
@@ -910,6 +946,12 @@ fn case_type(name: &str) -> Option<Box<dyn Case>> {
         "Conformance.Targets.MaybeInt" => of::<Option<Box<MaybeInt>>>(),
         "Conformance.Targets.MaybeIntArray" => of::<Option<Box<MaybeIntArray>>>(),
         "Conformance.Targets.MaybeIntSet" => of::<Option<Box<MaybeIntSet>>>(),
+        "Conformance.Targets.HalfSet" => of::<Option<Box<HalfSet>>>(),
+        "Conformance.Targets.MaybeHalfSet" => of::<Option<Box<MaybeHalfSet>>>(),
+        "Conformance.Targets.HalfMap" => of::<Option<Box<HalfMap>>>(),
+        "Conformance.Targets.DateTimeSet" => of::<Option<Box<DateTimeSet>>>(),
+        "Conformance.Targets.MaybeDateTimeSet" => of::<Option<Box<MaybeDateTimeSet>>>(),
+        "Conformance.Targets.DateTimeMap" => of::<Option<Box<DateTimeMap>>>(),
         "Conformance.Targets.MaybeIntGrid" => of::<Option<Box<MaybeIntGrid>>>(),
         "Conformance.Targets.BigSlot" => of::<Option<Box<BigSlot>>>(),
         "Conformance.Targets.VersionSlot" => of::<Option<Box<VersionSlot>>>(),
@@ -1088,6 +1130,186 @@ fn structs_count_towards_the_depth_limit() {
     let weights = |n| (1..n).fold(Weights::default(), |w, _| Weights { next: Some(Box::new(w)), ..Default::default() });
     let bytes = nino::serialize(&Some(Box::new(weights(512)))).unwrap();
     assert!(nino::deserialize_exact::<Option<Box<Weights>>>(&bytes).is_ok());
+}
+
+// The structs of .NET's SelfNestingCollectionTests that hold themselves through a collection, a nullable or each other,
+// with the layouts .NET publishes. That they compile is half the test: a constant defined through itself does not.
+
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(
+    layout = "format=VersionTolerant; header=None; trackReferences=false; raw=false; deferrable=false; id=0x3CD3CDD2; members=Items:Nino.UnitTests.SelfArrayStruct[]:seq(type(Nino.UnitTests.SelfArrayStruct))"
+)]
+struct SelfArrayStruct {
+    items: Option<Vec<SelfArrayStruct>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(
+    layout = "format=VersionTolerant; header=None; trackReferences=false; raw=false; deferrable=false; id=0xBA99F6BF; members=Items:System.Collections.Generic.Dictionary<int, Nino.UnitTests.SelfMapStruct>:map(raw(4),type(Nino.UnitTests.SelfMapStruct))"
+)]
+struct SelfMapStruct {
+    items: Option<IndexMap<i32, Self>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(
+    layout = "format=VersionTolerant; header=None; trackReferences=false; raw=false; deferrable=false; id=0xA26A3BBA; members=Items:System.Collections.Generic.List<System.Nullable<Nino.UnitTests.SelfNullableStruct>>:seq(nullable(type(Nino.UnitTests.SelfNullableStruct)))"
+)]
+struct SelfNullableStruct {
+    items: Option<Vec<Option<SelfNullableStruct>>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(
+    layout = "format=VersionTolerant; header=None; trackReferences=false; raw=false; deferrable=false; id=0xE3B038EF; members=Items:System.Collections.Generic.List<Nino.UnitTests.SelfPairB>:seq(type(Nino.UnitTests.SelfPairB))"
+)]
+struct SelfPairA {
+    items: Option<Vec<SelfPairB>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(
+    layout = "format=VersionTolerant; header=None; trackReferences=false; raw=false; deferrable=false; id=0x71A8EFF4; members=Items:System.Collections.Generic.List<Nino.UnitTests.SelfPairA>:seq(type(Nino.UnitTests.SelfPairA))"
+)]
+struct SelfPairB {
+    items: Option<Vec<SelfPairA>>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(
+    layout = "format=VersionTolerant; header=Presence; trackReferences=false; raw=false; deferrable=true; id=0x8C8EFBBB; members=Struct:Nino.UnitTests.SelfArrayStruct:type(Nino.UnitTests.SelfArrayStruct);Maybe:System.Nullable<Nino.UnitTests.SelfArrayStruct>:nullable(type(Nino.UnitTests.SelfArrayStruct))"
+)]
+struct SelfStructHolder {
+    #[nino(name = "Struct")]
+    item: SelfArrayStruct,
+    maybe: Option<SelfArrayStruct>,
+}
+
+/// Positional, so that the fewest bytes and the fixed size come from the members too; on the heap, with no collection.
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(kind = "struct")]
+struct Chained {
+    value: i32,
+    next: Option<Box<Chained>>,
+}
+
+/// Generic: its parameter is bounded, not the member that holds it.
+#[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+#[nino(kind = "struct")]
+struct Fork<T: Default> {
+    value: T,
+    forks: Vec<Fork<T>>,
+}
+
+/// Holds itself and a class whose bodies are deferred.
+#[derive(Debug, Default, NinoRead, NinoWrite)]
+#[nino(kind = "struct")]
+struct Branch {
+    branches: Vec<Branch>,
+    chain: Option<Box<TolerantChain>>,
+}
+
+/// The same through another struct, which a derive cannot look into.
+#[derive(Debug, Default, NinoRead, NinoWrite)]
+#[nino(kind = "struct")]
+struct Bough {
+    twigs: Vec<Twig>,
+}
+
+#[derive(Debug, Default, NinoRead, NinoWrite)]
+#[nino(kind = "struct")]
+struct Twig {
+    boughs: Vec<Bough>,
+    chain: Option<Box<TolerantChain>>,
+}
+
+// A struct that holds only itself defers nothing, and the lists of it need not look.
+const _: () = assert!(!<SelfArrayStruct as NinoRead>::MAY_DEFER && !<SelfMapStruct as NinoRead>::MAY_DEFER);
+const _: () = assert!(!<SelfNullableStruct as NinoRead>::MAY_DEFER && !<Chained as NinoRead>::MAY_DEFER);
+const _: () = assert!(!<Fork<i32> as NinoRead>::MAY_DEFER && <Fork<Option<Box<TolerantChain>>> as NinoRead>::MAY_DEFER);
+const _: () = assert!(<Branch as NinoRead>::MAY_DEFER && <Bough as NinoRead>::MAY_DEFER);
+
+#[test]
+fn structs_that_hold_themselves_have_dotnets_bytes() {
+    fn same<T: NinoRead + NinoWrite + PartialEq + std::fmt::Debug>(value: T, hex: &str) {
+        let bytes = nino::serialize(&value).unwrap();
+        assert_eq!(bytes.iter().map(|b| format!("{b:02X}")).collect::<String>(), hex);
+        assert_eq!(nino::deserialize_exact::<T>(&bytes).unwrap(), value);
+    }
+    let array = |items| SelfArrayStruct { items: Some(items) };
+    let map = |value| SelfMapStruct { items: Some([(7, value)].into_iter().collect()) };
+    let once = array(vec![SelfArrayStruct::default()]);
+    same(array(vec![once.clone()]), "14000000010000000C0000000100000004000000FFFFFFFF");
+    same(map(map(SelfMapStruct::default())), "1C000000010000000700000010000000010000000700000004000000FFFFFFFF");
+    let inner = SelfNullableStruct { items: Some(vec![Some(SelfNullableStruct::default()), None]) };
+    same(
+        SelfNullableStruct { items: Some(vec![Some(inner), None]) },
+        "1800000002000000010E000000020000000104000000FFFFFFFF0000",
+    );
+    same(
+        SelfPairA { items: Some(vec![SelfPairB { items: Some(vec![SelfPairA::default()]) }]) },
+        "14000000010000000C0000000100000004000000FFFFFFFF",
+    );
+    same(
+        Some(Box::new(SelfStructHolder { item: once.clone(), maybe: Some(once) })),
+        "01210000000C0000000100000004000000FFFFFFFF010C0000000100000004000000FFFFFFFF",
+    );
+    same(Some(Box::new(SelfStructHolder::default())), "010900000004000000FFFFFFFF00");
+    same(Chained { value: 1, next: Some(Box::new(Chained { value: 2, next: None })) }, "01000000010200000000");
+    same(Fork { value: 1u8, forks: vec![Fork { value: 2, forks: vec![] }] }, "01010000000200000000");
+}
+
+/// Each level wraps the value once more: the last one .NET reads and writes, and the next.
+#[test]
+fn structs_that_hold_themselves_end_at_the_depth_limit() {
+    fn ends_after<T: NinoRead + NinoWrite + Default + PartialEq>(levels: usize, wrap: fn(T) -> T) -> Vec<u8> {
+        let last = (0..levels).fold(T::default(), |value, _| wrap(value));
+        let bytes = nino::serialize(&last).unwrap();
+        assert!(nino::deserialize_exact::<T>(&bytes).unwrap() == last);
+        assert_eq!(nino::serialize(&wrap(last)).unwrap_err().kind(), nino::ErrorKind::TooDeep);
+        bytes
+    }
+    fn run() {
+        let bytes = ends_after(511, |v| SelfArrayStruct { items: Some(vec![v]) });
+        // One more around it: the size of its body, one item.
+        let size = u32::try_from(bytes.len() + 4).unwrap();
+        let deeper = [&size.to_le_bytes()[..], &1i32.to_le_bytes(), &bytes].concat();
+        let refused = nino::deserialize_exact::<SelfArrayStruct>(&deeper).unwrap_err();
+        assert_eq!(refused.kind(), nino::ErrorKind::TooDeep);
+
+        ends_after(511, |v| SelfMapStruct { items: Some([(7, v)].into_iter().collect()) });
+        ends_after(511, |v| SelfNullableStruct { items: Some(vec![Some(v)]) });
+        ends_after(255, |v| SelfPairA { items: Some(vec![SelfPairB { items: Some(vec![v]) }]) });
+        ends_after(511, |v| Chained { value: 1, next: Some(Box::new(v)) });
+        ends_after(511, |v| Fork { value: 1, forks: vec![v] });
+    }
+    std::thread::Builder::new().stack_size(256 << 20).spawn(run).unwrap().join().unwrap();
+}
+
+#[test]
+fn structs_that_hold_themselves_get_their_deferred_bodies() {
+    fn same<T: NinoRead + NinoWrite>(value: T) {
+        let bytes = nino::serialize(&value).unwrap();
+        let mut back: T = nino::deserialize_exact(&bytes).unwrap();
+        assert_eq!(nino::serialize(&back).unwrap(), bytes);
+        nino::deserialize_into(&bytes, &mut back).unwrap();
+        assert_eq!(nino::serialize(&back).unwrap(), bytes);
+    }
+    fn run() {
+        // Past the 128 bodies read inline, beside siblings that hold none.
+        let chain = |n| (1..=n).rev().fold(None, |next, value| Some(Box::new(TolerantChain { value, next })));
+        let mut branch = Branch { branches: vec![], chain: chain(200) };
+        let mut bough = Bough::default();
+        for _ in 0..50 {
+            let beside = Branch { branches: vec![], chain: chain(2) };
+            branch = Branch { branches: vec![Branch::default(), branch, beside], chain: chain(3) };
+            let twig = Twig { boughs: vec![Bough::default(), bough], chain: chain(200) };
+            bough = Bough { twigs: vec![Twig::default(), twig] };
+        }
+        same(branch);
+        same(bough);
+    }
+    std::thread::Builder::new().stack_size(256 << 20).spawn(run).unwrap().join().unwrap();
 }
 
 #[test]
@@ -1386,4 +1608,128 @@ fn utf8_members_take_one_byte_at_least() {
     let bytes = nino::serialize(&v).unwrap();
     assert_eq!(bytes.len(), 4 + 7 + 5);
     assert_eq!(nino::deserialize_exact::<Vec<VariablePlain>>(&bytes).unwrap(), v);
+}
+
+/// The types of a caller's `macro_rules!`: a field's type comes as an identifier, a token tree, a path, or a `$t:ty`,
+/// which the macro wraps in an invisible group. Each is the type written by hand beside it.
+mod in_a_macro {
+    use nino::{Guid, NinoRead, NinoWrite};
+
+    macro_rules! types {
+        (
+            $class:ident { $utf8:ident: $string:ty, $optional:ident: $option:ty, $list:ident: $vec:ty }
+            $raw:ident { $wide:ty }
+            $keyed:ident($id:literal) { $tree:tt, $path:path, $key:literal, $member:ident }
+            $base:ident { $($variant:ident: $held:ty),* }
+        ) => {
+            #[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+            #[nino(format = "version_tolerant")]
+            pub struct $class {
+                pub id: i32,
+                #[nino(utf8)]
+                pub $utf8: $string,
+                #[nino(utf8)]
+                pub $optional: $option,
+                pub $list: $vec,
+                pub nested: Option<Vec<$vec>>,
+            }
+
+            #[derive(Debug, Default, Clone, Copy, PartialEq, NinoRead, NinoWrite)]
+            #[nino(kind = "raw")]
+            pub struct $raw {
+                pub a: u8,
+                pub b: $wide,
+            }
+
+            #[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+            #[nino(format = "keyed", id = $id)]
+            pub struct $keyed {
+                pub tree: $tree,
+                #[nino(key = $key)]
+                pub path: $path,
+                pub raw: $raw,
+                pub $member: Vec<$raw>,
+            }
+
+            #[derive(Debug, Clone, PartialEq, NinoRead, NinoWrite)]
+            pub enum $base {
+                $($variant($held)),*
+            }
+        };
+    }
+
+    types! {
+        Class { text: String, maybe: Option<String>, list: Vec<i32> }
+        Raw { [i16; 3] }
+        Keyed("Macro.Keyed") { (i32, i64), nino::Guid, "Key", raws }
+        Base { Boxed: Box<Keyed> }
+    }
+
+    mod by_hand {
+        use super::*;
+
+        #[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+        #[nino(format = "version_tolerant")]
+        pub struct Class {
+            pub id: i32,
+            #[nino(utf8)]
+            pub text: String,
+            #[nino(utf8)]
+            pub maybe: Option<String>,
+            pub list: Vec<i32>,
+            pub nested: Option<Vec<Vec<i32>>>,
+        }
+
+        #[derive(Debug, Default, Clone, Copy, PartialEq, NinoRead, NinoWrite)]
+        #[nino(kind = "raw")]
+        pub struct Raw {
+            pub a: u8,
+            pub b: [i16; 3],
+        }
+
+        #[derive(Debug, Default, Clone, PartialEq, NinoRead, NinoWrite)]
+        #[nino(format = "keyed", id = "Macro.Keyed")]
+        pub struct Keyed {
+            pub tree: (i32, i64),
+            #[nino(key = "Key")]
+            pub path: Guid,
+            pub raw: Raw,
+            pub raws: Vec<Raw>,
+        }
+
+        #[derive(Debug, Clone, PartialEq, NinoRead, NinoWrite)]
+        pub enum Base {
+            Boxed(Box<Keyed>),
+        }
+    }
+
+    macro_rules! check {
+        ($value:expr, $twin:expr, $ty:ty) => {{
+            let value: $ty = $value;
+            let bytes = nino::serialize(&value).unwrap();
+            assert_eq!(bytes, nino::serialize(&$twin).unwrap());
+            assert_eq!(nino::deserialize_exact::<$ty>(&bytes).unwrap(), value);
+        }};
+    }
+
+    #[test]
+    fn types_written_by_a_macro_are_those_written_by_hand() {
+        macro_rules! class {
+            ($($m:ident)::*) => {
+                $($m)::* { id: 1, text: "h\u{e9}".into(), maybe: Some("x".into()), list: vec![2, 3], nested: Some(vec![vec![4], vec![]]) }
+            };
+        }
+        check!(class!(Class), class!(by_hand::Class), Class);
+
+        macro_rules! base {
+            ($base:path, $keyed:path, $raw:path) => {{
+                use $keyed as K;
+                use $raw as R;
+                let raw = R { a: 5, b: [6, 7, 8] };
+                let path = Guid([9; 16]);
+                $base(Box::new(K { tree: (10, 11), path, raw, raws: vec![raw, raw] }))
+            }};
+        }
+        check!(base!(Base::Boxed, Keyed, Raw), base!(by_hand::Base::Boxed, by_hand::Keyed, by_hand::Raw), Base);
+    }
 }

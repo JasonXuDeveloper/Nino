@@ -130,10 +130,11 @@ namespace Nino.Core.CompilerServices
 
     /// <summary>
     /// Marker for struct formatters whose output is exactly the in-memory bytes of the value
-    /// (<c>Unsafe.SizeOf&lt;T&gt;()</c> bytes). The top-level APIs copy such values directly. A marker with no members,
-    /// so nothing is ever called through it: it is tested as a type, by reflection once per type
-    /// (<c>RawFormatter&lt;T, TFormatter&gt;.Is</c>, the resolver) and on .NET 8+ by a test of the formatter's struct
-    /// type parameter that the JIT folds while importing the call, without boxing (<c>NullableFormatter</c>).
+    /// (<c>Unsafe.SizeOf&lt;T&gt;()</c> bytes). The top-level APIs copy such values directly, and collections their runs.
+    /// A marker with no members, so nothing is ever called through it: it is tested as a type (<c>RawFormatter</c>, the
+    /// resolver), only where values are then moved another way than one at a time. A single value, an item of a
+    /// composite, is written and read by the formatter itself: implement <see cref="INinoFormatter{T}.WriteFixed"/> and
+    /// <see cref="INinoFormatter{T}.ReadBlock"/>, as generated ones do.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface INinoRawFormatter
