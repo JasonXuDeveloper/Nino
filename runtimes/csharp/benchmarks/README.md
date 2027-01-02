@@ -336,13 +336,18 @@ dotnet run -c Release -- --filter '*FixedSizeTest*' --launchCount 1 --warmupCoun
 ```
 
 `CpuProbe.cs` holds probes, classes named `*Probe` that only a filter naming them runs (never `'*'`, and
-`report.yml` leaves them out): `NinoUnsafe`'s block copies against Memmove by size, alignment and distance, on jobs
-of their own (AVX-512 on, off and with 256-bit vectors preferred; one job on Arm64). Nino.Core picks its copy by CPU
-from what they measured; run them again on a CPU those choices were not measured on:
+`report.yml` leaves them out). `NinoUnsafe`'s block copies run against Memmove by size, alignment and distance, on jobs
+of their own (AVX-512 on, off and with 256-bit vectors preferred; one job on Arm64), and the two copies by where the
+destination lies against the source modulo 4 KB (`CopyGapProbe`, and `MaskedCopyGapProbe` for structs with padding).
+Nino.Core picks its copy by CPU from what they measured; run them again on a CPU those choices were not measured on.
+`SelfTreeProbe` reads a list that holds itself in three shapes, to compare two builds on EPYC 7763. Each probe's
+comment says what its results mean.
 
 ```sh
 dotnet run -c Release -- --filter '*CopyProbe*' '*NewArrayCopyProbe*'   # x64
 dotnet run -c Release -- --filter '*Copy128Probe*'                      # Arm64
+dotnet run -c Release -- --filter '*CopyGapProbe*'                      # both gap probes
+dotnet run -c Release -- --filter '*SelfTreeProbe*'                     # in both builds
 ```
 
 ### Nullable values

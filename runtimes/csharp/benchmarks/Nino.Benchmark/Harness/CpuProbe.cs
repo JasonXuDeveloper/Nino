@@ -1,6 +1,7 @@
 // Nino.Core.CompilerServices is newer than v4.0.0-rc.7: left out of A/B runs against older releases.
 #if !NINO_BENCH_LEGACY
 using System;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -114,7 +115,8 @@ public class NewArrayCopyProbe
 /// source 64-byte aligned or <see cref="SourceShift"/> past it). A load whose address matches a pending store's in its
 /// low 12 bits waits for it (4K aliasing): copying forward, that happens when the destination is a little past the
 /// source modulo 4 KB, and the gap between a serializer's buffer and the array it writes changes from process to
-/// process. Inventory (1,000 8-byte structs, copied whole) took 105 to 170 ns by the process on an EPYC 9V74
+/// process. Inventory (1,000 8-byte structs, then copied whole; their padding is cleared now:
+/// <see cref="MaskedCopyGapProbe"/>) took 105 to 170 ns by the process on an EPYC 9V74
 /// (MemoryPack, whose Memmove copies backward at such gaps: 105). NinoUnsafe.Copy (forward, stores aligned), the same
 /// loop run backward, and Memmove.
 /// </summary>
@@ -180,6 +182,191 @@ public unsafe class CopyGapProbe
         for (; i >= width; i -= width)
             Unsafe.WriteUnaligned(d + i - width, Unsafe.ReadUnaligned<TVector>(s + i - width));
         Unsafe.WriteUnaligned(d, Unsafe.ReadUnaligned<TVector>(s));
+    }
+}
+
+/// <summary>
+/// Probe: Inventory's write (1,000 structs of 7 bytes in 8, the padding cleared by NinoMask.CopyRounds) with the copied
+/// bytes <see cref="Gap"/> bytes past the array modulo 4 KB, the distance that made the case take 83 or 215 ns by the
+/// process. <see cref="VectorByVector"/> is the loop Nino.Core had on x64: each vector stored before the next is loaded.
+/// Where it is slow at the small gaps and <see cref="NinoSerialize"/> is level over all of them, 4K aliasing was the
+/// cause and is gone. NinoSerialize slow at the small gaps too: neither its direction nor its grouped loads help that
+/// CPU. <see cref="RoundByRound"/> is Nino's loop without the turn: as level as NinoSerialize, the grouped loads are
+/// enough there; faster than it at the gaps under 2,048, the run should not be copied from its end. Compare those two
+/// on x64 alone: on Arm64 Nino never copies from the end, and aligns its loads where this loop aligns its stores.
+/// </summary>
+[Config(typeof(ProbeConfig))]
+public unsafe class MaskedCopyGapProbe
+{
+    [Params(4, 36, 132, 260, 516, 1028, 2052, 4036)]
+    public int Gap;
+
+    private const int Count = 1000, Bytes = Count * 8;
+    private const ulong Mask = 0x00FF_FFFF_FFFF_FFFF;
+    private static readonly InventoryItem[] Items = GC.AllocateArray<InventoryItem>(Count, pinned: true);
+    private static readonly byte* Base = (byte*)NativeMemory.AlignedAlloc(1 << 15, 4096);
+    private readonly NativeBuffer _buffer = new();
+
+    private static byte* Source => (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(Items));
+    private byte* Destination => Base + 4096 + (((nuint)Source + (nuint)Gap) & 4095);
+
+    [GlobalSetup]
+    public void Setup() => _buffer.Start = Destination - sizeof(int);
+
+    [Benchmark]
+    public int NinoSerialize()
+    {
+        NinoSerializer.Serialize(Items, _buffer);
+        return Bytes;
+    }
+
+    [Benchmark(Baseline = true)]
+    public int VectorByVector() => Forward(grouped: false);
+
+    [Benchmark]
+    public int RoundByRound() => Forward(grouped: true);
+
+    private int Forward(bool grouped)
+    {
+        if (Vector512.IsHardwareAccelerated)
+            Forward<Vector512<byte>>(Destination, Source, Vector512.Create(Mask).AsByte(), grouped);
+        else if (Vector256.IsHardwareAccelerated)
+            Forward<Vector256<byte>>(Destination, Source, Vector256.Create(Mask).AsByte(), grouped);
+        else
+            Forward<Vector128<byte>>(Destination, Source, Vector128.Create(Mask).AsByte(), grouped);
+        return Bytes;
+    }
+
+    /// <summary>NinoMask.CopyRounds for rounds of four vectors with its stores aligned, never from the end.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
+    private static void Forward<TVector>(byte* d, byte* s, TVector mask, bool grouped) where TVector : struct
+    {
+        nuint width = (nuint)Unsafe.SizeOf<TVector>(), round = 4 * width, last = Bytes - round;
+        Unsafe.WriteUnaligned(d, And(s, mask));
+        nuint i = width - ((nuint)d & (width - 1));
+        if (grouped)
+        {
+            for (; i < last; i += round)
+                Round(d + i, s + i, mask);
+        }
+        else
+        {
+            for (; i < last; i += round)
+            {
+                Unsafe.WriteUnaligned(d + i, And(s + i, mask));
+                Unsafe.WriteUnaligned(d + i + width, And(s + i + width, mask));
+                Unsafe.WriteUnaligned(d + i + 2 * width, And(s + i + 2 * width, mask));
+                Unsafe.WriteUnaligned(d + i + 3 * width, And(s + i + 3 * width, mask));
+            }
+        }
+
+        Round(d + last, s + last, mask);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Round<TVector>(byte* d, byte* s, TVector mask) where TVector : struct
+    {
+        nuint width = (nuint)Unsafe.SizeOf<TVector>();
+        TVector a = And(s, mask), b = And(s + width, mask), c = And(s + 2 * width, mask), e = And(s + 3 * width, mask);
+        Unsafe.WriteUnaligned(d, a);
+        Unsafe.WriteUnaligned(d + width, b);
+        Unsafe.WriteUnaligned(d + 2 * width, c);
+        Unsafe.WriteUnaligned(d + 3 * width, e);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static TVector And<TVector>(byte* source, TVector mask) where TVector : struct
+    {
+        if (typeof(TVector) == typeof(Vector512<byte>))
+            return (TVector)(object)(Unsafe.ReadUnaligned<Vector512<byte>>(source) & (Vector512<byte>)(object)mask);
+        if (typeof(TVector) == typeof(Vector256<byte>))
+            return (TVector)(object)(Unsafe.ReadUnaligned<Vector256<byte>>(source) & (Vector256<byte>)(object)mask);
+        return (TVector)(object)(Unsafe.ReadUnaligned<Vector128<byte>>(source) & (Vector128<byte>)(object)mask);
+    }
+
+    /// <summary>Hands out the same memory for every write.</summary>
+    private sealed class NativeBuffer : MemoryManager<byte>, IBufferWriter<byte>
+    {
+        public byte* Start;
+
+        public override Span<byte> GetSpan() => new(Start, Bytes + 1024);
+        Span<byte> IBufferWriter<byte>.GetSpan(int sizeHint) => GetSpan();
+        Memory<byte> IBufferWriter<byte>.GetMemory(int sizeHint) => Memory;
+        void IBufferWriter<byte>.Advance(int count) { }
+        public override MemoryHandle Pin(int elementIndex = 0) => new(Start + elementIndex);
+        public override void Unpin() { }
+        protected override void Dispose(bool disposing) { }
+    }
+}
+
+/// <summary>
+/// Probe: CollectionsTest's SelfTree read, which took 1.14 of the time it took before on EPYC 7763 (Zen 3) alone, with
+/// times that differ by the process and a listing that runs fewer instructions. 5,461 lists on 7 levels in each shape,
+/// to be run against the build before. <see cref="NinoDeserialize"/> of <c>Tree</c> is the case.
+/// <list type="bullet">
+/// <item><c>Flat</c> (one list of 5,460 empty ones) slower too: the read of an empty list. Level: entering and leaving
+/// an inner one.</item>
+/// <item><c>Uneven</c> (as many lists on each level, their lengths random) mispredicts in every process. A time without
+/// the spread of <c>Tree</c>, and no slower than before, says the spread is the branch predictor's.</item>
+/// <item><see cref="NinoDeserializeInto"/> (into the lists of the last read, nothing allocated) level where
+/// <see cref="NinoDeserialize"/> is slower: what costs is new lists and where they lie, not the traversal.</item>
+/// </list>
+/// </summary>
+[NinoJob(payload: false)]
+public class SelfTreeProbe
+{
+    [Params("Tree", "Flat", "Uneven")]
+    public string Shape = "Tree";
+
+    private const int Levels = 7, Width = 4, Lists = 5461;
+    private byte[] _bytes = [];
+    private SelfTree? _existing;
+
+    [GlobalSetup]
+    public void Setup()
+    {
+        var tree = Shape switch
+        {
+            "Flat" => Flat(),
+            "Uneven" => Uneven(),
+            _ => SelfTree.Create(Levels - 1, Width),
+        };
+        _bytes = NinoSerializer.Serialize(tree);
+        _existing = NinoDeserializer.Deserialize<SelfTree>(_bytes);
+    }
+
+    [Benchmark]
+    public SelfTree? NinoDeserialize() => NinoDeserializer.Deserialize<SelfTree>(_bytes);
+
+    [Benchmark]
+    public SelfTree? NinoDeserializeInto()
+    {
+        NinoDeserializer.Deserialize(_bytes, ref _existing);
+        return _existing;
+    }
+
+    private static SelfTree Flat()
+    {
+        var tree = new SelfTree();
+        for (int i = 1; i < Lists; i++)
+            tree.Add(new SelfTree());
+        return tree;
+    }
+
+    private static SelfTree Uneven()
+    {
+        var random = new Random(42);
+        var root = new SelfTree();
+        SelfTree[] level = [root];
+        for (int i = 1; i < Levels; i++)
+        {
+            var next = new SelfTree[level.Length * Width];
+            for (int j = 0; j < next.Length; j++)
+                level[random.Next(level.Length)].Add(next[j] = new SelfTree());
+            level = next;
+        }
+
+        return root;
     }
 }
 
