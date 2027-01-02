@@ -46,7 +46,7 @@
     {"id": "aq", "v3": false, "filters": ["*.CollectionsTest.*DirectSequence*", "*.NonGenericCollectionsTest.*", "*.BclTypesTest.*NonContiguous*"]},
     {"id": "ar", "v3": false, "filters": ["*.CollectionsTest.*ImmutableArray*", "*.CollectionsTest.*DictionaryPolymorphic", "*.CollectionsTest.*SortedListMixed", "*.CollectionsTest.*SortedListIntLong", "*.CollectionsTest.*SortedListLongInt", "*.CollectionsTest.*PriorityQueueMixed", "*.CollectionsTest.*PriorityQueueStrings", "*.CollectionsTest.*ConcurrentStack*", "*.CollectionsTest.*ConcurrentBag"]},
     {"id": "as", "v3": false, "filters": ["*.ScatteredTest.*ScatteredLinkedShapes", "*.ScatteredTest.*ScatteredShapesInto", "*.ScatteredTest.*ScatteredShapeSet", "*.ScatteredTest.*ScatteredShapeMap"]},
-    {"id": "at", "filters": ["*.BclTypesTest.*Immutable*Builder", "*.BclTypesTest.*OrderedDictionary", "*.BclTypesTest.*PriorityQueueItems", "*.CollectionsTest.*KeyValuePairsOfLists", "*.CollectionsTest.*TuplesOfLists"]},
+    {"id": "at", "filters": ["*.BclTypesTest.*Immutable*Builder", "*.BclTypesTest.*OrderedDictionary", "*.BclTypesTest.*PriorityQueueItems", "*.CollectionsTest.*KeyValuePairsOfLists", "*.CollectionsTest.*TuplesOfLists", "*.CollectionsTest.*PolymorphicIntTuples", "*.CollectionsTest.*StringPolymorphicTuples"]},
     {"id": "au", "filters": ["*.ExternalBufferTest.*"]}
   ],
   "ab": [

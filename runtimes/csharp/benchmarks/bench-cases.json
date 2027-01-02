@@ -86,6 +86,8 @@
     {"class":"CollectionsTest","case":"MixedPairsStringManaged","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"MixedPairsStringSealed","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"MixedPairsNullableRaw","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
+    {"class":"CollectionsTest","case":"PolymorphicIntTuples","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
+    {"class":"CollectionsTest","case":"StringPolymorphicTuples","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"FlatEntriesManagedSet","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"FlatEntriesSealedSet","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},
     {"class":"CollectionsTest","case":"FlatEntriesManagedMap","quick":false,"libraries":{"v4":["Nino","MemoryPack","LuminPack"]},"broken":[]},

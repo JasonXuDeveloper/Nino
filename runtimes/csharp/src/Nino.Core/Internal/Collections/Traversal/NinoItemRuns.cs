@@ -16,6 +16,15 @@ namespace Nino.Core.Internal
         void Stored(ref byte element);
     }
 
+    /// <summary>How the elements that left the read loop of <see cref="NinoItemRuns"/> are read: through
+    /// formatters.</summary>
+    internal interface INinoRunRest
+    {
+        /// <summary>Reads <paramref name="count"/> elements in place: one that left, or the rest of a run of which many
+        /// did.</summary>
+        void Read(scoped ref byte first, int count, int stride, ref Reader reader);
+    }
+
     /// <summary>Where a write loop (<see cref="NinoItemRuns"/>, <see cref="NinoRuns"/>) finds the elements of a run:
     /// what it knows as a constant takes no register.</summary>
     internal interface INinoRunShape
@@ -506,9 +515,21 @@ namespace Nino.Core.Internal
             }
 
             bool empty = IsEmpty<T, TItem, TEmpty>(ref run.First);
-            int left = ReadFrom<TItem, TEmpty>(in run, run.Count, empty, ref reader);
+            int left = ReadFrom<TItem, TEmpty>(in run, run.Count, empty, default, ref reader);
             if (((default(TItem).Leaves | default(TEmpty).Leaves) & NinoLeaves.Read) != 0 && left != 0)
                 ReadLeft<T, TFormatter, TItem, TEmpty>(in run, left, empty, ref reader);
+        }
+
+        /// <summary>As <see cref="ReadRun{T,TFormatter,TItem,TEmpty}"/>, each element one <paramref name="item"/>, which
+        /// may hold what it needs (a pair's offset); <paramref name="rest"/> reads those it leaves.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ReadRun<TItem, TRest>(in NinoRun run, TItem item, TRest rest, ref Reader reader)
+            where TItem : struct, INinoReadItem
+            where TRest : struct, INinoRunRest
+        {
+            int left = ReadFrom<TItem, TItem>(in run, run.Count, false, item, ref reader);
+            if ((default(TItem).Leaves & NinoLeaves.Read) != 0 && left != 0)
+                ReadLeft(in run, left, item, rest, ref reader);
         }
 
         // Whether the element is one for the second item. The class test first: in code shared over a class, a struct's
@@ -519,28 +540,45 @@ namespace Nino.Core.Internal
 
         // The elements left: the first is one the item leaves.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static int ReadFrom<TItem, TEmpty>(scoped in NinoRun run, int left, bool empty, ref Reader reader)
+        private static int ReadFrom<TItem, TEmpty>(scoped in NinoRun run, int left, bool empty, TItem item,
+            ref Reader reader)
             where TItem : struct, INinoReadItem
             where TEmpty : struct, INinoReadItem
         {
             long state = empty
                 ? ReadEntries<TEmpty, InPlace>(in run, left, ref reader.Peek(), reader.Remaining, default)
-                : ReadEntries<TItem, InPlace>(in run, left, ref reader.Peek(), reader.Remaining, default);
+                : ReadEntries<TItem, InPlace>(in run, left, ref reader.Peek(), reader.Remaining, item);
             reader.UnsafeAdvance(reader.Remaining - (int)state);
             return (int)(state >> 32);
         }
 
-        /// <summary>
-        /// The elements from the first one the loop left: one of the other item's kind of slot goes to that one's loop,
-        /// any other (a base's subtype, a keyed body whose writer had another order or members this version lacks)
-        /// through the formatter.
-        /// </summary>
+        // The elements from the first one the loop left. Out of the loop's caller: inline it grew every flat class's.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ReadLeft<T, TFormatter, TItem, TEmpty>(scoped in NinoRun run, int left, bool empty,
             ref Reader reader)
             where TFormatter : struct, INinoFormatter<T>
             where TItem : struct, INinoReadItem
+            where TEmpty : struct, INinoReadItem =>
+            ReadLeftInline<T, TItem, TEmpty, ByFormatter<T, TFormatter>>(in run, left, empty, default, default, ref reader);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ReadLeft<TItem, TRest>(scoped in NinoRun run, int left, TItem item, TRest rest,
+            ref Reader reader)
+            where TItem : struct, INinoReadItem
+            where TRest : struct, INinoRunRest =>
+            ReadLeftInline<TItem, TItem, TItem, TRest>(in run, left, false, item, rest, ref reader);
+
+        /// <summary>
+        /// The elements from the first one the loop left: one of the other item's kind of slot goes to that one's loop,
+        /// any other (a base's subtype, a keyed body whose writer had another order or members this version lacks, null
+        /// over an object a pair holds) to <paramref name="rest"/>.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void ReadLeftInline<T, TItem, TEmpty, TRest>(scoped in NinoRun run, int left, bool empty, TItem item,
+            TRest rest, ref Reader reader)
+            where TItem : struct, INinoReadItem
             where TEmpty : struct, INinoReadItem
+            where TRest : struct, INinoRunRest
         {
             int stride = run.Stride;
             int leaves = 0;
@@ -549,20 +587,32 @@ namespace Nino.Core.Internal
                 ref byte element = ref Unsafe.Add(ref run.First, (nint)(run.Count - left) * stride);
                 if (IsEmpty<T, TItem, TEmpty>(ref element) == empty)
                 {
-                    ReadOne<T, TFormatter>(ref element, ref reader);
+                    rest.Read(ref element, 1, stride, ref reader);
                     if (--left == 0)
                         return;
                     element = ref Unsafe.Add(ref element, stride);
                     if (++leaves * MixedRun > run.Count - left + MixedGrace)
                     {
-                        ReadRest<T, TFormatter>(ref element, left, stride, ref reader);
+                        rest.Read(ref element, left, stride, ref reader);
                         return;
                     }
                 }
 
                 empty = IsEmpty<T, TItem, TEmpty>(ref element);
-                left = ReadFrom<TItem, TEmpty>(in run, left, empty, ref reader);
+                left = ReadFrom<TItem, TEmpty>(in run, left, empty, item, ref reader);
             } while (left != 0);
+        }
+
+        private readonly struct ByFormatter<T, TFormatter> : INinoRunRest where TFormatter : struct, INinoFormatter<T>
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void Read(scoped ref byte first, int count, int stride, ref Reader reader)
+            {
+                if (count == 1)
+                    ReadOne<T, TFormatter>(ref first, ref reader);
+                else
+                    ReadRest<T, TFormatter>(ref first, count, stride, ref reader);
+            }
         }
 
         // On a copy of the reader, whose address the formatter's code takes: the caller's stays in registers.

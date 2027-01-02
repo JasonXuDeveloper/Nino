@@ -160,6 +160,22 @@ public sealed class DeepWide
     public Dictionary<string, List<DeepWide>> Lists;
 }
 
+// A polymorphic value in each composite of two that is written and read in runs: the other item behind it or in front.
+[NinoType(format: NinoFormat.VersionTolerant)]
+public class DeepPairs
+{
+    public List<(DeepPairs, int)> First;
+    public List<(int, DeepPairs)> Second;
+    public List<KeyValuePair<DeepPairs, int>> Keys;
+    public Dictionary<DeepPairs, int> Map;
+}
+
+[NinoType(format: NinoFormat.VersionTolerant)]
+public sealed class DeepPairsLeaf : DeepPairs
+{
+    public int A;
+}
+
 /// <summary>
 /// Graphs nested deeper than the stack could hold: bodies below NinoDepth.Inline are deferred, so writing and
 /// reading take a bounded stack (checked on threads with a small one), and one that ends before it throws.
@@ -694,7 +710,17 @@ public class DeepNestingTests
         AtTheEndOfTheStack<PlainLink>(n => new() { Next = n });
         AtTheEndOfTheStack<PlainTree>(n => new() { Children = new() { n, new PlainTreeLeaf() } });
         AtTheEndOfTheStack<UntrustedStructNode>(n => new() { Kids = new() { n } }, levels: 12);
+        foreach (int count in new[] { 1, 9 })   // short runs in place, long ones by the base's loop
+        {
+            AtTheEndOfTheStack<DeepPairs>(n => new() { First = PairLevel(n, count).ToList() });
+            AtTheEndOfTheStack<DeepPairs>(n => new() { Second = PairLevel(n, count).Select(e => (e.Index, e.Value)).ToList() });
+            AtTheEndOfTheStack<DeepPairs>(n => new() { Keys = PairLevel(n, count).ToDictionary(e => e.Value, e => e.Index).ToList() });
+        }
     }
+
+    /// <summary><paramref name="count"/> values of a level, <paramref name="first"/> the one that nests.</summary>
+    private static IEnumerable<(DeepPairs Value, int Index)> PairLevel(DeepPairs first, int count) =>
+        Enumerable.Range(0, count).Select(i => (i == 0 && first != null ? first : new DeepPairsLeaf { A = i }, i));
 
     /// <summary>
     /// A list whose base has eight or more types that copy as blocks is read into an existing one by a table of them.
@@ -790,55 +816,84 @@ public class DeepNestingTests
     [DataRow(5000, 5)]
     public void WideLevelsCannotExhaustASmallStack(int depth, int count)
     {
-        FitsOrThrows(n => new() { List = Level(n) }, nameof(DeepWide.List));
-        FitsOrThrows(n => new() { Linked = new(Level(n)) }, nameof(DeepWide.Linked));
-        FitsOrThrows(n => new() { Sorted = new(Level(n).Select((w, i) => (w, i)).ToDictionary(e => e.i, e => e.w)) },
-            nameof(DeepWide.Sorted));
-        FitsOrThrows(n => new() { Lists = new() { ["a"] = Level(n) } }, nameof(DeepWide.Lists));
+        FitsOrThrows<DeepWide>(depth, n => new() { List = Level(n) }, nameof(DeepWide.List));
+        FitsOrThrows<DeepWide>(depth, n => new() { Linked = new(Level(n)) }, nameof(DeepWide.Linked));
+        FitsOrThrows<DeepWide>(depth, n => new()
+        {
+            Sorted = new(Level(n).Select((w, i) => (w, i)).ToDictionary(e => e.i, e => e.w))
+        }, nameof(DeepWide.Sorted));
+        FitsOrThrows<DeepWide>(depth, n => new() { Lists = new() { ["a"] = Level(n) } }, nameof(DeepWide.Lists));
 
         List<DeepWide> Level(DeepWide first) =>
             Enumerable.Range(0, count).Select(i => i == 0 ? first : new DeepWide()).ToList();
+    }
 
-        void FitsOrThrows(Func<DeepWide, DeepWide> around, string name)
+    /// <summary>As <see cref="WideLevelsCannotExhaustASmallStack"/>, levels that are runs of composites of two with a
+    /// polymorphic item: short ones in place, long ones by the base's loop.</summary>
+    [TestMethod]
+    [DataRow(120, 1)]
+    [DataRow(120, 9)]
+    [DataRow(5000, 1)]
+    [DataRow(5000, 9)]
+    public void LevelsOfPairsCannotExhaustASmallStack(int depth, int count)
+    {
+        FitsOrThrows<DeepPairs>(depth, n => new() { First = PairLevel(n, count).ToList() }, nameof(DeepPairs.First));
+        FitsOrThrows<DeepPairs>(depth, n => new()
         {
-            DeepWide graph = null;
-            for (int i = 0; i < depth; i++)
-                graph = around(graph);
-            byte[] bytes = null;
-            OnSmallStack(() => bytes = NinoSerializer.Serialize(graph), DepthLimitStack);
+            Second = PairLevel(n, count).Select(e => (e.Index, e.Value)).ToList()
+        }, nameof(DeepPairs.Second));
+        FitsOrThrows<DeepPairs>(depth, n => new()
+        {
+            Keys = PairLevel(n, count).ToDictionary(e => e.Value, e => e.Index).ToList()
+        }, nameof(DeepPairs.Keys));
+        FitsOrThrows<DeepPairs>(depth, n => new()
+        {
+            Map = PairLevel(n, count).ToDictionary(e => e.Value, e => e.Index)
+        }, nameof(DeepPairs.Map));
+    }
 
-            var fit = new List<object>();
-            OnSmallStack(() =>
-            {
-                Try<InvalidOperationException>(() => NinoSerializer.Serialize(graph));
-                Try<NinoDataException>(() => NinoDeserializer.Deserialize<DeepWide>(bytes));
-                Try<NinoDataException>(() =>
-                {
-                    NinoDeserializer.Deserialize(bytes, ref graph);
-                    return graph;
-                });
-            }, 256 * 1024);
-            OnSmallStack(() =>
-            {
-                foreach (var result in fit)
-                    CollectionAssert.AreEqual(bytes,
-                        result as byte[] ?? NinoSerializer.Serialize((DeepWide)result), name);
-            }, DepthLimitStack);
+    /// <summary>
+    /// A value <paramref name="depth"/> levels deep on a 256 KB stack, written, read and read into an existing one: it
+    /// fits, or it throws. <paramref name="around"/> puts a level around a value.
+    /// </summary>
+    private static void FitsOrThrows<T>(int depth, Func<T, T> around, string name) where T : class
+    {
+        T graph = null;
+        for (int i = 0; i < depth; i++)
+            graph = around(graph);
+        byte[] bytes = null;
+        OnSmallStack(() => bytes = NinoSerializer.Serialize(graph), DepthLimitStack);
 
-            void Try<TError>(Func<object> run) where TError : Exception
+        var fit = new List<object>();
+        OnSmallStack(() =>
+        {
+            Try<InvalidOperationException>(() => NinoSerializer.Serialize(graph));
+            Try<NinoDataException>(() => NinoDeserializer.Deserialize<T>(bytes));
+            Try<NinoDataException>(() =>
             {
-                try
-                {
-                    fit.Add(run());
-                }
-                catch (Exception error)
-                {
-                    // As a caller that logs it does. The frames that threw are still on the stack here (.NET 9 on), and
-                    // formatting the trace takes tens of KB more.
-                    string logged = error.ToString();
-                    Assert.AreEqual(typeof(TError), error.GetType(), name + ": " + logged);
-                    StringAssert.Contains(error.Message, "deep", name);
-                }
+                NinoDeserializer.Deserialize(bytes, ref graph);
+                return graph;
+            });
+        }, 256 * 1024);
+        OnSmallStack(() =>
+        {
+            foreach (var result in fit)
+                CollectionAssert.AreEqual(bytes, result as byte[] ?? NinoSerializer.Serialize((T)result), name);
+        }, DepthLimitStack);
+
+        void Try<TError>(Func<object> run) where TError : Exception
+        {
+            try
+            {
+                fit.Add(run());
+            }
+            catch (Exception error)
+            {
+                // As a caller that logs it does. The frames that threw are still on the stack here (.NET 9 on), and
+                // formatting the trace takes tens of KB more.
+                string logged = error.ToString();
+                Assert.AreEqual(typeof(TError), error.GetType(), name + ": " + logged);
+                StringAssert.Contains(error.Message, "deep", name);
             }
         }
     }

@@ -398,32 +398,59 @@ namespace Nino.CodeGen
 
         /// <summary>
         /// What a value tuple of two does on a run, composed from its items as a <c>KeyValuePair</c> is
-        /// (<c>NinoItems</c>): the cursor form of a run holding strings and the run loop of a polymorphic second item.
+        /// (<c>NinoItems</c>): the cursor form of a run holding strings, or the run loop of a polymorphic item, the other
+        /// item written by it.
         /// </summary>
         private static void AppendPairRuns(StringBuilder sb)
         {
             const string pairs = "NinoItems";
             const string items = "<T1, T2, TF1, TF2>";
+            const string sparse = "<T1, T2, TF1, TF2, NinoItems.Sparse>";
+            const string dense = "<T1, T2, TF1, TF2, NinoItems.Dense>";
+            const string placed = "<T1, T2, TF1, TF2, Offsets>";
             sb.Append("        // A run of tuples with a string among their items through the item loops, one call per run; a\n");
-            sb.Append("        // polymorphic second item's run loop, the first written by it.\n");
+            sb.Append("        // polymorphic item's run loop, the other item written by it.\n");
             sb.Append($"        bool INinoFormatter.HasCursorRun => {pairs}.Cursor{items}(Offset1, Offset2);\n");
             sb.Append("\n");
             sb.Append("        int INinoFormatter.ReadCursorRun(scoped NinoRun run, ref byte data, int end) =>\n");
             sb.Append($"            {pairs}.Read{items}(run, Offset1, Offset2, ref data, end);\n");
             sb.Append("\n");
-            sb.Append("        bool INinoFormatter.HasRunLoop =>\n");
-            sb.Append($"            {pairs}.Cursor{items}(Offset1, Offset2) || {pairs}.RunLoop{items}(Offset1, Offset2);\n");
+            sb.Append("        private readonly struct Offsets : INinoPairOffsets\n");
+            sb.Append("        {\n");
+            sb.Append("            public int First => Offset1;\n");
+            sb.Append("            public int Second => Offset2;\n");
+            sb.Append("        }\n");
+            sb.Append("\n");
+            sb.Append($"        bool INinoFormatter.HasRunLoop => {pairs}.HasRunLoop{items}(Offset1, Offset2);\n");
             sb.Append("\n");
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
-            sb.Append("        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer) =>\n");
-            sb.Append($"            {pairs}.WriteRun{items}(in run, Offset1, Offset2, ref writer);\n");
-            sb.Append("\n");
-            AppendWriteRow(sb, "ValueTupleFormatter<T1, T2, TF1, TF2>", "(T1, T2)");
-            sb.Append($"        bool INinoFormatter.HasReadRun => {pairs}.ReadLoop<T1, TF1, TF2>(Offset1, Offset2);\n");
+            sb.Append("        void INinoFormatter.WriteRun(in NinoRun run, ref Writer writer)\n");
+            sb.Append("        {\n");
+            sb.Append($"            if (!{pairs}.TryWriteRun{sparse}(ref run.First, run.Count, run.Stride, run.Key,\n");
+            sb.Append("                    run.InUse, Offset1, Offset2, ref writer))\n");
+            sb.Append($"                {pairs}.WriteMixed{placed}(ref run.First, run.Count, run.Stride, run.InUse, ref writer);\n");
+            sb.Append("        }\n");
             sb.Append("\n");
             sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
-            sb.Append("        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader) =>\n");
-            sb.Append($"            {pairs}.ReadRun{items}(in run, Offset1, Offset2, ref reader);\n");
+            sb.Append("        void INinoFormatter.WriteRow(ref byte first, int count, bool counted, ref Writer writer)\n");
+            sb.Append("        {\n");
+            sb.Append("            int stride = Unsafe.SizeOf<(T1, T2)>();\n");
+            sb.Append("            if (counted)\n");
+            sb.Append("                writer.WriteLength(count);\n");
+            sb.Append($"            if (!{pairs}.TryWriteRun{dense}(ref first, count, stride, NinoRun.NoKey,\n");
+            sb.Append("                    NinoRun.AllInUse, Offset1, Offset2, ref writer))\n");
+            sb.Append($"                {pairs}.WriteMixed{placed}(ref first, count, stride, NinoRun.AllInUse, ref writer);\n");
+            sb.Append("        }\n");
+            sb.Append("\n");
+            sb.Append($"        bool INinoFormatter.HasReadRun => {pairs}.HasReadRun{items}(Offset1, Offset2);\n");
+            sb.Append("\n");
+            sb.Append("        [MethodImpl(MethodImplOptions.AggressiveInlining)]\n");
+            sb.Append("        void INinoFormatter.ReadRun(in NinoRun run, ref Reader reader)\n");
+            sb.Append("        {\n");
+            sb.Append($"            if (!{pairs}.TryReadRun{items}(in run, Offset1, Offset2, ref reader))\n");
+            sb.Append($"                {pairs}.ReadMixed<T1, T2, TF1, TF2, {pairs}.BorrowedReader>(\n");
+            sb.Append("                    in run, Offset1, Offset2, ref reader);\n");
+            sb.Append("        }\n");
         }
 
         /// <summary>The write of tuples in a row, as a run of the tuple's own stride.</summary>

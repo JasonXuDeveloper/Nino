@@ -397,8 +397,10 @@ namespace Nino.Core.Internal
                 return NinoRun.KeyAt(0, -1);
             if (RuntimeHelpers.IsReferenceOrContainsReferences<TKey>() || !BitConverter.IsLittleEndian)
                 return NinoRun.NoKey;
-#if NET8_0_OR_GREATER
-            // Fixed-width primitives have neither a platform-dependent layout nor padding.
+#if NET10_0_OR_GREATER
+            // Fixed-width primitives have neither a platform-dependent layout nor padding: a constant without tiering
+            // and for NativeAOT too, where the field is none. .NET 8 calls the runtime for IsPrimitive, several times
+            // for a row of pairs, and its field is a constant once the first row was moved.
             if (typeof(TKey).IsPrimitive && typeof(TKey) != typeof(IntPtr) && typeof(TKey) != typeof(UIntPtr) &&
                 typeof(INinoRawFormatter).IsAssignableFrom(typeof(TKeyFormatter)))
                 return NinoRun.KeyAt(0, Unsafe.SizeOf<TKey>());
@@ -406,7 +408,10 @@ namespace Nino.Core.Internal
             return Keys<TKey, TKeyFormatter>.Key;
         }
 
-        private static class Keys<TKey, TKeyFormatter> where TKeyFormatter : struct, INinoFormatter<TKey>
+        /// <summary>
+        /// <see cref="KeyOf{TKey,TKeyFormatter}"/> of a key without references on a little-endian machine, decided once.
+        /// </summary>
+        internal static class Keys<TKey, TKeyFormatter> where TKeyFormatter : struct, INinoFormatter<TKey>
         {
             public static readonly int Key = Decide();
 

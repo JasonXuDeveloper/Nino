@@ -33,24 +33,97 @@ namespace Nino.Core.Internal
             NinoRuns.KeyOf<TA, TFormatterA>() != NinoRun.NoKey && a >= 0 && b >= 0;
 
         /// <summary>
-        /// Writes a run of composites of two items (the count is the caller's): in the cursor form where they have it,
-        /// a key in front of each one more item of the chain; else by
-        /// <see cref="WriteRunLoop{TA,TB,TFormatterA,TFormatterB}"/>. Without keys the form is a method of its own: in
-        /// one that takes both, a process that wrote dictionaries first got the other loop compiled as cold code, 40 %
-        /// more cycles for an array of 1,000 tuples.
+        /// <see cref="INinoFormatter.HasRunLoop"/> of a composite of two items, a <c>KeyValuePair</c> or a tuple: the
+        /// cursor form, the second item's loop, or <see cref="WriteMixed"/>, which takes the first item's. Before
+        /// .NET 10 two values without a reference stay in the common loop, as their reads do everywhere
+        /// (<see cref="HasReadRun{TA,TB,TFormatterA,TFormatterB}"/>): .NET 8 wrote 1,000 no faster, and the call of
+        /// <see cref="WriteMixed"/>, which takes the writer's address, kept the writer of a top-level write in memory
+        /// for a lone one as well (one <c>(int?, int)</c>: 248 to 300 instructions).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRun<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b, ref Writer writer)
+        public static bool HasRunLoop<TA, TB, TFormatterA, TFormatterB>(int a, int b)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB> =>
+            Cursor<TA, TB, TFormatterA, TFormatterB>(a, b) || RunLoop<TA, TB, TFormatterA, TFormatterB>(a, b) ||
+#if NET10_0_OR_GREATER
+            Mixed<TA, TB, TFormatterA, TFormatterB>.Supported
+#else
+            Mixed<TA, TB, TFormatterA, TFormatterB>.WithReferences
+#endif
+            && a >= 0 && b >= 0;
+
+        // Stands for both offsets where a run is there to be moved: it came because they are known (HasRunLoop,
+        // HasReadRun). In code shared over a class they are no constants, and a test of them there compiled the loops
+        // behind the one that runs (4.2 kB instead of 250 bytes for a read of KeyValuePair<int, Base>, x64).
+        private const int Known = 0;
+
+        /// <summary>
+        /// Writes a run of composites of two items (the count is the caller's) with
+        /// <see cref="HasRunLoop{TA,TB,TFormatterA,TFormatterB}"/>, and is the one place that says how: in the cursor form
+        /// where they have it, a key in front of each one more item of the chain, or by
+        /// <see cref="WriteRunLoop{TA,TFormatterA,TFormatterB}"/>, which has no key of its own; a run shorter than
+        /// <see cref="MinLoop{TA,TB,TFormatterA,TFormatterB}"/> in place, each item through its own formatter. False,
+        /// nothing written, for a run <see cref="WriteMixed"/> writes: the composite's formatter calls that itself, since
+        /// where its code is shared over a class a generic method inlined into it looks up what its own calls need before
+        /// it starts, for every run. The run comes in its parts, constants where it is a row (<see cref="Dense"/>): built
+        /// for a short row it took a frame of its own. Without keys the cursor form is a method of its own: in one that
+        /// takes both, a process that wrote dictionaries first got the other loop compiled as cold code, 40 % more cycles
+        /// for an array of 1,000 tuples.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryWriteRun<TA, TB, TFormatterA, TFormatterB, TStorage>(scoped ref byte first, int count,
+            int stride, int key, int inUse, int a, int b, ref Writer writer)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
+            where TStorage : struct
         {
-            if (!Cursor<TA, TB, TFormatterA, TFormatterB>(a, b))
-                WriteRunLoop<TA, TB, TFormatterA, TFormatterB>(run, a, b, ref writer);
-            else if (run.Key == NinoRun.NoKey)
-                Write<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref writer);
-            else
-                WriteFirst<TA, TB, TFormatterA, TFormatterB>(run, a, b, true, ref writer);
+            // What stands in front of the last call in these tests repeats a part of its answer, here and in the other
+            // methods that point to this one, for .NET 8 alone. It inlines no method that names a class its code is
+            // shared over: each such call is a look-up and a call there, a fifth of the instructions of a row of one
+            // (base, int). And it folds only what it reads while it imports this, a field but no call's answer, so that
+            // the loop of an arm never taken uses up what it inlines here. Of the classes only strings are items of the
+            // cursor form or keys.
+            if (Formatters<TFormatterA, TFormatterB>.HaveItem &&
+                (typeof(TA).IsValueType || NinoKind<TFormatterA>.Strings) &&
+                (typeof(TB).IsValueType || NinoKind<TFormatterB>.Strings) &&
+                Pair<TA, TB, TFormatterA, TFormatterB>())
+            {
+                var run = NinoRun.Unscoped(new NinoRun(ref first, count, stride, key, inUse));
+                if (typeof(TStorage) == typeof(Dense) || key == NinoRun.NoKey)
+                    Write<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref writer);
+                else
+                    WriteFirst<TA, TB, TFormatterA, TFormatterB>(run, a, b, true, ref writer);
+                return true;
+            }
+
+            if ((typeof(TB).IsValueType || NinoKind<TFormatterB>.KeyedRuns) &&
+                (typeof(TFormatterA) == typeof(StringFormatter) ||
+                 !RuntimeHelpers.IsReferenceOrContainsReferences<TA>() &&
+                 NinoRuns.Keys<TA, TFormatterA>.Key != NinoRun.NoKey) &&
+                RunLoop<TA, TB, TFormatterA, TFormatterB>(Known, Known))
+            {
+                WriteRunLoop<TA, TFormatterA, TFormatterB>(
+                    NinoRun.Unscoped(new NinoRun(ref first, count, stride, key, inUse)), a, b, ref writer);
+                return true;
+            }
+
+            if (count >= MinItemRun && count >= MinLoop<TA, TB, TFormatterA, TFormatterB>())
+                return false;
+            WriteValues<TA, TB, TFormatterA, TFormatterB, TStorage>(ref Unsafe.Add(ref first, a), count, stride, b - a,
+                typeof(TStorage) == typeof(Dense) ? NinoRun.AllInUse : NinoRun.Rebase(inUse, a), ref writer);
+            return true;
         }
+
+        /// <summary>
+        /// The composites from which <see cref="WriteMixed"/> pays for the steps to its loops, each a look-up and a call
+        /// where code is shared over a class: with all of them one <c>(base, int)</c> took twice the cycles of the
+        /// composite's own write, three 1.5 times. <see cref="MinItemRun"/> or more, so a shorter run does not ask.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static int MinLoop<TA, TB, TFormatterA, TFormatterB>()
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB> =>
+            Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue ? MinItemRun : MinShiftedRun;
 
         /// <summary>
         /// Writes a run of composites of two items that have the <see cref="RunLoop{TA,TB,TFormatterA,TFormatterB}"/>:
@@ -58,10 +131,20 @@ namespace Nino.Core.Internal
         /// first. What a dictionary's entries call, which never have a key of their own in front.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WriteRunLoop<TA, TB, TFormatterA, TFormatterB>(NinoRun run, int a, int b, ref Writer writer)
+        public static void WriteRunLoop<TA, TFormatterA, TFormatterB>(NinoRun run, int a, int b, ref Writer writer)
             where TFormatterA : struct, INinoFormatter<TA>
-            where TFormatterB : struct, INinoFormatter<TB> =>
+            where TFormatterB : struct, INinoFormatter =>
             default(TFormatterB).WriteRun(run.Items(b, NinoRuns.KeyOf<TA, TFormatterA>() + ((a - b) << 8)), ref writer);
+
+        private static class Formatters<TFormatterA, TFormatterB>
+            where TFormatterA : struct, INinoFormatter
+            where TFormatterB : struct, INinoFormatter
+        {
+            /// <summary>Whether one of them is a <see cref="NinoCursor.FormatterItem{TFormatter}"/>, as one of every
+            /// <see cref="Pair{TA,TB,TFormatterA,TFormatterB}"/> is.</summary>
+            public static readonly bool HaveItem =
+                NinoCursor.FormatterItem<TFormatterA>() || NinoCursor.FormatterItem<TFormatterB>();
+        }
 
         private static class Nullables<T>
         {
@@ -82,6 +165,14 @@ namespace Nino.Core.Internal
                         typeof(TA).IsValueType && Nullables<TA>.Is || typeof(TB).IsValueType && Nullables<TB>.Is);
             }
 
+            /// <summary><see cref="Supported"/> by a pair of which an item holds a reference.</summary>
+            public static bool WithReferences
+            {
+                [MethodImpl(MethodImplOptions.AggressiveInlining)]
+                get => (RuntimeHelpers.IsReferenceOrContainsReferences<TA>() ||
+                        RuntimeHelpers.IsReferenceOrContainsReferences<TB>()) && Supported;
+            }
+
             /// <summary>The second item is a class the item loops move as an item, the first an item beside it.</summary>
             public static bool InlineSealedValue
             {
@@ -91,14 +182,19 @@ namespace Nino.Core.Internal
             }
         }
 
-        /// <summary>Writes pairs in wire order with each formatter bound once for the run.</summary>
+        /// <summary>
+        /// Writes pairs in wire order with each formatter bound once for the run, whose parts come in registers: by its
+        /// address a run would stay in the caller's memory.
+        /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public static void WriteMixed<TA, TB, TFormatterA, TFormatterB, TOffsets>(in NinoRun run, ref Writer writer)
+        public static void WriteMixed<TA, TB, TFormatterA, TFormatterB, TOffsets>(scoped ref byte start, int count,
+            int stride, int inUse, ref Writer writer)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
             where TOffsets : struct, INinoPairOffsets
         {
             int first = default(TOffsets).First, second = default(TOffsets).Second;
+            var run = NinoRun.Unscoped(new NinoRun(ref start, count, stride, NinoRun.NoKey, inUse));
             if (!RuntimeHelpers.IsReferenceOrContainsReferences<TA>() &&
                 !RuntimeHelpers.IsReferenceOrContainsReferences<TB>() &&
                 NinoCursor.Item<TA, TFormatterA>() && NinoCursor.Item<TB, TFormatterB>())
@@ -129,8 +225,8 @@ namespace Nino.Core.Internal
         }
 
         /// <summary>
-        /// Writes the pairs of <paramref name="run"/> one by one, each item through its own formatter bound in this
-        /// loop: through the pair's formatter, an entry holding a class was copied and passed down two indirect calls.
+        /// Writes the pairs of <paramref name="run"/> one by one (<see cref="WriteMixedValues"/>), or by
+        /// <see cref="WriteShifted"/> where enough lie in a row for it.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void WriteEach<TA, TB, TFormatterA, TFormatterB>(scoped in NinoRun run, int a, int b,
@@ -155,6 +251,9 @@ namespace Nino.Core.Internal
         /// for eight, 0.6 to 0.8 for 32 (local Arm64).
         /// </summary>
         private const int MinShiftedRun = 8;
+
+        // The same of the item loops, for classes they move beside a key.
+        private const int MinItemRun = 4;
 
         /// <summary>
         /// Whether the first item's loop writes the second item as the key in front of its values for less than a write
@@ -196,12 +295,53 @@ namespace Nino.Core.Internal
                 Unsafe.As<byte, TB>(ref Unsafe.Add(ref first, (nint)stride * (count - 1) + second)), ref writer);
         }
 
-        private struct Dense { }
-        private struct Sparse { }
+        /// <summary>A row: every element in use, none with a key of its own in front.</summary>
+        internal struct Dense { }
+
+        /// <summary>A run that may have free entries or a key in front of each element.</summary>
+        internal struct Sparse { }
 
         /// <summary>
-        /// The loop of <see cref="WriteEach"/>, through a writer of its own, whose position stays in registers: the
-        /// caller's came by reference and was loaded and stored for every item.
+        /// Writes the pairs one by one, each item through its own formatter, bound here: through the pair's formatter an
+        /// entry holding a class was copied and passed down two indirect calls. Where they are
+        /// <see cref="Sparse"/> the free entries are skipped.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WriteValues<TA, TB, TFormatterA, TFormatterB, TStorage>(scoped ref byte key, int count,
+            nint stride, nint valueOffset, int inUse, ref Writer writer)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB>
+            where TStorage : struct
+        {
+            for (; count != 0; count--, key = ref Unsafe.Add(ref key, stride))
+            {
+                if (typeof(TStorage) == typeof(Sparse) && NinoRun.Skips(ref key, inUse))
+                    continue;
+
+                default(TFormatterA).Serialize(Unsafe.As<byte, TA>(ref key), ref writer);
+                if (NinoKind<TFormatterB>.Raw && RawFormatter.Is<TB, TFormatterB>())
+                {
+                    int size = Unsafe.SizeOf<TB>();
+                    // Retain the free-byte count across the raw write so advancing cannot reload it.
+                    ref byte destination = ref writer.FreeSpace(out int available);
+                    if ((uint)available < (uint)size)
+                    {
+                        writer.UnsafeGrowAt(available, 0, size);
+                        destination = ref writer.FreeSpace(out available);
+                    }
+                    NinoBlocks.WriteItem<TB, TFormatterB>(
+                        in Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)), ref destination);
+                    writer.UnsafeSetCursor(ref Unsafe.Add(ref destination, size), available - size);
+                }
+                else
+                    default(TFormatterB).Serialize(Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)),
+                        ref writer);
+            }
+        }
+
+        /// <summary>
+        /// <see cref="WriteValues"/> through a writer of its own, whose position stays in registers: the caller's came by
+        /// reference and was loaded and stored for every item.
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void WriteMixedValues<TA, TB, TFormatterA, TFormatterB, TStorage>(scoped ref byte key,
@@ -212,31 +352,8 @@ namespace Nino.Core.Internal
         {
             Writer local = default;
             writer.CopyTo(ref local);
-            for (; count != 0; count--, key = ref Unsafe.Add(ref key, stride))
-            {
-                if (typeof(TStorage) == typeof(Sparse) && NinoRun.Skips(ref key, inUse))
-                    continue;
-
-                default(TFormatterA).Serialize(Unsafe.As<byte, TA>(ref key), ref local);
-                if (RawFormatter.Is<TB, TFormatterB>())
-                {
-                    int size = Unsafe.SizeOf<TB>();
-                    // Retain the free-byte count across the raw write so advancing cannot reload it.
-                    ref byte destination = ref local.FreeSpace(out int available);
-                    if ((uint)available < (uint)size)
-                    {
-                        local.UnsafeGrowAt(available, 0, size);
-                        destination = ref local.FreeSpace(out available);
-                    }
-                    NinoBlocks.WriteItem<TB, TFormatterB>(
-                        in Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)), ref destination);
-                    local.UnsafeSetCursor(ref Unsafe.Add(ref destination, size), available - size);
-                }
-                else
-                    default(TFormatterB).Serialize(Unsafe.As<byte, TB>(ref Unsafe.Add(ref key, valueOffset)),
-                        ref local);
-            }
-
+            WriteValues<TA, TB, TFormatterA, TFormatterB, TStorage>(ref key, count, stride, valueOffset, inUse,
+                ref local);
             local.ReturnTo(ref writer);
         }
 
@@ -251,11 +368,10 @@ namespace Nino.Core.Internal
             where TFormatterB : struct, INinoFormatter<TB>
             where TOwnership : struct
         {
-            bool ownsReader = typeof(TOwnership) == typeof(OwnedReader);
-            if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue && reader.Depth < NinoDepth.Inline)
+            if (Mixed<TA, TB, TFormatterA, TFormatterB>.InlineSealedValue)
             {
                 // Fresh pairs hold no object that a null value could leave for the recycler.
-                if (ownsReader)
+                if (typeof(TOwnership) == typeof(OwnedReader) && reader.Depth < NinoDepth.Inline)
                 {
                     reader.UnsafeAdvance(ReadFreshSealedValue<TA, TFormatterA, TFormatterB>(
                         in run, a, b, ref reader.Peek(), reader.Remaining));
@@ -263,44 +379,61 @@ namespace Nino.Core.Internal
                 }
 
                 var items = run.Items(a);
-                int read = NinoCursor.FormatterItem<TFormatterA>()
-                    ? NinoItemRuns.Read(items, From<TFormatterA, TFormatterB>(b - a), ref reader.Peek(),
-                        reader.Remaining, default(NinoItemRuns.InPlace))
-                    : NinoItemRuns.Read(items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a),
-                        ref reader.Peek(), reader.Remaining, default(NinoItemRuns.InPlace));
-                reader.UnsafeAdvance(read);
+                var rest = new Pairs<TA, TB, TFormatterA, TFormatterB>(b - a);
+                // Too deep for the item loops, which is all that leaves an owned reader here. A call, as rare as it is,
+                // with its arguments made behind the loop above: inlined, its locals had every run zero a frame (x64).
+                if (typeof(TOwnership) == typeof(OwnedReader) || reader.Depth >= NinoDepth.Inline)
+                    rest.Read(ref items.First, items.Count, items.Stride, ref reader);
+                // Of the classes only strings are items, by their own formatters.
+                else if (NinoCursor.FormatterItem<TFormatterA>())
+                    NinoItemRuns.ReadRun(in items, From<TFormatterA, TFormatterB>(b - a), rest, ref reader);
+                else
+                    NinoItemRuns.ReadRun(in items, From<NinoScalarCursor<TA, TFormatterA>, TFormatterB>(b - a), rest,
+                        ref reader);
                 return;
             }
 
-            // The raw and nullable-slot formatters only advance the cursor. Do not keep the context live in their loop.
-            bool cursorOnly = !RuntimeHelpers.IsReferenceOrContainsReferences<TA>() &&
+            // Through the first item's loop, as WriteEach. A new dictionary asked this before it came here
+            // (NinoDictionary.ReadKeyedEntries), for the lookups the entry formatter costs a short one.
+            if (NinoKind<TFormatterA>.KeyReads && run.InUse == NinoRun.AllInUse && run.Count >= MinShiftedRead &&
+                ReadLoop<TB, TFormatterB, TFormatterA>(Known, Known))
+            {
+                ReadShifted<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref reader);
+                return;
+            }
+
+            // Raw values and nullable slots only advance the cursor: the context does not live in their loop.
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<TA>() &&
                 !RuntimeHelpers.IsReferenceOrContainsReferences<TB>() &&
                 (NinoKind<TA, TFormatterA>.Kind is NinoElementKind.Raw or NinoElementKind.Slot) &&
-                (NinoKind<TB, TFormatterB>.Kind is NinoElementKind.Raw or NinoElementKind.Slot);
-            if (cursorOnly && NinoCursor.Item<TA, TFormatterA>() && NinoCursor.Item<TB, TFormatterB>())
+                (NinoKind<TB, TFormatterB>.Kind is NinoElementKind.Raw or NinoElementKind.Slot))
             {
-                reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(
-                    in run, a, b, ref reader.Peek(), reader.Remaining, default));
+                if (NinoCursor.Item<TA, TFormatterA>() && NinoCursor.Item<TB, TFormatterB>())
+                {
+                    reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(
+                        in run, a, b, ref reader.Peek(), reader.Remaining, default));
+                    return;
+                }
+
+                // A slot wider than its value in memory (a double? on x86) is no item.
+                Reader cursor = default;
+                reader.CopyCursorTo(ref cursor);
+                ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref cursor);
+                cursor.CopyCursorTo(ref reader);
                 return;
             }
 
             // The table fill already owns a reader that it discards on failure.
-            if (ownsReader && !cursorOnly)
+            if (typeof(TOwnership) == typeof(OwnedReader))
             {
                 ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref reader);
                 return;
             }
 
             Reader local = default;
-            if (cursorOnly)
-                reader.CopyCursorTo(ref local);
-            else
-                reader.CopyTo(ref local);
+            reader.CopyTo(ref local);
             ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref local);
-            if (cursorOnly)
-                local.CopyCursorTo(ref reader);
-            else
-                local.CopyTo(ref reader);
+            local.CopyTo(ref reader);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -330,6 +463,26 @@ namespace Nino.Core.Internal
             }
         }
 
+        // Pairs the item loops do not read, from the first item on: what they had read of one is read again.
+        private readonly struct Pairs<TA, TB, TFormatterA, TFormatterB> : INinoRunRest
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB>
+        {
+            private readonly int _second;
+
+            public Pairs(int second) => _second = second;
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public void Read(scoped ref byte first, int count, int stride, ref Reader reader)
+            {
+                Reader copy = reader;
+                ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(
+                    NinoRun.Unscoped(new NinoRun(ref first, count, stride, NinoRun.NoKey, NinoRun.AllInUse)), 0, _second,
+                    ref copy);
+                reader = copy;
+            }
+        }
+
         /// <summary>
         /// Whether a run of composites of two items is read by the second item's loop, each first item in front of its
         /// second, as <see cref="RunLoop{TA,TB,TFormatterA,TFormatterB}"/> says of the write: the loop of a built-in
@@ -346,17 +499,43 @@ namespace Nino.Core.Internal
              NinoRuns.KeyOf<TA, TFormatterA>() == NinoRun.KeyAt(0, sizeof(int)) &&
              NinoKind<TFormatterB>.IntKeyedReadRuns);
 
-        /// <summary>As <see cref="WriteRun{TA,TB,TFormatterA,TFormatterB}"/>, the read in place.</summary>
+        /// <summary><see cref="INinoFormatter.HasReadRun"/> of a composite of two items, as
+        /// <see cref="HasRunLoop{TA,TB,TFormatterA,TFormatterB}"/>; the cursor form has a read of its own
+        /// (<see cref="INinoFormatter.ReadCursorRun"/>). Two values without a reference stay in the common loop, which
+        /// reads each by the composite's formatter: the pairs' loop takes as long for many and longer for a few (eight
+        /// <c>(int?, int)</c> 1.10 times the instructions on .NET 11).</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void ReadRun<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b, ref Reader reader)
+        public static bool HasReadRun<TA, TB, TFormatterA, TFormatterB>(int a, int b)
+            where TFormatterA : struct, INinoFormatter<TA>
+            where TFormatterB : struct, INinoFormatter<TB> =>
+            ReadLoop<TA, TFormatterA, TFormatterB>(a, b) ||
+            Mixed<TA, TB, TFormatterA, TFormatterB>.WithReferences && a >= 0 && b >= 0;
+
+        /// <summary>As <see cref="TryWriteRun{TA,TB,TFormatterA,TFormatterB,TStorage}"/>, the read in place; false,
+        /// nothing read, for a run <see cref="ReadMixed"/> reads.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool TryReadRun<TA, TB, TFormatterA, TFormatterB>(in NinoRun run, int a, int b,
+            ref Reader reader)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB>
         {
-            if (Cursor<TA, TB, TFormatterA, TFormatterB>(a, b))
+            if (Pair<TA, TB, TFormatterA, TFormatterB>())
+            {
                 reader.UnsafeAdvance(Read<TA, TB, TFormatterA, TFormatterB, NinoItemRuns.InPlace>(
                     run, a, b, ref reader.Peek(), reader.Remaining, default, keyed: true));
-            else
+                return true;
+            }
+
+            if (NinoKind<TFormatterB>.KeyReads && ReadLoop<TA, TFormatterA, TFormatterB>(Known, Known))
+            {
                 ReadRunLoop<TA, TFormatterA, TFormatterB>(in run, a, b, ref reader);
+                return true;
+            }
+
+            if (run.Count >= MinShiftedRead)
+                return false;
+            ReadMixedItems<TA, TB, TFormatterA, TFormatterB>(in run, a, b, ref reader);
+            return true;
         }
 
         /// <summary>Reads a run of composites of two items through the second item's loop

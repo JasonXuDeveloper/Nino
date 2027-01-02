@@ -142,7 +142,7 @@ namespace Nino.UnitTests
             where TFormatter : struct, INinoFormatter =>
             default(TFormatter).WriteRow(ref first, count, counted, ref writer);
 
-        private static DispatchRoot Root(int i) => (i % 5) switch
+        internal static DispatchRoot Root(int i) => (i % 5) switch
         {
             0 => new DispatchSibling { A = i, D = i * 0.5 },
             1 => new DispatchLeaf { A = i, B = "leaf" + i, C = -i },

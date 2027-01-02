@@ -25,7 +25,13 @@ namespace Nino.Core.Internal
     /// moved by that loop (<see cref="RunLoop{TA,TB,TFormatterA,TFormatterB}"/>,
     /// <see cref="ReadLoop{TA,TFormatterA,TFormatterB}"/>); where only the first has one, a run read or written from its
     /// second pair on is that loop's with the second item of the pair in front as the key
-    /// (<see cref="WriteShifted{TA,TB,TFormatterA,TFormatterB}"/>).</item>
+    /// (<see cref="WriteShifted{TA,TB,TFormatterA,TFormatterB}"/>);</item>
+    /// <item>pair by pair, each item through its own formatter, both bound once for the run
+    /// (<see cref="WriteMixed{TA,TB,TFormatterA,TFormatterB,TOffsets}"/>): any other composite of two items with a flat
+    /// class, a nullable value or a first item that has a loop (<see cref="Mixed{TA,TB,TFormatterA,TFormatterB}"/>). The
+    /// form above with the items the other way round is taken from here, as whether it pays depends on the run's
+    /// length; a run too short for any loop is moved where it stands
+    /// (<see cref="TryWriteRun{TA,TB,TFormatterA,TFormatterB,TStorage}"/>).</item>
     /// </list>
     /// Recycling is composed item by item through <see cref="NinoRecycler"/> by each composite.
     /// </summary>
@@ -48,6 +54,7 @@ namespace Nino.Core.Internal
 
         /// <summary><see cref="Pair{TA,TB,TFormatterA,TFormatterB}"/> of items whose offsets are known: a pair's
         /// <see cref="INinoFormatter.HasCursorRun"/>.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool Cursor<TA, TB, TFormatterA, TFormatterB>(int a, int b)
             where TFormatterA : struct, INinoFormatter<TA>
             where TFormatterB : struct, INinoFormatter<TB> =>

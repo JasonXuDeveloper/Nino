@@ -23,12 +23,13 @@ namespace Nino.Benchmark;
 /// the runtime's collection layouts and on SIMD. Against MemoryPack, MessagePack, protobuf-net and Google.Protobuf
 /// (whose messages know sequences and maps only, so a set, a queue and a list are one message). Also 80 pairs and 80
 /// tuples that each hold a list of 1 to 24 ints (<c>KeyValuePair&lt;int, List&lt;int&gt;&gt;[]</c>,
-/// <c>(int, List&lt;int&gt;)[]</c>), where the inner list's write is inlined below the pair's and the array's. And a list that
-/// holds itself (<see cref="SelfTree"/>, 5,461 lists), which counts the depth at every level: against MemoryPack only
-/// (MessagePack fails to read it back, protobuf-net has no list of lists). And nullable values with every fifth one null
-/// (<c>long?[]</c>, <c>List&lt;int?&gt;</c>, <c>decimal?[]</c> and <c>Vec3?[]</c>, a user's struct of three floats: 16
-/// bytes with 4-byte alignment), which Nino writes as a fixed stride with each absent value
-/// zeroed: against every library. MemoryPack writes them as <c>SafeNullable&lt;T&gt;</c> (no uninitialized padding in
+/// <c>(int, List&lt;int&gt;)[]</c>), where the inner list's write is inlined below the pair's and the array's. Tuples of a
+/// polymorphic object and an int, and of a string and such an object, whose runs its base's loop takes as it does a
+/// dictionary's. And a list that holds itself (<see cref="SelfTree"/>, 5,461 lists), which counts the depth at every
+/// level: against MemoryPack only (MessagePack fails to read it back, protobuf-net has no list of lists). And nullable
+/// values with every fifth one null (<c>long?[]</c>, <c>List&lt;int?&gt;</c>, <c>decimal?[]</c> and <c>Vec3?[]</c>, a
+/// user's struct of three floats: 16 bytes with 4-byte alignment), which Nino writes as a fixed stride with each absent
+/// value zeroed: against every library. MemoryPack writes them as <c>SafeNullable&lt;T&gt;</c> (no uninitialized padding in
 /// its bytes, <see cref="NullableFieldsMemoryPack"/>); protobuf, which has no null in a repeated field, as a message per
 /// element with an optional value (protobuf-net's <c>[NullWrappedValue]</c>, the contracts in CaseFormats.cs, whose
 /// messages Google.Protobuf reads, parsed from protobuf-net's bytes outside the timed region); System.Text.Json source
@@ -85,6 +86,8 @@ namespace Nino.Benchmark;
 [BenchCase("MixedPairsStringManaged", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("MixedPairsStringSealed", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("MixedPairsNullableRaw", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("PolymorphicIntTuples", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
+[BenchCase("StringPolymorphicTuples", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("FlatEntriesManagedSet", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("FlatEntriesSealedSet", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
 [BenchCase("FlatEntriesManagedMap", Builds = "v4", Libraries = "Nino MemoryPack LuminPack", Export = false)]
@@ -163,6 +166,10 @@ public partial class CollectionsTest
         Enumerable.Range(0, N).ToDictionary(i => ImmutableArrayStrings[i], i => i % 5 == 0 ? null : CreateSealedEntry(i));
     private static readonly Dictionary<int, int?> MixedPairsNullableRaw =
         Enumerable.Range(0, N).ToDictionary(i => i, i => i % 5 == 0 ? (int?)null : i * 31);
+    private static readonly (PolymorphicFooBase, int)[] PolymorphicIntTuples =
+        Enumerable.Range(0, N).Select(i => (ImmutableArrayPolymorphic[i], i)).ToArray();
+    private static readonly List<(string, PolymorphicFooBase)> StringPolymorphicTuples =
+        Enumerable.Range(0, N).Select(i => (ImmutableArrayStrings[i], ImmutableArrayPolymorphic[i])).ToList();
     private static readonly HashSet<ManagedStruct> FlatEntriesManagedSet =
         CreateSparseSet(CreateManagedEntry);
     private static readonly HashSet<ScatteredItem> FlatEntriesSealedSet =
